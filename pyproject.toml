@@ -1,0 +1,14 @@
+[project]
+name = "rigid-pipeline-mcp"
+version = "0.1.0"
+description = "MCP server: wielokrotnego użytku klocki (metadata, hash, bezpieczne operacje na plikach, SQL) dla agentów — kod portowany z rigid-pipeline i cleaning-tool."
+requires-python = ">=3.11"
+
+dependencies = [
+    "fastmcp>=2.2",
+    "httpx",
+    "mutagen>=1.48.1",
+    "ebooklib>=0.18",
+    "pypdf",
+    "python-docx",
+]
