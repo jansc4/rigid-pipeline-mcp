@@ -75,6 +75,8 @@ macro_do(macro="Kokoro", block="click", args={"at": 5})
 macro_do(macro="Kokoro", block="wait_for", args={"until": "enabled", "at": 7, "timeout": 3600})
 ```
 
+A photo that is different every time: `"at": {"place": [50, 50]}` clicks a fixed place, in percent of the window.
+
 Two windows of one browser both fit `Opera`. Give the whole title of the right one. If the
 macro will run again, ask the user to pick the window in the macro window: titles change
 with every tab, a picked window stays.

@@ -1,6 +1,6 @@
 """
 modules/_escape.py — klawisze, które działają także wtedy, gdy aktywne jest inne okno:
-Esc zatrzymuje makro, a F7–F10 nagrywają w samym programie (modules/_live.py).
+Esc zatrzymuje makro, a F6–F10 nagrywają w samym programie (modules/_live.py).
 
 Skróty globalne KDE rejestruje osobny mały proces, a nie silnik. Gdy silnik
 zniknie, nawet nagle, proces widzi koniec wejścia i oddaje klawisze aplikacjom.

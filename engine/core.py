@@ -1089,7 +1089,7 @@ class Engine:
                 return "waiting", None, lost.shot
             if many:
                 run["steps"][sid] = {"state": "waiting"}
-                run["ask"] = {"step": sid, "question": str(many), "who": "user", "window": many.name, "windows": many.windows}
+                run["ask"] = {"none": str(many).startswith("there is no"), "step": sid, "question": str(many), "who": "user", "window": many.name, "windows": many.windows}
                 return ("waiting",)
             if error:
                 run["steps"][sid] = {**result, "error": error}

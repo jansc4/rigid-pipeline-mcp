@@ -402,3 +402,38 @@ def test_continue_from_an_earlier_step(engine):
     engine.op_resume("user", "s", start=2)
     engine.wait("s", 3)
     assert [line["text"] for line in engine.runs["s"]["log"]] == ["a", "b", "b", "c"]
+
+
+def test_window_after_a_tab_change_and_a_step_with_the_whole_title(engine, do, pc, monkeypatch):
+    monkeypatch.setattr("modules.screen.LOOSE_WAIT", 0)
+    pc.open = [{"id": "{1}", "title": "Kot – Opera", "app": "Opera GX"}, {"id": "{5}", "title": "Kokoro TTS", "app": "x"}]
+    pick = {"name": "zdjecia.pl", "id": "77", "title": "Pies – Opera", "app": "Opera GX"}
+    assert do("window", name="Pies – Opera")["output"] == do("window", name=pick)["output"] == "Kot – Opera"
+    # nic nie pasuje: makro pyta człowieka, zamiast się wywrócić
+    engine.op_create("user", "n", steps=[{"block": "window", "args": {"name": "zdjecia.pl", "timeout": 0}}])
+    engine.op_run("user", "n")
+    engine.wait("n", 3)
+    engine.op_allow("user", "n")
+    engine.wait("n", 3)
+    ask = engine.runs["n"]["ask"]
+    assert ask["none"] and [w["title"] for w in ask["windows"]] == ["Kot – Opera", "Kokoro TTS"]
+
+
+def test_click_at_a_fixed_place(engine, do, pc):
+    """Inne zdjęcie w tym samym miejscu: klik nie szuka obrazu."""
+    shot = do("window", name="opera")["shot"]
+    done = do("click", at={"shot": shot, "x": 60, "y": 52, "fixed": True}, button="right")
+    assert done["ok"], done
+    step = engine.macros["w"]["steps"][-1]
+    assert step["args"]["at"] == {"place": [15.0, 17.3]} and "<place in the window: 15.0% 17.3%>" in engine.text(engine.macros["w"])["steps"]
+    pc.shown = {"b": (60, 60)}                  # to samo miejsce, inny obraz
+    pc.events = []
+    engine.op_run("user", "w")
+    engine.wait("w", 3)
+    engine.op_allow("user", "w")
+    engine.wait("w", 8)
+    assert engine.runs["w"]["status"] == "done" and pc.clicks() == ["b"], engine.runs["w"]["error"]
+    assert "percent" in str(pytest.raises(MacroError, do, "click", at={"place": [150, 0]}).value)
+    assert "can recognise" in do("wait_for", at={"place": [50, 50]})["error"]
+    engine.op_add("user", "w", {"block": "click", "args": {"at": {"shot": shot, "x": 60, "y": 52}}})
+    assert engine.macros["w"]["steps"][-1]["args"]["at"]["was"] == [15.0, 17.3]

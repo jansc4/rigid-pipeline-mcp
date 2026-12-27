@@ -13,7 +13,7 @@ from pathlib import Path
 
 import cv2
 
-from engine.blocks import (Gives, Module, NeedsSpot, choice, flag, items, long_text, model, new_file, number, spot, text,
+from engine.blocks import (Gives, Module, NeedsSpot, NeedsWindow, choice, flag, items, long_text, model, new_file, number, spot, text,
                            window)
 from modules import _desk as desk
 from modules import _picture as pic
@@ -22,6 +22,7 @@ from modules.llm import ANSWERS, connect, question
 
 MODULE = Module("screen", "Ekran")
 WAIT = "Ile sekund czekać na element"
+LOOSE_WAIT = 3          # tyle czekamy na okno o tym tytule, zanim weźmiemy inne tego samego programu
 REOPEN_WAIT = 15        # okienko otwarte na nowo bywa puste, dopóki program nie skończy tej samej pracy
 
 
@@ -37,11 +38,10 @@ def choose_window(ctx, name, timeout):
     if not name.strip():
         raise ValueError("give a part of the window's title")
     _ask_for_hands(ctx, name)
-    end = time.monotonic() + timeout
-    while (found := desk.find_window(wanted)) is None:
-        if time.monotonic() >= end:
-            there = "; ".join(w["title"] for w in desk.windows()) or "none"
-            raise ValueError(f"there is no window {name!r}; open windows: {there}")
+    start = time.monotonic()
+    while (found := desk.find_window(wanted, loose=time.monotonic() - start >= min(timeout, LOOSE_WAIT))) is None:
+        if time.monotonic() - start >= timeout:
+            raise NeedsWindow(name, [w for w in desk.windows() if not w["title"].startswith(desk.OWN_TITLE)], none=True)
         ctx.sleep(0.4)
     ctx.shared.pop("menu", None)
     ctx.shared.pop("chain", None)
@@ -53,7 +53,7 @@ def choose_window(ctx, name, timeout):
 
 
 @MODULE.block("click", "Kliknij", "Clicks an element. at: its red number in the last picture (or {\"x\", \"y\"} in that "
-              "picture when it has no number). right opens a context menu; click its item with the next click, or with "
+              "picture when it has no number), or {\"place\": [50, 50]}: a fixed place in percent of the window, for things that look different every time, such as a photo. right opens a context menu; click its item with the next click, or with "
               "copy when the item copies something.", kind="screen",
               at=spot("Element"), button=choice("Jak", {"left": "raz", "double": "dwa razy", "right": "prawym przyciskiem"}, "left"),
               timeout=number(WAIT, 5, advanced=True))
@@ -219,6 +219,8 @@ def drag(ctx, start, end, timeout):
 def wait_for(ctx, until, at, timeout):
     if until != "still" and not at:
         raise ValueError(f"until={until} needs at: the element to watch")
+    if until != "still" and "place" in at:
+        raise ValueError("wait_for needs an element it can recognise, not a fixed place")
     _ask_for_hands(ctx)
     if ctx.single:
         _to_front(ctx)

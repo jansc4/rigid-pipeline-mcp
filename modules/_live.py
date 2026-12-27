@@ -20,6 +20,7 @@ from modules import _kwin
 from modules._escape import GlobalKeys
 
 ACTIONS = {                     # klawisz -> (klocek, ustawienia, co pokazać)
+    "f6": ("click", {"button": "right"}, "Prawy przycisk w tym miejscu"),
     "f7": ("click", {"button": "right"}, "Prawy przycisk"),
     "f8": ("click", {}, "Kliknij"),
     "f9": ("copy", {}, "Kopiuj"),
@@ -99,7 +100,7 @@ class Live:
         shot = desk.take(home, {**shared, "menu": shared.get("menu") or not inside})
         region = json.loads(desk.shot_file(home, shot).with_suffix(".json").read_text())["region"]
         block, args, _ = ACTIONS[key]
-        at = {"shot": shot, "x": seen["x"] - region[0], "y": seen["y"] - region[1]}
+        at = {"shot": shot, "x": seen["x"] - region[0], "y": seen["y"] - region[1], "fixed": key == "f6"}
         done = self.engine.do("user", self.macro, {"block": block, "args": {**args, "at": at}}, quick=True)
         desk.hands.rest()
         return None if done["ok"] else done["error"]
@@ -113,7 +114,7 @@ class Live:
         if self._shared().get("window", {}).get("id") == window["id"] and any(s["block"] == "window" for s in _walk(steps)):
             return None
         title = re.sub(r"[{}]", r"\g<0>\g<0>", window["title"])
-        name = {"name": re.split(r" [-–—] ", title)[-1], "id": window["id"].strip("{}"), "title": title}
+        name = {"name": re.split(r" [-–—] ", title)[-1], "id": window["id"].strip("{}"), "title": title, "app": window["app"]}
         done = self.engine.do("user", self.macro, {"block": "window", "args": {"name": name}}, quick=True)
         return None if done["ok"] else done["error"]
 

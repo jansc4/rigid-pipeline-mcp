@@ -139,9 +139,11 @@ function createMacroWindow(React, api) {
     [/^\{(.*?)\} is (.*?); use an each block.*/s, (a, b) => `{${a}} to ${kindPl(b)}. Użyj klocka „Dla każdego”, a w nim {item}.`],
     [/^\{(.*?)\} has no field '(.*?)'; it has: (.*)/s, (a, b, c) => `{${a}} nie ma pola „${b}”. Ma: ${c}.`],
     [/^can't find the element: (.*)/s, (a) => `Nie widzę tego elementu${/shade/.test(a) ? ' w takim samym kolorze, może jest wyszarzony' : /ambiguous/.test(a) ? ', bo dwa miejsca wyglądają tak samo' : ''}. Kliknij go na obrazie, a makro ruszy dalej.`],
+    [/^wait_for needs an element.*/, () => 'Ten krok musi mieć element, który rozpozna, a nie stałe miejsce.'],
+    [/^a fixed place must be inside.*/, () => 'Stałe miejsce musi być wewnątrz okna. Dla pozycji menu wskaż element.'],
     [/^there is no app window under the mouse/, () => 'Pod myszą nie ma okna programu.'],
     [/^this is the macro window; point.*/, () => 'To jest okno makr. Najedź na element w innym programie.'],
-    [/^recording in the app needs KDE.*/, () => 'Nie mogę zająć klawiszy F7–F10, bo skróty globalne KDE nie działają.'],
+    [/^recording in the app needs KDE.*/, () => 'Nie mogę zająć klawiszy F6–F10, bo skróty globalne KDE nie działają.'],
     [/^start must be an earlier step.*/, () => 'Można zacząć tylko od wcześniejszego kroku z tej samej listy.'],
     [/^there is no window '(.*?)'; open windows: (.*)/s, (a, b) => `Nie ma okna „${a}”. Otwarte okna: ${b}.`],
     [/^(\d+) windows match '(.*?)': (.*)\. Give the whole.*/s, (n, a, b) => `Nie wiem, które okno wybrać, bo do „${a}” pasuje kilka (${n}): ${b}. Wskaż je na liście w kroku „Okno”.`],
@@ -572,17 +574,30 @@ function createMacroWindow(React, api) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const look = () => { setBusy(true); setError(''); api.call('look', { macro: ctx.macro, step, back: title() }).then((r) => { setShot(r.shot); setBusy(false); }, (e) => { setError(polish(e.message)); setBusy(false); }); };
-    const point = (at) => Promise.resolve(onPick(at)).then((ok) => { if (ok !== false) setShot(null); });
+    const place = value && value.place;
+    const canPlace = !field.when;            // „Czekaj na element” musi mieć co rozpoznać
+    const point = (at) => Promise.resolve(onPick(place ? { ...at, fixed: true } : at)).then((ok) => { if (ok !== false) setShot(null); });
     return h('div', { className: 'rpw-wide', style: { display: 'flex', flexDirection: 'column', gap: 6 }, role: 'group', 'aria-label': field.label },
       h('span', { className: 'rpw-soft' }, field.label + (field.required ? '' : ' (można pominąć)')),
-      h('div', { className: 'rpw-row' }, value && value.near && h('span', { className: 'rpw-soft' }, 'Pole obok:'), value && value.anchor ? h(EngineImage, { query: { anchor: value.anchor }, className: 'rpw-anchor', alt: 'Wskazany element' }) : value ? h('span', null, 'Wskazany') : null,
-        h(Btn, { onClick: look, disabled: busy }, busy ? 'Robię zrzut…' : value ? 'Wskaż inny' : 'Wskaż na obrazie'),
+      value && canPlace && h('div', { className: 'rpw-tabs', style: { alignSelf: 'flex-start' } },
+        h('button', { type: 'button', 'aria-pressed': !place, onClick: () => place && look() }, 'Ten obraz'),
+        h('button', { type: 'button', 'aria-pressed': !!place, onClick: () => place || onPick({ place: value.was || [50, 50] }) }, 'Stałe miejsce w oknie')),
+      place && h('span', { className: 'rpw-soft' }, 'Makro nie sprawdza, co tu jest. Dobre dla zdjęć, które na każdej karcie są inne.'),
+      h('div', { className: 'rpw-row' }, place && h(PlaceField, { value, onPick }), value && value.near && h('span', { className: 'rpw-soft' }, 'Pole obok:'), value && value.anchor ? h(EngineImage, { query: { anchor: value.anchor }, className: 'rpw-anchor', alt: 'Wskazany element' }) : value && !place ? h('span', null, 'Wskazany') : null,
+        h(Btn, { onClick: look, disabled: busy }, busy ? 'Robię zrzut…' : value && !place ? 'Wskaż inny' : 'Wskaż na obrazie'),
         value && !field.required && h(Btn, { onClick: () => onPick('') }, 'Usuń wskazanie'), shot && h(Btn, { onClick: () => setShot(null) }, 'Zamknij obraz')),
       error && h('p', { className: 'rpw-alert' }, error), shot && h(Look, { shot, label: 'Kliknij element na obrazie', onPoint: point }));
   }
+  /* Zdjęcie na każdej karcie jest inne, więc zamiast obrazu można zapamiętać miejsce w oknie. */
+  function PlaceField({ value, onPick }) {
+    const [at, setAt] = useState(value.place.map(String));
+    useEffect(() => setAt(value.place.map(String)), [value.place.join()]);
+    const save = () => { const next = at.map((v) => Math.min(100, Math.max(0, parseFloat(v.replace(',', '.')) || 0))); if (next.join() !== value.place.join()) onPick({ place: next }); };
+    return ['Od lewej (%)', 'Od góry (%)'].map((label, i) => h('label', { key: label }, label, h('input', { inputMode: 'decimal', value: at[i], style: { width: 90 }, onChange: (e) => setAt(at.map((v, j) => (j === i ? e.target.value : v))), onBlur: save, onKeyDown: (e) => e.key === 'Enter' && save() })));
+  }
   const nameOf = (value) => (value && typeof value === 'object' && 'name' in value ? value.name : show(value));
   const plain = (t) => t.replace(/[{}]/g, '$&$&');      // w ustawieniach {x} to odwołanie do wyniku
-  const picked = (w, name) => ({ name: name || plain(shortTitle(w.title)), id: w.id.replace(/[{}]/g, ''), title: plain(w.title) });
+  const picked = (w, name) => ({ name: name || plain(shortTitle(w.title)), id: w.id.replace(/[{}]/g, ''), title: plain(w.title), app: w.app });
   /* Z listy zapisujemy nazwę programu i samo okno: tytuł przeglądarki zmienia się z każdą kartą. */
   function WindowField({ label, value, onPick }) {
     const [list, setList] = useState([]);
@@ -591,8 +606,14 @@ function createMacroWindow(React, api) {
     useEffect(() => setText(saved), [saved]);
     const load = () => api.call('windows', {}).then((r) => setList(r.windows), () => {});
     useEffect(() => { load(); }, []);
-    return h('label', null, label, h(Suggest, { options: list.map((w) => w.title), value: text, onFocus: load, onChange: (e) => { const w = list.find((x) => x.title === e.target.value); setText(w ? nameOf(picked(w)) : e.target.value); onPick(w ? picked(w) : e.target.value, !w); }, onBlur: () => text !== saved && onPick(text) }),
-      value && value.id && h('span', { className: 'rpw-soft' }, `Wskazane okno: ${value.title.replace(/([{}])\1/g, '$1')}`));
+    // poprawka nazwy nie gubi wskazanego okna, dopóki to nadal może być ono
+    const typed = (t) => {
+      const w = value && value.id && list.find((x) => x.id.replace(/[{}]/g, '') === value.id);
+      return w && (w.title.toLowerCase().includes(t.trim().toLowerCase()) || w.app.toLowerCase() === t.trim().toLowerCase()) ? { ...value, name: t } : t;
+    };
+    const now = value && value.id && list.find((x) => x.id.replace(/[{}]/g, '') === value.id);
+    return h('label', null, label, h(Suggest, { options: list.map((w) => w.title), value: text, onFocus: load, onChange: (e) => { const w = list.find((x) => x.title === e.target.value); setText(w ? nameOf(picked(w)) : e.target.value); onPick(w ? picked(w) : typed(e.target.value), !w); }, onBlur: () => text !== saved && onPick(typed(text)) }),
+      h('span', { className: 'rpw-soft' }, value && value.id ? `Makro trzyma się wskazanego okna, także po zmianie karty. ${now ? `Teraz: ${now.title}` : `Ostatnio: ${value.title.replace(/([{}])\1/g, '$1')}`}` : 'Wybierz okno z listy, a makro znajdzie je także po zmianie karty.'));
   }
 
   /* Klikanie na podglądzie: każdy ruch dzieje się naprawdę i zapisuje się jako klocek. */
@@ -600,7 +621,7 @@ function createMacroWindow(React, api) {
   const TOOL_HELP = { left: 'Kliknij element na obrazie.', double: 'Kliknij element na obrazie.', right: 'Kliknij element na obrazie, a pokaże się jego menu.', paste: 'Wpisz tekst albo {nazwę wyniku}, a potem kliknij pole na obrazie.',
     copy: 'Kliknij na obrazie to, co kopiuje, na przykład przycisk „Kopiuj”, albo użyj Ctrl+C na zaznaczeniu.', drag: 'Kliknij początek, a potem koniec.', wait: 'Kliknij element, na który makro ma czekać.' };
   const shortTitle = (t) => { const parts = t.split(/ [-–—] /); return parts[parts.length - 1]; };
-  const LIVE_KEYS = [['f8', 'kliknij'], ['f9', 'kliknij i zapamiętaj to, co się skopiuje'], ['f10', 'czekaj, aż ten element się pojawi'], ['f7', 'kliknij prawym przyciskiem']];
+  const LIVE_KEYS = [['f8', 'kliknij'], ['f9', 'kliknij i zapamiętaj to, co się skopiuje'], ['f10', 'czekaj, aż ten element się pojawi'], ['f7', 'kliknij prawym przyciskiem'], ['f6', 'kliknij prawym przyciskiem w tym miejscu okna, nawet gdy będzie tam inne zdjęcie']];
   /* Nagrywanie w samym programie: fokus zostaje na miejscu, więc nie zamykają się okienka rozszerzeń. */
   function LiveRecorder({ live, onStop }) {
     return h('div', { className: 'rpw-box' },
@@ -734,6 +755,7 @@ function createMacroWindow(React, api) {
     const input = (f) => h(Field, { key: f.name, name: f.name }, h(FieldInput, { ctx, step: step.id, field: f, value: step.args[f.name], args: step.args, hints: ctx.hintsIn(ctx.parents[step.id]), onSave: (v) => save({ [f.name]: v }) }));
     const last = useLast();
     const wrong = ctx.problems.filter((p) => p.step === step.id);
+    const places = block ? block.fields.filter((f) => f.type === 'spot' && step.args[f.name] && step.args[f.name].place) : [];
     const spots = block ? block.fields.filter((f) => f.type === 'spot' && step.args[f.name] && step.args[f.name].anchor) : [];
     const picked = ctx.picked.includes(step.id);
     const branch = block && block.branches[0];
@@ -752,6 +774,7 @@ function createMacroWindow(React, api) {
         h(BlockIcon, { block }),
         h('span', { className: 'rpw-text' }, h('span', { className: 'rpw-title' }, title), h('span', { className: 'rpw-soft' }, subtitle(step, block))),
         spots.map((f) => h(React.Fragment, { key: f.name }, step.args[f.name].near && h('span', { className: 'rpw-soft' }, 'obok'), h(EngineImage, { query: { anchor: step.args[f.name].anchor }, className: 'rpw-anchor', style: { maxHeight: 32, maxWidth: 130 }, alt: f.label }))),
+        places.map((f) => h('span', { key: f.name, className: 'rpw-soft' }, `miejsce ${step.args[f.name].place.join(' × ')}%`)),
         label && h('span', { className: 'rpw-state', style: { color: tone } }, label))),
       step.mark && h('div', { className: 'rpw-row rpw-mark' },
         h('span', null, step.mark.kind === 'added' ? 'Dodał model' : 'Zmienił model'),
@@ -825,7 +848,7 @@ function createMacroWindow(React, api) {
       running: `Działa: krok ${(run && run.step) || '…'}. Esc zatrzymuje makro.`,
       failed: `Zatrzymane na kroku ${run && run.step}. ${run && polish(run.error || '')} Popraw go i wznów, wcześniejsze kroki się nie powtórzą.`,
       stopped: `Wstrzymane. Wznowienie ruszy od ${at}.`,
-      waiting: question && question.windows ? `Do „${question.window}” pasuje kilka okien. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + question.question,
+      waiting: question && question.windows && question.none ? `Nie ma okna „${question.window}”. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.windows ? `Do „${question.window}” pasuje kilka okien. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + question.question,
       done: 'Skończone.',
     }[status];
     const spot = status === 'waiting' && question.spot;

@@ -77,8 +77,11 @@ def windows() -> list[dict]:
     return [w for uid in ids if (w := window_info(uid)) and w["normal"]]
 
 
-def find_window(wanted: str | dict) -> dict | None:
-    """Kawałek tytułu, nazwa programu albo okno wskazane przez człowieka: {name, id, title}. Id okna zostaje
+def find_window(wanted: str | dict, loose: bool = False) -> dict | None:
+    """loose: gdy nic nie pasuje do tytułu, szukaj okna tego samego programu. Przeglądarka ma w tytule nazwę
+    karty, więc „Kot – Opera” po zmianie karty nazywa się inaczej, a „Opera” zostaje.
+
+    Kawałek tytułu, nazwa programu albo okno wskazane przez człowieka: {name, id, title}. Id okna zostaje
     po zmianie karty, a po ponownym uruchomieniu programu jest nowe; wtedy pomaga ostatni tytuł."""
     chosen = wanted if isinstance(wanted, dict) else {}
     name = window_name(wanted)
@@ -88,6 +91,11 @@ def find_window(wanted: str | dict) -> dict | None:
         return same[0]
     found = not chosen and [w for w in listed if wanted == w["title"].casefold()] or \
         [w for w in listed if wanted in w["title"].casefold() or wanted == w["app"].casefold()]
+    if not found and loose:
+        parts = re.split(r" [-–—] ", clean(chosen.get("title") or name))
+        program = parts[-1].casefold() if len(parts) > 1 else ""
+        found = [w for w in listed if chosen.get("app") and w["app"] == chosen["app"] or program and
+                 (w["title"].casefold() == program or re.search(rf" [-–—] {re.escape(program)}$", w["title"].casefold()))]
     if len(found) > 1:              # okno makr otwarte w tej samej przeglądarce to prawie nigdy nie to
         found = [w for w in found if not w["title"].startswith(OWN_TITLE)] or found
     if len(found) > 1:
@@ -210,9 +218,17 @@ def anchor_file(home: str, name: str) -> Path:
 
 def pin(home: str, given, last: str | None) -> dict:
     """Wskazanie -> kotwica. Numer elementu albo {x, y} z obrazu dla modelu, {shot, x, y} z okna."""
+    if isinstance(given, dict) and "place" in given:
+        try:
+            x, y = (round(float(v), 1) for v in given["place"])
+        except (TypeError, ValueError):
+            raise ValueError("place must be [x, y] in percent of the window, e.g. [50, 50] for its middle") from None
+        if not (0 <= x <= 100 and 0 <= y <= 100):
+            raise ValueError("place must be between 0 and 100 percent of the window")
+        return {"place": [x, y]}
     if isinstance(given, dict) and "anchor" in given:
         anchor_file(home, given["anchor"])
-        return {k: given[k] for k in ("anchor", "dx", "dy", "outside", "near") if given.get(k)}
+        return {k: given[k] for k in ("anchor", "dx", "dy", "outside", "near", "was") if given.get(k)}
     number = int(given) if str(given).strip().isdigit() else None
     point = isinstance(given, dict) and {"x", "y"} <= set(given)
     if number is None and not point:
@@ -234,13 +250,20 @@ def pin(home: str, given, last: str | None) -> dict:
             raise ValueError(f"no element {number}; the last picture has {len(info['elements'])}")
         box = info["elements"][number - 1]
         px, py = box[0] + box[2] // 2, box[1] + box[3] // 2
+    x, y = info["region"][0] + px, info["region"][1] + py
+    wx, wy, ww, wh = info["window"]
+    outside = not (wx <= x < wx + ww and wy <= y < wy + wh)
+    was = None if outside else [round(100 * (x - wx) / ww, 1), round(100 * (y - wy) / wh, 1)]
+    if point and given.get("fixed"):        # stałe miejsce zamiast tego, co na nim widać
+        if outside:
+            raise ValueError("a fixed place must be inside the window")
+        return {"place": was}
     small = info["elements"][:len(info["elements"]) - info.get("fields", 0)]
     beside = _beside(home, image, box, small) if box not in small and box in info["elements"] else None
     name, hit = beside or _cut(home, image, box)
     out = {"anchor": name, "near": bool(beside), "dx": px - hit["x"], "dy": py - hit["y"]}
-    x, y = info["region"][0] + px, info["region"][1] + py
-    wx, wy, ww, wh = info["window"]
-    out["outside"] = not (wx <= x < wx + ww and wy <= y < wy + wh)
+    out["outside"] = outside
+    out["was"] = was                        # gdyby człowiek zamienił obraz na stałe miejsce
     return {k: v for k, v in out.items() if v}
 
 
@@ -287,6 +310,9 @@ def _cut(home: str, image, box: list[int], margins=(0, 10, 25, 50, 90, 150, 240)
 
 def look(home: str, shared: dict, spot: dict, image=None) -> dict:
     """Szuka elementu na pulpicie; współrzędne w wyniku to punkt do kliknięcia."""
+    if "place" in spot:                     # stałe miejsce w oknie, bez szukania obrazu
+        x, y, w, h = area(shared) or clip(None, pic.grab() if image is None else image)
+        return {"found": True, "x": x + min(w - 1, round(w * spot["place"][0] / 100)), "y": y + min(h - 1, round(h * spot["place"][1] / 100))}
     image = pic.grab() if image is None else image
     region = clip(area(shared, wide=bool(spot.get("outside"))), image)
     names = [spot["anchor"], *shared.get("variants", {}).get(spot["anchor"], [])]

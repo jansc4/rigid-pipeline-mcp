@@ -46,12 +46,13 @@ class NeedsSpot(Exception):
 
 
 class NeedsWindow(ValueError):
-    """Do nazwy pasuje kilka okien, więc człowiek wskaże jedno z listy, a krok ruszy od nowa."""
+    """Do nazwy pasuje kilka okien albo żadne, więc człowiek wskaże jedno z listy, a krok ruszy od nowa."""
 
-    def __init__(self, name: str, windows: list[dict]):
-        super().__init__(f"{len(windows)} windows match {name!r}: {'; '.join(w['title'] for w in windows)}. "
-                         "Give the whole title of one of them")
-        self.name, self.windows = name, [{"id": w["id"], "title": w["title"]} for w in windows]
+    def __init__(self, name: str, windows: list[dict], none: bool = False):
+        titles = "; ".join(w["title"] for w in windows) or "none"
+        super().__init__(f"there is no window {name!r}; open windows: {titles}" if none else
+                         f"{len(windows)} windows match {name!r}: {titles}. Give the whole title of one of them")
+        self.name, self.windows = name, [{"id": w["id"], "title": w["title"], "app": w["app"]} for w in windows]
 
 
 @dataclass(frozen=True)

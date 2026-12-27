@@ -277,7 +277,7 @@ def convert(name: str, field, value: Any) -> Any:
         if str(value).strip().lower() not in known:
             raise MacroError(f"{name} must be true or false, got {str(value)[:60]!r}")
         return known[str(value).strip().lower()]
-    if field.type == "spot" and value not in (None, "") and not (isinstance(value, dict) and "anchor" in value):
+    if field.type == "spot" and value not in (None, "") and not (isinstance(value, dict) and {"anchor", "place"} & set(value)):
         raise MacroError(f"{name} must point at an element of the last picture, got {str(value)[:60]!r}")
     if field.type == "window" and not (isinstance(value, str) or isinstance(value, dict) and isinstance(value.get("name"), str)):
         raise MacroError(f"{name} must be a part of the window's title, got {str(value)[:60]!r}")
@@ -369,7 +369,9 @@ def new_step(blocks: dict[str, Block], raw: dict) -> dict:
 def _shown(value: Any) -> str:
     if isinstance(value, dict) and "anchor" in value:
         return "<element>"
-    if isinstance(value, dict) and set(value) == {"name", "id", "title"}:       # okno wskazane przez człowieka
+    if isinstance(value, dict) and "place" in value:
+        return "<place in the window: {}% {}%>".format(*value["place"])
+    if isinstance(value, dict) and {"name", "id", "title"} <= set(value):       # okno wskazane przez człowieka
         return f"{json.dumps(value['name'], ensure_ascii=False)} (window picked by the user)"
     return json.dumps(value, ensure_ascii=False)
 
