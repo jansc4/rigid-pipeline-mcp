@@ -38,6 +38,10 @@ Each step: `{"block": "<name from the table above>", "args": {...}, "save_as": "
   read it back.
 - **`"@name.field"`** anywhere in a later step's `args` reads it back
   (`"@name"` with no dot = the whole thing).
+- Other text starting with `@` (`"@media print {"`, a decorator
+  followed by code) is passed through as is. If a literal is shaped
+  exactly like a reference (`"@home"`) or starts with a saved name,
+  double the first `@`: `"@@home"`.
 - **`for_each: "@name.field"`** runs the block once per item in that
   list instead of once. Pair it with either:
   - `item_arg: "argname"` — each item fills that one argument
@@ -49,7 +53,9 @@ Each step: `{"block": "<name from the table above>", "args": {...}, "save_as": "
 - A `for_each` step's result is always a list of dicts pairing each
   input with its output — never assume plain list order lines up with
   your input list on its own.
-- One step failing (`ok=False`, `error` set) doesn't stop the rest.
+- One step failing (`ok=False`, `error` set) doesn't stop the rest, and
+  its output can still be referenced. A `for_each` step is `ok=False`
+  if any item failed: check `error` on the individual items.
 
 ## Safety convention
 

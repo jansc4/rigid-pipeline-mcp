@@ -89,7 +89,7 @@ def _audio_metadata(path: Path) -> dict:
         return {"error": "mutagen not installed"}
     try:
         audio = MutagenFile(str(path), easy=True)
-        if not audio:
+        if audio is None:  # nie `not audio`: plik bez tagów też jest falsy
             return {"error": "unrecognized audio format"}
         tags = {t: ", ".join(str(v) for v in audio.get(t))
                 for t in ["title", "artist", "album", "date", "genre", "tracknumber"]

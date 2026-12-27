@@ -7,6 +7,7 @@ Klocki są wołane bezpośrednio jako zwykłe funkcje Pythona przez
 REGISTRY — nie przez protokół MCP.
 """
 
+import re
 from typing import Any, Callable
 
 from fastmcp import Context, FastMCP
@@ -64,19 +65,48 @@ def _get_path(value: Any, path: str) -> Any:
     return value
 
 
+_REF_SHAPE = re.compile(r"[A-Za-z_][\w-]*(\.[\w-]+)*")
+
+
+def _is_ref(body: str, context: dict[str, Any]) -> bool:
+    """Czy tekst po '@' to referencja: wskazuje zapisany wynik albo
+    w całości wygląda jak 'nazwa.pole' (wtedy literówka w nazwie ma dać
+    błąd, a nie po cichu przejść jako zwykły tekst)."""
+    return body.partition(".")[0] in context or _REF_SHAPE.fullmatch(body) is not None
+
+
 def _resolve(value: Any, context: dict[str, Any]) -> Any:
     """Podmienia string '@nazwa.pole' na wynik wcześniejszego kroku
     zapisanego pod save_as='nazwa'. Rekurencyjnie po dict/list, żeby
-    referencja mogła siedzieć zagnieżdżona w args."""
+    referencja mogła siedzieć zagnieżdżona w args. Inny tekst od '@'
+    (np. '@media print {') zostaje bez zmian; '@@nazwa' to dosłowne
+    '@nazwa'."""
     if isinstance(value, str) and value.startswith("@"):
-        name, _, path = value[1:].partition(".")
-        base = context[name]
-        return _get_path(base, path) if path else base
+        body = value.lstrip("@")
+        if not _is_ref(body, context):
+            return value
+        if value.startswith("@@"):
+            return value[1:]
+        name, _, path = body.partition(".")
+        if name not in context:
+            raise ValueError(
+                f"no saved result named '{name}' (referenced as '{value}'); "
+                f"for literal text write '@{value}'"
+            )
+        return _get_path(context[name], path) if path else context[name]
     if isinstance(value, dict):
         return {k: _resolve(v, context) for k, v in value.items()}
     if isinstance(value, list):
         return [_resolve(v, context) for v in value]
     return value
+
+
+def _failure(result: Any) -> str | None:
+    """Klocki zgłaszają błąd w zwracanym dict ('error' albo ok=False),
+    nie wyjątkiem — tu zamieniamy to na komunikat albo None."""
+    if isinstance(result, dict) and (result.get("error") or result.get("ok") is False):
+        return str(result.get("error") or "block returned ok=False")
+    return None
 
 
 @mcp.tool(annotations={
@@ -95,9 +125,12 @@ async def run_pipeline(steps: list[PipelineStep], ctx: Context) -> list[StepResu
     per call, e.g. write_file's path+content). The result of a for_each
     step is a list of dicts pairing each item's identifying fields with
     the block's output — otherwise there'd be no way to tell which
-    result belongs to which item. A step that raises an exception
-    doesn't stop the rest — ok=False + error land in that step's
-    result."""
+    result belongs to which item. A failed step doesn't stop the rest:
+    ok=False + error land in that step's result, whether the block
+    raised or returned an error. A for_each step is ok=False if any
+    item failed; its output still lists every item, with 'error' on
+    the failed ones. Text starting with '@' that isn't shaped like a
+    reference is passed through; write '@@name' for a literal '@name'."""
     total = len(steps)
     results: list[StepResult] = []
     context: dict[str, Any] = {}
@@ -109,9 +142,13 @@ async def run_pipeline(steps: list[PipelineStep], ctx: Context) -> list[StepResu
             continue
         try:
             base_args = _resolve(step.args, context)
+            error = None
             if step.for_each:
                 items = _resolve(step.for_each, context)
+                if isinstance(items, str):
+                    raise ValueError(f"for_each needs a list, got text: {items!r}")
                 output = []
+                failures = []
                 for item in items:
                     if step.item_arg:
                         identity = {step.item_arg: item}
@@ -123,13 +160,18 @@ async def run_pipeline(steps: list[PipelineStep], ctx: Context) -> list[StepResu
                             "dict — then its keys are spread as keyword args"
                         )
                     result = fn(**{**base_args, **identity})
+                    if failure := _failure(result):
+                        failures.append(failure)
                     if isinstance(result, dict):
                         output.append({**result, **identity})
                     else:
                         output.append({**identity, "result": result})
+                if failures:
+                    error = f"{len(failures)} of {len(output)} items failed; first: {failures[0]}"
             else:
                 output = fn(**base_args)
-            results.append(StepResult(block=step.block, ok=True, output=output))
+                error = _failure(output)
+            results.append(StepResult(block=step.block, ok=error is None, output=output, error=error))
             if step.save_as:
                 context[step.save_as] = output
         except Exception as e:
