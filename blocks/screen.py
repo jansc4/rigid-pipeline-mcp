@@ -84,6 +84,13 @@ def _crop(image: np.ndarray, region: list[int] | None) -> tuple[np.ndarray, int,
     return image[y:y + h, x:x + w], x, y
 
 
+def _same_shade(patch: np.ndarray, template: np.ndarray) -> bool:
+    """TM_CCOEFF_NORMED nie widzi jasności ani kontrastu, więc wyszarzony
+    przycisk pasuje do aktywnego w 100%. Tu porównujemy same kolory."""
+    contrast = (patch.std() + 1) / (template.std() + 1)
+    return 0.75 < contrast < 1.33 and np.abs(patch.mean(axis=(0, 1)) - template.mean(axis=(0, 1))).max() < 25
+
+
 def _locate(screen: np.ndarray, anchor: str | list[str], region=None,
             threshold: float = DEFAULT_THRESHOLD) -> dict:
     """Szuka kotwicy (albo najlepszego z jej wariantów)."""
@@ -106,14 +113,17 @@ def _locate(screen: np.ndarray, anchor: str | list[str], region=None,
         # trafienie co do piksela wygrywa już z niewielką przewagą
         margin = 0.01 if score > 0.995 else AMBIGUITY_MARGIN
         ambiguous = second >= max(threshold, score - margin)
+        same = _same_shade(area[py:py + h, px:px + w], template)
         best = {
-            "found": bool(score >= threshold and not ambiguous),
+            "found": bool(score >= threshold and not ambiguous and same),
             "score": round(float(score), 4),
             "x": ox + px + w // 2, "y": oy + py + h // 2,
             "box": [ox + px, oy + py, w, h], "anchor": str(path),
         }
         if score < threshold:
             best["reason"] = "not found"
+        elif not same:
+            best["reason"] = "same shape but different shade (disabled, highlighted or another theme?)"
         elif ambiguous:
             best["reason"] = f"ambiguous: another place matches almost as well ({second:.3f})"
     return best
