@@ -29,6 +29,7 @@ into one call via `run_pipeline`.
 ```bash
 uv sync
 uv run fastmcp dev inspector gateway.py   # interactive testing
+uv run pytest                             # automated tests
 ```
 
 Point any MCP client at `gateway.py` over stdio for real use.
@@ -87,6 +88,7 @@ procesie:
 ```bash
 uv sync
 uv run fastmcp dev inspector gateway.py   # test interaktywny
+uv run pytest                             # testy automatyczne
 ```
 
 Podłącz dowolnego klienta MCP do `gateway.py` przez stdio do realnego użytku.
