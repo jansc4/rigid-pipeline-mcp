@@ -177,7 +177,12 @@ def write_file(path: str, content: str, confirm: str, mode: str = "overwrite") -
     confirm='EXECUTE'. Creates the parent folder if missing. path and
     content are separate arguments (not one dict like db_execute's
     params) so a for_each step can omit item_arg and spread a list of
-    {"path": ..., "content": ...} dicts directly as calls to this."""
+    {"path": ..., "content": ...} dicts directly as calls to this.
+
+    For content longer than ~30 lines, don't pass it all in one call:
+    call once with mode='overwrite' for the first chunk, then once
+    per remaining chunk with mode='append'. Keeps each generated
+    chunk small and a failed call doesn't lose what already landed."""
     if confirm != CONFIRM_TOKEN:
         return {"error": f"confirm='{CONFIRM_TOKEN}' is required — nothing was written."}
     if mode not in ("overwrite", "append"):

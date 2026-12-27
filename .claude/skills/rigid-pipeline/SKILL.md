@@ -61,6 +61,12 @@ first (`preview_op`, `db_query`/`db_schema`, or just look at
 `confirm="EXECUTE"` once they've said yes. Don't set it preemptively
 on their behalf.
 
+## Long writes
+
+For anything past ~30 lines, don't pass it all to `write_file` in one
+call — call it once with `mode="overwrite"` for the first chunk, then
+once per remaining chunk with `mode="append"`.
+
 ## Not supported yet — don't improvise around this
 
 `build_prompts` loses whatever other fields were on its input items
