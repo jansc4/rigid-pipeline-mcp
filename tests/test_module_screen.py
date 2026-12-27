@@ -87,7 +87,7 @@ def pc(monkeypatch, tmp_path):
     monkeypatch.setattr(desk.pic, "grab", fake.grab)
     monkeypatch.setattr(desk, "windows", lambda: [fake.info(w["id"]) for w in fake.open])
     monkeypatch.setattr(desk, "window_info", fake.info)
-    monkeypatch.setattr(desk, "activate", lambda uid: fake.events.append(("front", uid)))
+    monkeypatch.setattr(desk, "activate", lambda uid, always=False: fake.events.append(("front", uid)) or True)
     monkeypatch.setattr(desk, "PortalInput", lambda: fake)
     monkeypatch.setattr(desk, "EscapeKey", lambda pressed: Escape(pressed, fake))
     monkeypatch.setattr(desk, "hands", desk._Hands())
@@ -345,3 +345,60 @@ def test_windows_of_one_browser(engine, do, pc):
 
 def test_invisible_characters_in_titles():
     assert desk.clean("\u200eOpera\u200b \u2068x\u2069\n") == "Opera x"
+
+
+def test_recording_in_the_app_keeps_its_focus(engine, pc, monkeypatch):
+    """Klawisz nad elementem zapisuje krok i klika, a okno programu nie jest ruszane."""
+    from modules import _live as live
+
+    class Keys:
+        def __init__(self, names, pressed):
+            self.press, self.taken, self.works, self.open = pressed, [], True, True
+
+        def on(self):
+            pass
+
+        def close(self):
+            self.open = False
+
+    where = {"x": 0, "y": 0, "under": "{1}", "active": "{1}", "focus": "{1}"}
+    monkeypatch.setattr(live, "GlobalKeys", Keys)
+    monkeypatch.setattr(live._kwin, "look", lambda: dict(where))
+    monkeypatch.setattr(live.Live, "_notify", lambda self, text: None)
+    pc.on["left", "a"] = lambda: setattr(pc, "clip", b"tekst")
+
+    def press(key, x, y):
+        where.update(x=x, y=y)
+        engine.live.keys.press(key)
+        end = time.monotonic() + 10
+        while (engine.live.busy or not engine.live.jobs.empty()) and time.monotonic() < end:
+            time.sleep(0.02)
+        time.sleep(0.05)
+        return engine.live.error
+
+    with pytest.raises(MacroError, match="only the user"):
+        engine.op_live("model", "w")
+    engine.op_live("user", "w", back="Makra w DSH")
+    keys = engine.live.keys
+    assert press("f8", 230, 72) == "" and press("f9", 90, 72) == ""
+    steps = engine.macros["w"]["steps"]
+    assert [s["block"] for s in steps] == ["window", "click", "copy"] and steps[0]["args"]["name"]["name"] == "Opera"
+    assert pc.clicks() == ["b", "a"] and engine.runs["w"]["values"]["schowek"] == "tekst"
+    assert len([e for e in pc.events if e[0] == "front"]) <= 1 + 2          # sam krok „Okno”; reszta to atrapa activate()
+    where["under"] = ""
+    assert "no app window" in press("f8", 5, 5) and len(engine.macros["w"]["steps"]) == 3
+    where["under"], pc.open[0]["title"] = "{1}", "Makra w DSH - Opera"
+    assert "macro window" in press("f8", 230, 72)
+    engine.op_live("user", "w", on=False)
+    assert engine.live is None and not keys.open
+
+
+def test_continue_from_an_earlier_step(engine):
+    engine.op_create("user", "s", steps=[{"block": "log", "args": {"text": "a"}}, {"block": "log", "args": {"text": "b"}},
+                                         {"block": "log", "args": {"text": "{nic}"}}])
+    engine.op_run("user", "s")
+    engine.wait("s", 3)
+    engine.op_change("user", "s", 3, args={"text": "c"})
+    engine.op_resume("user", "s", start=2)
+    engine.wait("s", 3)
+    assert [line["text"] for line in engine.runs["s"]["log"]] == ["a", "b", "b", "c"]

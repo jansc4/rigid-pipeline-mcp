@@ -139,6 +139,10 @@ function createMacroWindow(React, api) {
     [/^\{(.*?)\} is (.*?); use an each block.*/s, (a, b) => `{${a}} to ${kindPl(b)}. Użyj klocka „Dla każdego”, a w nim {item}.`],
     [/^\{(.*?)\} has no field '(.*?)'; it has: (.*)/s, (a, b, c) => `{${a}} nie ma pola „${b}”. Ma: ${c}.`],
     [/^can't find the element: (.*)/s, (a) => `Nie widzę tego elementu${/shade/.test(a) ? ' w takim samym kolorze, może jest wyszarzony' : /ambiguous/.test(a) ? ', bo dwa miejsca wyglądają tak samo' : ''}. Kliknij go na obrazie, a makro ruszy dalej.`],
+    [/^there is no app window under the mouse/, () => 'Pod myszą nie ma okna programu.'],
+    [/^this is the macro window; point.*/, () => 'To jest okno makr. Najedź na element w innym programie.'],
+    [/^recording in the app needs KDE.*/, () => 'Nie mogę zająć klawiszy F7–F10, bo skróty globalne KDE nie działają.'],
+    [/^start must be an earlier step.*/, () => 'Można zacząć tylko od wcześniejszego kroku z tej samej listy.'],
     [/^there is no window '(.*?)'; open windows: (.*)/s, (a, b) => `Nie ma okna „${a}”. Otwarte okna: ${b}.`],
     [/^(\d+) windows match '(.*?)': (.*)\. Give the whole.*/s, (n, a, b) => `Nie wiem, które okno wybrać, bo do „${a}” pasuje kilka (${n}): ${b}. Wskaż je na liście w kroku „Okno”.`],
     [/^the window '(.*?)' is gone/s, (a) => `Okno „${a}” zostało zamknięte.`],
@@ -596,7 +600,17 @@ function createMacroWindow(React, api) {
   const TOOL_HELP = { left: 'Kliknij element na obrazie.', double: 'Kliknij element na obrazie.', right: 'Kliknij element na obrazie, a pokaże się jego menu.', paste: 'Wpisz tekst albo {nazwę wyniku}, a potem kliknij pole na obrazie.',
     copy: 'Kliknij na obrazie to, co kopiuje, na przykład przycisk „Kopiuj”, albo użyj Ctrl+C na zaznaczeniu.', drag: 'Kliknij początek, a potem koniec.', wait: 'Kliknij element, na który makro ma czekać.' };
   const shortTitle = (t) => { const parts = t.split(/ [-–—] /); return parts[parts.length - 1]; };
-  function Recorder({ macro, onClose }) {
+  const LIVE_KEYS = [['f8', 'kliknij'], ['f9', 'kliknij i zapamiętaj to, co się skopiuje'], ['f10', 'czekaj, aż ten element się pojawi'], ['f7', 'kliknij prawym przyciskiem']];
+  /* Nagrywanie w samym programie: fokus zostaje na miejscu, więc nie zamykają się okienka rozszerzeń. */
+  function LiveRecorder({ live, onStop }) {
+    return h('div', { className: 'rpw-box' },
+      h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, 'Nagrywanie w programie'), h(Btn, { onClick: onStop }, 'Zakończ')),
+      h('p', { className: 'rpw-soft' }, 'Przejdź do programu, najedź myszą na element i naciśnij klawisz. Makro samo kliknie i zapisze klocek. Po każdym kroku zobaczysz powiadomienie.'),
+      h('dl', { className: 'rpw-io' }, LIVE_KEYS.map(([k, what]) => h(React.Fragment, { key: k }, h('dt', null, h('strong', null, k.toUpperCase())), h('dd', null, live.taken.includes(k) ? `${what} (niedostępny, ten klawisz jest zajęty w KDE)` : what)))),
+      live.busy && h('p', { className: 'rpw-soft', role: 'status' }, 'Zapisuję krok…'),
+      live.error && h('p', { className: 'rpw-alert', role: 'alert' }, polish(live.error)));
+  }
+  function Recorder({ macro, onClose, onLive }) {
     const [windows, setWindows] = useState(null);
     const [shot, setShot] = useState(null);
     const [tool, setTool] = useState('left');
@@ -613,7 +627,7 @@ function createMacroWindow(React, api) {
       return api.call('do', { macro, step: { block, args }, back: title() }).then((r) => {
         setBusy(false); setFrom(null); setMark(null);
         if (r.did.shot) setShot(r.did.shot);
-        if (!r.did.ok) setError(polish(r.did.error));
+        if (!r.did.ok) setError(/^can't find the element/.test(r.did.error) ? 'Nie widzę już tego elementu. Jeśli był w okienku, które się zamknęło, użyj „Nagrywaj w programie”.' : polish(r.did.error));
         return r.did.ok;
       }, (e) => { setBusy(false); setError(polish(e.message)); return false; });
     };
@@ -633,6 +647,7 @@ function createMacroWindow(React, api) {
         shot && h(Btn, { disabled: busy, onClick: () => { setShot(null); setError(''); list(); } }, 'Inne okno'), h(Btn, { onClick: onClose }, 'Zakończ')),
       h('p', { className: 'rpw-soft' }, choosing ? 'Wybierz okno programu. Wszystko, co klikniesz na jego obrazie, wydarzy się naprawdę i od razu zapisze się jako klocek.' : TOOL_HELP[tool]),
       choosing && h('div', { className: 'rpw-row' }, windows.map((w) => h(Btn, { key: w.id, disabled: busy, onClick: () => start(w) }, w.title)), windows.length === 0 && !error && h('span', { className: 'rpw-soft' }, 'Nie ma innych otwartych okien.'), h(Btn, { onClick: list, disabled: busy }, 'Odśwież listę')),
+      h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-soft rpw-grow' }, 'Okienko rozszerzenia albo menu zamyka się, gdy klikasz tutaj? Nagrywaj wprost w programie, klawiszami.'), h(Btn, { onClick: onLive }, 'Nagrywaj w programie')),
       shot && h('div', { className: 'rpw-row', role: 'group', 'aria-label': 'Co zrobić' }, TOOLS.map(([k, t]) => h(Btn, { key: k, className: 'rpw-tool', 'aria-pressed': tool === k, onClick: () => { setTool(k); setFrom(null); setMark(null); } }, t))),
       shot && tool === 'paste' && h('label', null, 'Tekst do wklejenia', h('textarea', { rows: 2, value: text, onChange: (e) => setText(e.target.value) })),
       shot && tool === 'copy' && h('div', null, h(Btn, { disabled: busy, onClick: () => act('copy', {}) }, 'Ctrl+C na zaznaczeniu')),
@@ -786,12 +801,23 @@ function createMacroWindow(React, api) {
         : h(Btn, { className: 'rpw-add', style: { alignSelf: 'flex-end' }, onClick: () => setAdding(true) }, 'Dodaj parametr'));
   }
 
-  function RunBar({ macro, edit }) {
+  /* Wcześniejsze kroki tej samej listy: okienko, które się zamknęło, trzeba otworzyć od nowa. */
+  const siblingsBefore = (steps, id) => {
+    const i = steps.findIndex((s) => s.id === id);
+    if (i >= 0) return steps.slice(0, i);
+    for (const s of steps) for (const b of ['steps', 'else']) { const found = s[b] && siblingsBefore(s[b], id); if (found) return found; }
+    return null;
+  };
+  function RunBar({ macro, edit, blocks, numbers }) {
     const run = macro.run;
     const status = !run || (run.status === 'done' && !Object.keys(run.steps).length) ? 'idle' : run.status;      // kroki robione osobno to jeszcze nie uruchomienie
     const [answer, setAnswer] = useState('');
     const question = run && run.ask;
-    useEffect(() => setAnswer(''), [question && question.step, status]);
+    const [start, setStart] = useState('');
+    useEffect(() => { setAnswer(''); setStart(''); }, [question && question.step, status]);
+    const earlier = (run && run.at && siblingsBefore(macro.steps, run.at)) || [];
+    const from = start ? { start } : {};
+    const nameOfStep = (s) => { const b = blocks.find((x) => x.name === s.block); return `${numbers[s.id]}. ${s.title || (b ? b.title : s.block)}`; };
     const reply = (text) => edit('resume', { answer: text });
     const at = run && run.step ? `kroku ${run.step}` : 'następnego miejsca';
     const text = {
@@ -812,7 +838,10 @@ function createMacroWindow(React, api) {
     h('div', { className: 'rpw-status rpw-' + status, role: 'status' },
       h('span', null, text),
       ['idle', 'done'].includes(status) && macro.problems.length > 0 && h('div', { className: 'rpw-warn' }, h('strong', null, 'Zanim uruchomisz:'), macro.problems.map((p, i) => h('div', { key: i }, `krok ${p.n}: ${polish(p.text)}`))),
-      spot && h(Look, { shot: question.shot, label: 'Kliknij szukany element na obrazie', onPoint: (at) => edit('change', { step: question.step, args: { [question.spot]: at } }).then((ok) => ok && edit('resume', {})) }),
+      spot && h(Look, { shot: question.shot, label: 'Kliknij szukany element na obrazie', onPoint: (at) => edit('change', { step: question.step, args: { [question.spot]: at } }).then((ok) => ok && edit('resume', from)) }),
+      ['waiting', 'failed', 'stopped'].includes(status) && earlier.length > 0 && !question?.consent && h('label', { style: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' } }, 'Zacznij od kroku',
+        h('select', { value: start, onChange: (e) => setStart(e.target.value) }, h('option', { value: '' }, 'tego samego'), earlier.map((s) => h('option', { key: s.id, value: s.id }, nameOfStep(s)))),
+        spot && h('span', { className: 'rpw-soft' }, 'Jeśli element był w okienku, które się zamknęło, wybierz krok, który je otwiera.')),
       many && h('div', { className: 'rpw-row' }, question.windows.map((w) => h(Btn, { key: w.id, onClick: () => edit('change', { step: question.step, args: { name: picked(w, plain(question.window)) } }).then((ok) => ok && edit('resume', {})) }, w.title))),
       status === 'waiting' && question.plan && question.plan.length > 0 && h(Plan, { plan: question.plan }),
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
@@ -823,8 +852,8 @@ function createMacroWindow(React, api) {
       h('div', { className: 'rpw-row' },
         status === 'running' && h(Btn, { onClick: () => edit('stop', {}) }, 'Zatrzymaj'),
         ['idle', 'done'].includes(status) && h(Btn, { main: true, disabled: !macro.steps.length, onClick: () => edit('run', {}) }, status === 'done' ? 'Uruchom ponownie' : 'Uruchom'),
-        spot && h(Btn, { onClick: () => edit('resume', {}) }, 'Poszukaj jeszcze raz'),
-        ['failed', 'stopped'].includes(status) && h(Btn, { main: true, onClick: () => edit('resume', {}) }, 'Wznów'),
+        spot && h(Btn, { onClick: () => edit('resume', from) }, 'Poszukaj jeszcze raz'),
+        ['failed', 'stopped'].includes(status) && h(Btn, { main: true, onClick: () => edit('resume', from) }, 'Wznów'),
         paused && run.at && h(Btn, { onClick: () => edit('resume', { skip: true }) }, 'Pomiń ten krok'),
         paused && h(Btn, { onClick: () => edit('reset', {}) }, 'Od początku'),
         h('span', { className: 'rpw-grow' }),
@@ -885,13 +914,14 @@ function createMacroWindow(React, api) {
         h(Draft, { className: 'rpw-plain rpw-soft', 'aria-label': 'Opis makra', multiline: true, value: macro.desc, onSave: (v) => edit('edit', { desc: v }),
           placeholder: 'Dopisz jedno zdanie, po którym Ty i model rozpoznacie to makro.' })),
       h(Params, { macro, edit }),
-      h(RunBar, { macro, edit }),
+      h(RunBar, { macro, edit, blocks: data.blocks, numbers }),
       h('div', { className: 'rpw-row' }, h('div', { className: 'rpw-tabs' },
         h('button', { type: 'button', 'aria-pressed': tab === 'blocks', onClick: () => setTab('blocks') }, 'Klocki'),
         h('button', { type: 'button', 'aria-pressed': tab === 'model', onClick: () => setTab('model') }, 'Co widzi model')),
-      byName.window && !recording && h(Btn, { disabled: !!run && run.status === 'running', onClick: () => setRecording(true) }, 'Nagrywaj na podglądzie'),
+      byName.window && !recording && !macro.live && h(Btn, { disabled: !!run && run.status === 'running', onClick: () => setRecording(true) }, 'Nagrywaj na podglądzie'),
       marks > 1 && h(Btn, { onClick: () => edit('accept', {}) }, 'Zostaw wszystkie zmiany modelu')),
-      recording && h(Recorder, { macro: macro.id, onClose: () => setRecording(false) }),
+      macro.live ? h(LiveRecorder, { live: macro.live, onStop: () => { setRecording(false); edit('live', { on: false }); } })
+        : recording && h(Recorder, { macro: macro.id, onClose: () => setRecording(false), onLive: () => edit('live', { on: true, back: document.title }) }),
       tab === 'blocks' && picked.length > 0 && h(Picked, { ctx, clear: () => setMarked([]) }),
       tab === 'model' ? h('pre', { className: 'rpw-out rpw-model' }, data.text) : h(Steps, { steps: macro.steps, ctx }),
       run && run.log.length > 0 && h('details', { open: true }, h('summary', null, 'Dziennik'),

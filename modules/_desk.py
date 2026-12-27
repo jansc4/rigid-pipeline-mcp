@@ -32,6 +32,7 @@ from jeepney.wrappers import unwrap_msg
 from engine.blocks import NeedsWindow
 from modules import _picture as pic
 from modules._escape import EscapeKey
+from modules._kwin import look as pointer
 from modules._portal import PortalInput, state_dir
 
 KEEP_SHOTS = 60
@@ -96,8 +97,16 @@ def find_window(wanted: str | dict) -> dict | None:
     return found[0] if found else None
 
 
-def activate(uid: str) -> None:
+def activate(uid: str, always: bool = False) -> bool:
+    """Wysuwa okno. Gdy już jest aktywne, nie rusza go, bo okienka w rodzaju rozszerzeń zamykają się
+    po utracie fokusu. always: wysuń mimo to i zamknij takie okienka. Zwraca, czy trzeba było coś zrobić."""
+    try:
+        if not always and pointer()["active"] == uid:
+            return False
+    except Exception:               # nie wiemy, więc wysuwamy
+        pass
     _kwin("/WindowsRunner", "org.kde.krunner1", "Run", "ss", (f"0_{uid}", ""))
+    return True
 
 
 def area(shared: dict, wide: bool = False) -> list[int] | None:

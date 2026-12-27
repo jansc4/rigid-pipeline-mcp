@@ -208,7 +208,7 @@ class Context:
                  progress: Callable[[str], None] = lambda text: None, allowed: tuple[str, ...] = (),
                  memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None,
                  settings: dict | None = None, shared: dict | None = None, macro: str = "",
-                 single: bool = False, by: str = "user", stop: Callable[[], None] = lambda: None):
+                 single: bool = False, by: str = "user", quick: bool = False, stop: Callable[[], None] = lambda: None):
         self._stopping = stopping
         self._allowed = allowed
         self.stopping = stopping
@@ -216,6 +216,7 @@ class Context:
         self.settings = settings or {}  # ustawienia z okna: db (domyślna baza), backups (folder kopii)
         self.shared = {} if shared is None else shared      # wspólne dla kroków jednego uruchomienia, np. wybrane okno
         self.macro = macro
+        self.quick = quick              # człowiek zaraz robi następny krok: bez zrzutu na koniec i bez ruszania myszy
         self.single, self.by = single, by       # krok wykonywany osobno i kto go zlecił: user | model
         self.shot: str | None = None    # id zrzutu po tym kroku, patrz modules/_desk.py
         self.memory = {} if memory is None else memory      # przetrwa zatrzymanie kroku, znika po jego końcu

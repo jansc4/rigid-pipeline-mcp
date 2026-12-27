@@ -34,7 +34,7 @@ from engine.macros import MacroError, write_json
 PORT = 8717
 WEB = Path(__file__).parent / "web"
 OPS = ("create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
-       "run", "resume", "allow", "stop", "reset")
+       "run", "resume", "allow", "live", "stop", "reset")
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
 
@@ -74,7 +74,7 @@ class App:
         return checked
 
     async def ping(self, request: Request):
-        busy = any(r["status"] == "running" for r in list(self.engine.runs.values()))
+        busy = any(r["status"] == "running" for r in list(self.engine.runs.values())) or bool(self.engine.live)
         return JSONResponse({"stamp": self.stamp, "busy": busy, "pid": os.getpid()})
 
     async def state(self, request: Request):

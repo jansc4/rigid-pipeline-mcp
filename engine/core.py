@@ -51,6 +51,7 @@ class Engine:
         self.model_saw: dict[str, int] = {}
         self.stopping: set[str] = set()
         self.threads: dict[str, threading.Thread] = {}
+        self.live = None        # trwające nagrywanie w programie, modules/_live.py
         self.approved: dict[str, list[str]] = {}    # trwałe zgody na komendy; poza makrem, żeby model ich nie dopisał
         self.requests: dict[str, dict] = {}         # zgody, na które czeka krok wykonywany osobno (macro_do)
         self.answered: dict[str, bool] = {}     # makro -> odpowiedź na ostatnią prośbę z macro_do
@@ -264,7 +265,7 @@ class Engine:
     def view(self, macro: dict) -> dict:
         return {**{k: macro.get(k) for k in ("id", "name", "desc", "params", "steps", "changes", "updated")},
                 "can_undo": bool(self.undo.get(macro["id"])) and not self._running(macro),
-                "run": self._run_view(macro), "request": self.requests.get(macro["id"]),
+                "run": self._run_view(macro), "live": self.live.view() if self.live and self.live.macro == macro["id"] else None, "request": self.requests.get(macro["id"]),
                 **self._flow_view(macro)}
 
     def brief(self, macro: dict) -> dict:
@@ -616,12 +617,25 @@ class Engine:
         self._launch(x, run)
         return x
 
-    def op_resume(self, by: str, macro: str, answer: Any = None, skip: bool = False) -> dict:
+    def op_resume(self, by: str, macro: str, answer: Any = None, skip: bool = False, start=None) -> dict:
+        """start: wcześniejszy krok z tej samej listy, od którego zacząć jeszcze raz."""
         x = self._macro(macro)
         run = self._paused(x)
         if not run:
             raise MacroError("this macro is already working" if self._running(x) else
                              "there is nothing to continue; use run")
+        if start not in (None, "") and run["at"]:
+            siblings, now, _ = m.locate(x["steps"], run["at"])
+            chosen = next((i for i, s in enumerate(siblings) if s["id"] == m.step_id(x, start)), None)
+            if chosen is None or chosen > now:
+                raise MacroError("start must be an earlier step of the same list")
+            run["at"] = siblings[chosen]["id"]
+            for step in siblings[chosen:now + 1]:
+                run["steps"].pop(step["id"], None)
+                run.get("memory", {}).pop(step["id"], None)
+                run["frames"].pop(step["id"], None)
+            self._launch(x, run)
+            return x
         if run["status"] == "waiting" and not skip and run["ask"].get("consent"):
             raise MacroError("only the user can allow this, with a button in the macro window")
         if run["status"] == "waiting" and not skip and (run["ask"].get("spot") or run["ask"].get("windows")):
@@ -680,6 +694,24 @@ class Engine:
             self.stopping.add(x["id"])
         return x
 
+    def op_live(self, by: str, macro: str, on: bool = True, back: str = "") -> dict:
+        """Nagrywanie w samym programie: włącza je i wyłącza człowiek."""
+        x = self._macro(macro)
+        if by != "user":
+            raise MacroError("only the user can record")
+        if on and self._running(x):
+            raise MacroError("the macro is working; stop it first")
+        if self.live:
+            self.live.stop()
+        if on:
+            from modules._live import Live
+            try:
+                self.live = Live(self, x["id"], back)
+            except ValueError as problem:
+                raise MacroError(str(problem)) from None
+        self._touch()
+        return x
+
     def op_reset(self, by: str, macro: str) -> dict:
         x = self._macro(macro)
         if self._running(x):
@@ -689,7 +721,7 @@ class Engine:
         self._touch()
         return x
 
-    def do(self, by: str, macro: str, step: dict, after=None, save: bool = True) -> dict:
+    def do(self, by: str, macro: str, step: dict, after=None, save: bool = True, quick: bool = False) -> dict:
         """Wykonuje jeden krok od razu i dopisuje go do makra tylko wtedy, gdy się udał (i save)."""
         with self.lock:
             x = self._macro(macro)
@@ -713,7 +745,7 @@ class Engine:
                 keys += ["screen", "browser"]       # sam klika, więc nie pytamy, czy wolno
         halt = threading.Event()
         ctx = Context(halt.is_set, stop=halt.set, allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
-                      shared=shared, macro=x["id"], single=True, by=by)
+                      shared=shared, macro=x["id"], single=True, by=by, quick=quick)
         output, error = None, None
         try:
             output = _plain(block.run(ctx, **args))

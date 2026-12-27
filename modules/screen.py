@@ -22,6 +22,7 @@ from modules.llm import ANSWERS, connect, question
 
 MODULE = Module("screen", "Ekran")
 WAIT = "Ile sekund czekać na element"
+REOPEN_WAIT = 15        # okienko otwarte na nowo bywa puste, dopóki program nie skończy tej samej pracy
 
 
 # --- klocki ---------------------------------------------------------------
@@ -45,7 +46,7 @@ def choose_window(ctx, name, timeout):
     ctx.shared.pop("menu", None)
     ctx.shared.pop("chain", None)
     ctx.shared["window"] = {"name": name, "id": found["id"], "title": found["title"]}
-    desk.activate(found["id"])
+    desk.activate(found["id"], always=True)         # zaczynamy bez okienek z poprzedniego razu
     ctx.sleep(0.4)
     _finish(ctx)
     return found["title"]
@@ -308,15 +309,19 @@ def _park(ctx) -> None:
         pass
 
 
-def _to_front(ctx) -> None:
-    """Przy pracy krok po kroku okno makr bywa na wierzchu."""
+def _to_front(ctx) -> bool:
+    """Przy pracy krok po kroku okno makr bywa na wierzchu. Zwraca, czy okno programu straciło przez to fokus."""
     if ctx.single and ctx.by == "user" and ctx.shared.get("window"):
         desk.area(ctx.shared)
-        desk.activate(ctx.shared["window"]["id"])
-        ctx.sleep(0.35)
+        if desk.activate(ctx.shared["window"]["id"]):
+            ctx.sleep(0.35)
+            return True
+    return False
 
 
 def _finish(ctx, park: bool = True, settle: bool = True) -> None:
+    if ctx.quick:
+        return
     if park:
         _park(ctx)
     if not ctx.single:
@@ -337,7 +342,7 @@ def _finish(ctx, park: bool = True, settle: bool = True) -> None:
 def _find(ctx, field: str, at: dict, timeout: float) -> tuple[float, float]:
     """Punkt do kliknięcia albo NeedsSpot."""
     _ask_for_hands(ctx)
-    _to_front(ctx)
+    covered = _to_front(ctx)
     home, chain = ctx.settings["home"], ctx.shared.setdefault("chain", [])
     recording = ctx.single and ctx.by == "user"
     started, parked, raised, replayed = time.monotonic(), False, False, False
@@ -347,11 +352,11 @@ def _find(ctx, field: str, at: dict, timeout: float) -> tuple[float, float]:
         if hit["found"]:
             break
         waited = time.monotonic() - started
-        if recording and chain and not replayed and waited > 0.8:
+        if covered and chain and not replayed and waited > 0.8:
             # klik w okno makr zamknął menu albo dymek: otwórz je tak samo jak przed chwilą
             replayed = True
             _replay(ctx, chain)
-            started = time.monotonic()
+            started, timeout = time.monotonic(), max(timeout, REOPEN_WAIT)
             continue
         if waited > timeout:
             if (guess := None if ctx.single else _guess(ctx, at, image)) is not None:
@@ -373,7 +378,8 @@ def _find(ctx, field: str, at: dict, timeout: float) -> tuple[float, float]:
 
 def _replay(ctx, chain: list[dict]) -> None:
     for step in chain:
-        for _ in range(10):
+        end = time.monotonic() + REOPEN_WAIT
+        while time.monotonic() < end:
             hit = desk.look(ctx.settings["home"], ctx.shared, step["at"])
             if hit["found"]:
                 _click(ctx, hit["x"], hit["y"], step.get("button", "left"))
