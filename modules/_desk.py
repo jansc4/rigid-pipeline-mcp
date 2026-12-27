@@ -29,6 +29,7 @@ from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import unwrap_msg
 
 from modules import _picture as pic
+from modules._escape import EscapeKey
 from modules._portal import PortalInput, state_dir
 
 KEEP_SHOTS = 60
@@ -265,15 +266,18 @@ def look(home: str, shared: dict, spot: dict, image=None) -> dict:
 # --- mysz i klawiatura ----------------------------------------------------
 
 class _Hands:
-    """Jedna sesja sterowania na cały silnik. Oddaje mysz po IDLE sekundach bez użycia."""
+    """Jedna sesja sterowania na cały silnik. Oddaje mysz po IDLE sekundach bez użycia.
+    Dopóki makro ma mysz, Esc je zatrzymuje."""
 
     def __init__(self):
         self.lock = threading.RLock()
         self.device = self.handle = self.timer = None
         self.owner, self.used = None, 0.0
+        self.stop = lambda: None
+        self.escape = EscapeKey(lambda: self.stop())
 
     @contextmanager
-    def use(self, owner: str):
+    def use(self, owner: str, stop):
         with self.lock:
             if self.device and self.owner != owner and time.monotonic() - self.used < 5:
                 raise ValueError("another macro is using the mouse and keyboard right now")
@@ -281,7 +285,8 @@ class _Hands:
                 self.timer.cancel()
             if self.device is None:
                 self._open()
-            self.owner = owner
+            self.owner, self.stop = owner, stop
+            self.escape.on()
             try:
                 yield self.device
             except BaseException:
@@ -291,6 +296,22 @@ class _Hands:
             self.timer = threading.Timer(IDLE, self.close)
             self.timer.daemon = True
             self.timer.start()
+
+    def key(self, chord: str) -> None:
+        """Własny Esc makra ma trafić do aplikacji, a nie zatrzymać makro."""
+        own = "esc" in chord.lower().split("+")
+        if own:
+            self.escape.off()
+        self.device.key(chord)
+        if own:
+            time.sleep(0.05)
+            self.escape.on()
+
+    def rest(self) -> None:
+        """Makro skończyło: Esc od razu wraca do aplikacji, a sesja sterowania jeszcze chwilę czeka."""
+        with self.lock:
+            self.stop = lambda: None
+            self.escape.off()
 
     def _open(self) -> None:
         handle = (state_dir() / "macro.lock").open("w")     # mysz jest jedna na całym komputerze
@@ -309,6 +330,7 @@ class _Hands:
         with self.lock:
             device, handle = self.device, self.handle
             self.device = self.handle = None
+            self.escape.close()
             if device:
                 device.close()
             if handle:

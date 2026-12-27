@@ -75,3 +75,21 @@ def test_plugin_has_the_current_window():
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
     assert (folder / "client.js").read_text("utf-8") == build.client()
+
+
+def test_model_wraps_ready_steps_in_a_loop(macro):
+    macro("create", name="w", desc="")
+    for text in "abc":
+        macro("add", macro="w", block="log", args={"text": text})
+    macro("add", macro="w", block="repeat", args={"times": 2}, around=[2, 3])
+    text = macro("run", macro="w")
+    assert "status: done" in text and [x.strip() for x in text.split("log:")[-1].split()][:5] == list("abcbc"), text
+
+
+def test_model_sees_open_windows_and_server_instructions(macro, monkeypatch):
+    spec = importlib.util.spec_from_file_location("gateway", client.ROOT / "gateway.py")
+    gateway = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gateway)
+    assert "macro_list" in gateway.mcp.instructions and "source" in gateway.mcp.instructions
+    # bez pulpitu lista okien jest pusta, a macro_list dalej działa
+    assert "blocks" in macro("list")

@@ -199,10 +199,11 @@ class Context:
                  progress: Callable[[str], None] = lambda text: None, allowed: tuple[str, ...] = (),
                  memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None,
                  settings: dict | None = None, shared: dict | None = None, macro: str = "",
-                 single: bool = False, by: str = "user"):
+                 single: bool = False, by: str = "user", stop: Callable[[], None] = lambda: None):
         self._stopping = stopping
         self._allowed = allowed
         self.stopping = stopping
+        self.stop = stop                # zatrzymuje makro, np. gdy człowiek naciśnie Esc
         self.settings = settings or {}  # ustawienia z okna: db (domyślna baza), backups (folder kopii)
         self.shared = {} if shared is None else shared      # wspólne dla kroków jednego uruchomienia, np. wybrane okno
         self.macro = macro

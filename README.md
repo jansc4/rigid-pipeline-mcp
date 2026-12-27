@@ -57,6 +57,8 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (rest
 - Moving, deleting and overwriting files need your permission in the window; the model cannot give it. You see the whole list with sizes and allow it once.
 - Deleting rows and changes made with the `sql` block also need permission, and a copy of the database is made first (the last 10 are kept in `backups/`).
 - **Record on a preview**: pick a window, click on its picture, and each click really happens and becomes a block. A macro asks once per run before it takes the mouse. When it can't find an element, it asks the local model, and if that isn't sure, you.
+- **Select and drag blocks**: tick several (Shift takes everything in between), drag them together or put them inside a loop or a condition, for example after a recording without a loop.
+- **Esc stops a macro** that holds the mouse, also when another window is active (KDE). Esc sent by the macro itself goes to the app. When the macro does not use the mouse, Esc works in the macro window.
 - Every block shows what it takes and gives; results that don't fit are pointed out before the run.
 - The `bash` block needs permission for its exact command. The permission stays with the macro until the command changes; when a value could act as code (e.g. in `awk` or `bash -c`), it asks again for every new value.
 - Deleted and replaced files go to the system trash (except when `write_file` overwrites). Every change is logged in `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.
@@ -132,6 +134,8 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness 
 - Przenoszenie, usuwanie i nadpisywanie plików wymaga Twojej zgody w oknie; model nie może jej udzielić. Widzisz całą listę z rozmiarami i zatwierdzasz ją raz.
 - Usuwanie wierszy i zmiany z klocka `sql` też wymagają zgody, a przed nimi powstaje kopia bazy (10 ostatnich w `backups/`).
 - **Nagrywaj na podglądzie**: wybierasz okno i klikasz na jego obrazie, a każdy klik dzieje się naprawdę i staje się klockiem. Makro raz na uruchomienie pyta o zgodę na mysz. Gdy nie widzi elementu, pyta lokalny model, a jeśli ten nie jest pewny, Ciebie.
+- **Zaznaczaj i przeciągaj klocki**: zaznacz kilka (Shift bierze wszystko pomiędzy), przeciągnij je razem albo włóż do pętli lub warunku, na przykład po nagraniu bez pętli.
+- **Esc zatrzymuje makro**, które trzyma mysz, także gdy aktywne jest inne okno (KDE). Esc wysłany przez samo makro trafia do aplikacji. Gdy makro nie używa myszy, Esc działa w oknie makr.
 - Każdy klocek pokazuje, co dostaje i co daje, a niepasujące wyniki widać przed startem.
 - Klocek `bash` wymaga zgody na dokładną treść komendy. Zgoda zostaje przy makrze, dopóki komenda się nie zmieni; gdy wartość może zadziałać jak kod (np. w `awk` albo `bash -c`), pyta przy każdej nowej wartości.
 - Usunięte i zastąpione pliki trafiają do kosza systemowego (oprócz nadpisania przez `write_file`). Każda zmiana jest zapisana w `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.

@@ -1,6 +1,7 @@
 """Klocki ekranowe i nagrywanie na sztucznym pulpicie: bez KDE, myszy i schowka."""
 
 import json
+import time
 
 import cv2
 import numpy as np
@@ -63,6 +64,22 @@ class Desktop:
         return [e[3] for e in self.events if e[0] == "click"]
 
 
+class Escape:
+    """Skrót globalny bez KDE: pressed() to naciśnięcie Esc przez człowieka."""
+
+    def __init__(self, pressed, desktop):
+        self.pressed, self.desktop, self.taken = pressed, desktop, False
+
+    def on(self):
+        self.taken = True
+
+    def off(self):
+        self.taken = False
+        self.desktop.events.append(("esc free",))
+
+    close = off
+
+
 @pytest.fixture
 def pc(monkeypatch, tmp_path):
     fake = Desktop()
@@ -72,6 +89,7 @@ def pc(monkeypatch, tmp_path):
     monkeypatch.setattr(desk, "window_info", fake.info)
     monkeypatch.setattr(desk, "activate", lambda uid: fake.events.append(("front", uid)))
     monkeypatch.setattr(desk, "PortalInput", lambda: fake)
+    monkeypatch.setattr(desk, "EscapeKey", lambda pressed: Escape(pressed, fake))
     monkeypatch.setattr(desk, "hands", desk._Hands())
     monkeypatch.setattr(desk, "clip_types", lambda: ["image/png"] if fake.clip[:4] == b"\x89PNG" else ["text/plain"] if fake.clip else [""])
     monkeypatch.setattr(desk, "clip_text", lambda: fake.clip.decode())
@@ -269,3 +287,24 @@ def test_pictures_and_anchors_are_only_read_from_their_folders(engine):
             desk.anchor_file(str(engine.folder), bad)
     with pytest.raises(MacroError, match="missing"):
         engine.op_add("model", "w", {"block": "click", "args": {"at": {"anchor": "../a.png"}}})
+
+
+def test_escape_stops_the_macro_but_its_own_escape_does_not(engine, do, pc):
+    shot = do("window", name="opera")["shot"]
+    do("click", at={"shot": shot, "x": 60, "y": 52}, timeout=0)
+    engine.op_add("user", "w", {"block": "key", "args": {"keys": "esc"}})
+    engine.op_add("user", "w", {"block": "wait", "args": {"seconds": 5}})
+    pc.on["left", "a"] = lambda: None
+    pc.events = []
+    engine.op_run("user", "w")
+    engine.wait("w", 3)
+    engine.op_allow("user", "w")
+    end = time.monotonic() + 5
+    while ("key", "esc") not in pc.events and time.monotonic() < end:
+        time.sleep(0.02)
+    assert pc.events[pc.events.index(("key", "esc")) - 1] == ("esc free",)      # klawisz makra idzie do aplikacji
+    time.sleep(0.3)
+    assert desk.hands.escape.taken
+    desk.hands.escape.pressed()
+    engine.wait("w", 2)
+    assert engine.runs["w"]["status"] == "stopped" and not desk.hands.escape.taken

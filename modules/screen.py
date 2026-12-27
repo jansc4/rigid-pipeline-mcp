@@ -273,13 +273,13 @@ def _ask_for_hands(ctx, name: str = "") -> None:
 
 
 def _hands(ctx):
-    return desk.hands.use(ctx.macro)
+    return desk.hands.use(ctx.macro, ctx.stop)
 
 
 def _keys(ctx, chord: str) -> None:
     ctx.check_stop()
-    with _hands(ctx) as device:
-        device.key(chord)
+    with _hands(ctx):
+        desk.hands.key(chord)
 
 
 def _click(ctx, x: float, y: float, button: str) -> None:

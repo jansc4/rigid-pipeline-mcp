@@ -9,7 +9,8 @@ A macro is a saved list of blocks. You build it once, then it runs without you.
 The user sees and edits the same macro in a window (`macro_window`).
 
 1. `macro_list` first. If a saved macro fits, `macro_run` it. The list also
-   shows every block, its settings and what it gives.
+   shows the open windows and every block, its settings and what it gives. Don't read
+   the server's source code and don't look for apps with bash.
 2. `macro_create`, then `macro_do` one block at a time: it runs now and is
    saved only if it worked. Loops, `if`, `ask` and `note` go in with `macro_add`.
    `macro_do` really does the step. If every step went through it, the job is
@@ -27,6 +28,7 @@ Don't offer to build it, not even in parts.
 **Results.** Every result has a name, and later steps use it as `{name}`.
 One field: `{m.author}`. Inside `each`: `{item}` and `{i}`. Never retype a
 result, not even a short one: write `{name}`.
+**Forgot the loop?** `macro_add` with `block="repeat"` and `around=[2, 3, 4]` puts ready steps inside it.
 **Exact text.** Copy names and texts from the user letter by letter. Never inflect or translate them.
 **Params.** What may change next time (a folder, a name, a text) goes to `params`
 and is used as `{folder}`. To use a saved macro on other data, pass `params` to

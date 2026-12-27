@@ -2,7 +2,7 @@
 # Uruchamiane przez run.sh wewnątrz prywatnego dbus.
 pipewire & sleep 1                          # bez wireplumbera: przejmowałby urządzenia hosta
 kwin_wayland --virtual --width "${SIZE%x*}" --height "${SIZE#*x}" \
-  --no-lockscreen --no-global-shortcuts --socket wayland-nest & sleep 3
+  --no-lockscreen --socket wayland-nest & sleep 3
 export WAYLAND_DISPLAY=wayland-nest QT_QPA_PLATFORM=wayland
 dbus-update-activation-environment WAYLAND_DISPLAY QT_QPA_PLATFORM XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR
 /usr/lib/x86_64-linux-gnu/libexec/xdg-desktop-portal-kde & sleep 1
