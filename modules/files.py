@@ -1,9 +1,10 @@
 """modules/files.py — klocki do plików. Dochodzą po jednym, po przeglądzie starych z blocks/."""
 
+import json
 import re
 from pathlib import Path
 
-from engine.blocks import Module, file, flag, folder, number, text
+from engine.blocks import Module, choice, file, flag, folder, long_text, new_file, number, text
 
 MODULE = Module("files", "Pliki")
 
@@ -133,3 +134,49 @@ def _docx(ctx, path: Path) -> str:
         else:
             lines.append(part.text)
     return _need_text("\n".join(lines), path)
+
+
+@MODULE.block("write_file", "Zapisz plik", "Writes text to a file and returns its path. To save an earlier result, "
+              "content is just {name}: it is written whole, never retype it. A list gets one line per item. "
+              "mode: new stops if the file already exists, append adds at the end, overwrite needs the user's "
+              "permission. Only text you write yourself goes in parts of about 30 lines: first new, then append.",
+              kind="files", path=new_file("Plik"), content=long_text("Treść"),
+              mode=choice("Tryb", {"new": "nowy plik", "append": "dopisz", "overwrite": "nadpisz"}, "new"),
+              separator=text("Między elementami listy (\\n to nowa linia)", "\\n", advanced=True))
+def write_file(ctx, path, content, mode, separator):
+    target = Path(path).expanduser()
+    if not target.is_absolute():
+        raise ValueError(f"path must be a full path, got {path}")
+    if target.is_dir():
+        raise ValueError(f"{path} is a folder, not a file")
+    if mode == "new" and target.exists():
+        raise ValueError(f"the file {path} already exists; use another name, or mode append or overwrite")
+    if mode == "overwrite" and target.exists():
+        ctx.need_consent("overwrite", str(target))
+    body = _to_text(content, separator)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "append" and _unfinished_line(target):
+        body = "\n" + body
+    with open(target, {"new": "x", "append": "a", "overwrite": "w"}[mode], encoding="utf-8", newline="") as f:
+        f.write(body)
+    return str(target)
+
+
+def _to_text(content, separator: str) -> str:
+    def one(value) -> str:
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+    if not isinstance(content, list):
+        return one(content)
+    between = str(separator).replace("\\n", "\n").replace("\\t", "\t")
+    end = "\n" if content and between.endswith("\n") else ""
+    return between.join(one(v) for v in content) + end
+
+
+def _unfinished_line(path: Path) -> bool:
+    """Czy plik kończy się w środku linii? Wtedy dopisywany tekst zaczyna nową."""
+    if not path.exists() or path.stat().st_size == 0:
+        return False
+    with open(path, "rb") as f:
+        f.seek(-1, 2)
+        return f.read() != b"\n"

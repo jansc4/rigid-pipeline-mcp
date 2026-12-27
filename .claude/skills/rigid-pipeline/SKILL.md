@@ -140,7 +140,8 @@ saved only if it worked); loops, `if` and `ask` go in with `macro_add`.
 On an error fix that one step with `macro_change`, then `macro_continue`.
 The user edits the same macro in a window (`macro_window`), so read the
 returned step list before using a step number. So far there are
-logic blocks, find_files and read_file (also epub, pdf, docx); for the rest use the tools above.
+logic blocks, find_files, read_file (also epub, pdf, docx) and
+write_file (overwriting waits for the user's permission in the window); for the rest use the tools above.
 
 ## Long writes
 

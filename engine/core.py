@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from engine import macros as m
-from engine.blocks import Block, Context, Stopped, load_modules
+from engine.blocks import Block, Context, NeedsConsent, Stopped, load_modules
 from engine.macros import MacroError
 
 LOG_LINES = 200
@@ -199,7 +199,9 @@ class Engine:
         n = m.number_of(macro, run["at"]) if run["at"] else None
         if run["status"] == "waiting":
             out["question"] = run["ask"]["question"]
-            out["next"] = ("This question is for the user: ask them, then macro_continue with their answer."
+            out["next"] = ("Only the user can allow this, with a button in the macro window (macro_window gives its "
+                           "address). Tell them, then check with macro_show." if run["ask"].get("consent") else
+                           "This question is for the user: ask them, then macro_continue with their answer."
                            if run["ask"]["who"] == "user" else
                            "This question is for you: check it, then macro_continue with your answer.")
         elif run["status"] == "failed":
@@ -319,6 +321,9 @@ class Engine:
         run = self.runs.get(x["id"])
         if run and run["status"] != "running":
             run["steps"].pop(sid, None)
+            if run["status"] == "waiting" and run["at"] == sid:     # pytanie dotyczyło starej wersji kroku
+                run.update(status="stopped", ask=None)
+            self._save_run(run)
         self._save_macro(x)
         return x
 
@@ -423,7 +428,8 @@ class Engine:
         if unknown := set(params or {}) - set(values):
             raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
-               "values": {**values, **(params or {})}, "log": [], "ask": None, "error": None, "started": time.time()}
+               "values": {**values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [],
+               "started": time.time()}
         self.runs[x["id"]] = run
         self._launch(x, run)
         return x
@@ -434,6 +440,8 @@ class Engine:
         if not run:
             raise MacroError("this macro is already working" if self._running(x) else
                              "there is nothing to continue; use run")
+        if run["status"] == "waiting" and not skip and run["ask"].get("consent"):
+            raise MacroError("only the user can allow this, with a button in the macro window")
         if run["status"] == "waiting" and not skip:
             if answer in (None, ""):
                 raise MacroError(f"the macro waits for an answer to: {run['ask']['question']}")
@@ -448,6 +456,24 @@ class Engine:
             run["frames"].pop(run["at"], None)
             self._advance(x, run)
         self._launch(x, run)
+        return x
+
+    def op_allow(self, by: str, macro: str, yes: bool = True) -> dict:
+        """Odpowiedź na NeedsConsent. Tylko z okna: model nie może zgodzić się sam."""
+        x = self._macro(macro)
+        run = self._paused(x)
+        if by != "user":
+            raise MacroError("only the user can allow this, with a button in the macro window")
+        if not run or run["status"] != "waiting" or not run["ask"].get("consent"):
+            raise MacroError("nothing waits for permission")
+        if yes:
+            run.setdefault("consents", []).append(run["ask"]["consent"])
+            self._launch(x, run)
+        else:
+            error = "the user did not allow this"
+            run["steps"][run["at"]] = {"state": "failed", "error": error}
+            run["ask"] = None
+            self._finish(run, "failed", error)
         return x
 
     def op_stop(self, by: str, macro: str) -> dict:
@@ -483,6 +509,9 @@ class Engine:
         ctx = Context()
         try:
             output = _plain(block.run(ctx, **args))
+        except NeedsConsent as e:
+            return {"ok": False, "image": None, "macro": x,
+                    "error": f"{e}. Add the step with macro_add and macro_run the macro: the user will be asked in the window"}
         except Exception as e:
             return {"ok": False, "error": _message(e), "image": ctx.image, "macro": x}
         with self.lock:
@@ -647,13 +676,15 @@ class Engine:
                 state["progress"] = str(text)[:200]
                 self._touch()
 
-            ctx = Context(lambda: mid in self.stopping, progress)
+            ctx = Context(lambda: mid in self.stopping, progress, tuple(run.get("consents", ())))
             started = time.monotonic()
-            output, error, stopped = None, None, False
+            output, error, stopped, consent = None, None, False, None
             try:
                 output = _plain(block.run(ctx, **args))
             except Stopped:
                 stopped = True
+            except NeedsConsent as e:
+                consent = e
             except Exception as e:
                 error = _message(e)
             with self.lock:
@@ -664,6 +695,11 @@ class Engine:
                 if stopped:
                     run["steps"].pop(sid, None)
                     return self._finish(run, "stopped")
+                if consent:
+                    run["steps"][sid] = {"state": "waiting"}
+                    run["ask"] = {"step": sid, "question": str(consent), "who": "user",
+                                  "consent": consent.what, "subject": consent.subject}
+                    return self._finish(run, "waiting")
                 if error:
                     run["steps"][sid] = {**result, "error": error}
                     return self._finish(run, "failed", error)

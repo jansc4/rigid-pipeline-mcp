@@ -29,18 +29,30 @@ class Stopped(Exception):
     """Ktoś poprosił o zatrzymanie makra."""
 
 
+class NeedsConsent(Exception):
+    """Klocek chce zrobić coś, na co musi się zgodzić człowiek w oknie."""
+
+    def __init__(self, what: str, subject: str):
+        super().__init__(f"the user has to allow this first: {what} {subject}")
+        self.what, self.subject = what, subject
+
+
 @dataclass(frozen=True)
 class Field:
     label: str
-    type: str = "text"              # text | number | choice | list | flag | folder | file
+    type: str = "text"              # text | number | choice | list | flag | long | folder | file | new_file
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
     advanced: bool = False          # w oknie schowane pod „Zaawansowane”
 
 
-def text(label: str, default: str | None = None) -> Field:
-    return Field(label, "text", default, default is None)
+def text(label: str, default: str | None = None, advanced: bool = False) -> Field:
+    return Field(label, "text", default, default is None, advanced=advanced)
+
+
+def long_text(label: str) -> Field:
+    return Field(label, "long")
 
 
 def number(label: str, default: float | None = None, advanced: bool = False) -> Field:
@@ -61,6 +73,10 @@ def folder(label: str) -> Field:
 
 def file(label: str) -> Field:
     return Field(label, "file")
+
+
+def new_file(label: str) -> Field:
+    return Field(label, "new_file")     # plik, którego może jeszcze nie być
 
 
 def choice(label: str, choices: dict[str, str], default: str | None = None) -> Field:
@@ -108,10 +124,19 @@ class Context:
     """To, co klocek dostaje od silnika jako pierwszy argument."""
 
     def __init__(self, stopping: Callable[[], bool] = lambda: False,
-                 progress: Callable[[str], None] = lambda text: None):
+                 progress: Callable[[str], None] = lambda text: None, allowed: tuple[str, ...] = ()):
         self._stopping = stopping
+        self._allowed = allowed
         self.progress = progress        # krótki tekst widoczny przy działającym kroku
         self.image: str | None = None   # ścieżka obrazu do pokazania modelowi i człowiekowi
+
+    def need_consent(self, what: str, subject: str) -> None:
+        """Wołaj PRZED zrobieniem czegoś, czego nie da się cofnąć. Bez zgody klocek
+        przerywa pracę, okno pyta człowieka, a po zgodzie klocek rusza od nowa.
+        Zgoda na dane `what` obowiązuje do końca uruchomienia. Nowe `what`
+        wymaga też tekstu w CONSENTS w engine/web/window.js."""
+        if what not in self._allowed:
+            raise NeedsConsent(what, subject)
 
     def check_stop(self) -> None:
         if self._stopping():

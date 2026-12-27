@@ -6,6 +6,7 @@ from ebooklib import epub
 from pypdf import PdfWriter
 
 from engine.core import Engine
+from engine.macros import MacroError
 from engine.server import folders
 
 
@@ -121,3 +122,98 @@ def test_not_a_text_file(do, tmp_path):
     assert "there is no file" in do("read_file", path=str(tmp_path / "nie-ma"))["error"]
     (tmp_path / "win.txt").write_bytes("zażółć\r\nx".encode("utf-16"))
     assert do("read_file", path=str(tmp_path / "win.txt"))["output"] == "zażółć\nx"
+
+
+@pytest.fixture
+def engine(tmp_path):
+    return Engine(tmp_path / "engine")
+
+
+def finish(engine, *steps):
+    engine.op_create("model", "w", steps=list(steps))
+    engine.op_run("model", "w")
+    engine.wait("w", 5)
+    return engine.runs["w"]
+
+
+def write(path, content, **args):
+    return {"block": "write_file", "args": {"path": str(path), "content": content, **args}}
+
+
+def test_new_file_never_replaces(do, tmp_path):
+    target = tmp_path / "nowy" / "a.txt"
+    assert do("write_file", path=str(target), content="raz")["output"] == str(target)
+    assert "already exists" in do("write_file", path=str(target), content="dwa")["error"]
+    assert target.read_text() == "raz"
+    assert do("write_file", path=str(target), content="dwa\n", mode="append")["ok"]
+    assert do("write_file", path=str(target), content="trzy", mode="append")["ok"]
+    assert target.read_text() == "raz\ndwa\ntrzy"
+    assert "is a folder" in do("write_file", path=str(tmp_path), content="x")["error"]
+    assert "full path" in do("write_file", path="a.txt", content="x")["error"]
+
+
+def test_whole_results_go_straight_to_a_file(engine, tmp_path):
+    long = "zażółć\n" * 5000
+    (tmp_path / "in.txt").write_text(long)
+    run = finish(
+        engine,
+        {"block": "read_file", "args": {"path": str(tmp_path / "in.txt")}, "save_as": "tekst"},
+        write(tmp_path / "copy.txt", "{tekst}"),
+        {"block": "find_files", "args": {"folder": str(tmp_path), "pattern": "*.txt"}, "save_as": "pliki"},
+        write(tmp_path / "list.md", "{pliki}"),
+        write(tmp_path / "list.csv", "{pliki}", separator=";"),
+    )
+    assert run["status"] == "done", run
+    assert (tmp_path / "copy.txt").read_text() == long
+    paths = [str(tmp_path / "copy.txt"), str(tmp_path / "in.txt")]
+    assert (tmp_path / "list.md").read_text() == "\n".join(paths) + "\n"
+    assert (tmp_path / "list.csv").read_text() == ";".join(paths)
+
+
+def test_overwriting_asks_the_user_once_per_run(engine, tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / name).write_text("old")
+    run = finish(engine, {"block": "each", "args": {"list": ["a", "b"]}, "steps": [
+        write(f"{tmp_path}/{{item}}", "new", mode="overwrite")]})
+    assert run["status"] == "waiting" and run["ask"]["subject"] == str(tmp_path / "a")
+    assert "Only the user" in engine.text(engine._macro("w"))["next"]
+    for refused in (lambda: engine.op_resume("model", "w", answer="yes"), lambda: engine.op_allow("model", "w")):
+        with pytest.raises(MacroError, match="only the user"):
+            refused()
+    assert (tmp_path / "a").read_text() == "old"
+    engine.op_allow("user", "w")
+    engine.wait("w", 5)
+    assert engine.runs["w"]["status"] == "done"
+    assert (tmp_path / "a").read_text() == (tmp_path / "b").read_text() == "new"
+    engine.op_run("user", "w")
+    engine.wait("w", 5)
+    assert engine.runs["w"]["status"] == "waiting"      # nowe uruchomienie, nowa zgoda
+
+
+def test_refused_overwrite_changes_nothing_and_can_be_fixed(engine, tmp_path):
+    (tmp_path / "a").write_text("old")
+    finish(engine, write(tmp_path / "a", "new", mode="overwrite"))
+    engine.op_allow("user", "w", yes=False)
+    assert engine.runs["w"]["status"] == "failed" and (tmp_path / "a").read_text() == "old"
+    engine.op_change("model", "w", 1, {"path": str(tmp_path / "b")})
+    engine.op_resume("model", "w")
+    engine.wait("w", 5)
+    assert engine.runs["w"]["status"] == "done" and (tmp_path / "b").read_text() == "new"
+
+
+def test_changing_a_waiting_step_asks_again(engine, tmp_path):
+    for name in ("a", "b"):
+        (tmp_path / name).write_text("old")
+    finish(engine, write(tmp_path / "a", "new", mode="overwrite"))
+    engine.op_change("model", "w", 1, {"path": str(tmp_path / "b")})
+    with pytest.raises(MacroError, match="nothing waits"):
+        engine.op_allow("user", "w")
+    engine.op_resume("model", "w")
+    engine.wait("w", 5)
+    assert engine.runs["w"]["ask"]["subject"] == str(tmp_path / "b")
+
+
+def test_trying_an_overwrite_does_not_skip_the_permission(do, tmp_path):
+    (tmp_path / "a").write_text("old")
+    out = do("write_file", path=str(tmp_path / "a"), content="new", mode="overwrite")
+    assert not out["ok"] and "macro_run" in out["error"] and (tmp_path / "a").read_text() == "old"

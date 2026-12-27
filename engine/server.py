@@ -32,7 +32,7 @@ from engine.macros import MacroError, write_json
 PORT = 8717
 WEB = Path(__file__).parent / "web"
 OPS = ("create", "edit", "delete", "add", "change", "remove", "move", "undo", "accept", "reject",
-       "run", "resume", "stop", "reset")
+       "run", "resume", "allow", "stop", "reset")
 BY_NUMBER = ("add", "change", "remove", "move")
 MAX_WAIT = 300
 
