@@ -13,6 +13,7 @@ przenieść).
 import copy
 import json
 import os
+import sys
 import threading
 import time
 from difflib import SequenceMatcher
@@ -466,8 +467,46 @@ class Engine:
         self._save_macro(x)
         return x
 
+    def _several(self, x: dict, refs: list) -> list[str]:
+        """Zaznaczone kroki w kolejności z makra; krok ze środka zaznaczonego jedzie razem z nim."""
+        chosen = {m.step_id(x, r) for r in refs}
+        if not chosen:
+            raise MacroError("no steps given")
+        return [s["id"] for s, _ in m.walk(x["steps"]) if s["id"] in chosen and not chosen & set(m.ancestors(x, s["id"]))]
+
+    def op_wrap(self, by: str, macro: str, steps: list, step: dict) -> dict:
+        """Wkłada gotowe kroki do nowej pętli albo warunku, w miejscu pierwszego z nich."""
+        x = self._macro(macro)
+        chosen = self._several(x, steps)
+        for sid in chosen:
+            self._guard(x, sid, moving=True)
+        new = m.new_step(self.blocks, self._pinned(step))
+        if "steps" not in self.blocks[new["block"]].branches:
+            raise MacroError(f"{new['block']} can't hold steps; use repeat, each or if")
+        if by == "model" and x.get("touched"):
+            new["mark"] = {"kind": "added"}
+        self._change(x, by, f"wrap in {new['block']}")
+        here, i, _ = m.locate(x["steps"], chosen[0])
+        here.insert(i, new)
+        new["steps"] += [self._take(x, sid) for sid in chosen]
+        self._save_macro(x)
+        return x
+
+    def _take(self, x: dict, sid: str) -> dict:
+        steps, i, _ = m.locate(x["steps"], sid)
+        return steps.pop(i)
+
     def op_remove(self, by: str, macro: str, step) -> dict:
         x = self._macro(macro)
+        if isinstance(step, list):
+            chosen = self._several(x, step)
+            for sid in chosen:
+                self._guard(x, sid, moving=True)
+            self._change(x, by, f"remove {len(chosen)} steps")
+            for sid in chosen:
+                self._take(x, sid)
+            self._save_macro(x)
+            return x
         sid = m.step_id(x, step)
         steps, i, parent = m.locate(x["steps"], sid)
         run = self._paused(x)
@@ -485,20 +524,20 @@ class Engine:
 
     def op_move(self, by: str, macro: str, step, after=None, before=None, inside=None, branch: str = "steps") -> dict:
         x = self._macro(macro)
-        sid = m.step_id(x, step)
-        self._guard(x, sid, moving=True)
-        steps, i, _ = m.locate(x["steps"], sid)
+        chosen = self._several(x, step if isinstance(step, list) else [step])
+        for sid in chosen:
+            self._guard(x, sid, moving=True)
         target = next((t for t in (after, before, inside) if t not in (None, "")), None)
         if target is not None:
             tid = m.step_id(x, target)
-            if tid == sid or sid in m.ancestors(x, tid):
+            if {tid, *m.ancestors(x, tid)} & set(chosen):
                 raise MacroError("a step can't be moved into itself")
         self._place(x, after, before, inside, branch)       # sprawdza, zanim cokolwiek ruszymy
         after, before, inside = (m.step_id(x, t) if t not in (None, "") else None for t in (after, before, inside))
-        self._change(x, by, f"move {steps[i]['block']}")
-        moved = steps.pop(i)
+        self._change(x, by, f"move {m.find(x, chosen[0])['block'] if len(chosen) == 1 else f'{len(chosen)} steps'}")
+        moved = [self._take(x, sid) for sid in chosen]
         steps, i, _ = self._place(x, after, before, inside, branch)
-        steps.insert(i, moved)
+        steps[i:i] = moved
         self._save_macro(x)
         return x
 
@@ -668,7 +707,8 @@ class Engine:
             keys = [k for (mid, k), until in self.granted.items() if mid == x["id"] and until > now]
             if by == "user":
                 keys += ["screen", "browser"]       # sam klika, więc nie pytamy, czy wolno
-        ctx = Context(allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
+        halt = threading.Event()
+        ctx = Context(halt.is_set, stop=halt.set, allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
                       shared=shared, macro=x["id"], single=True, by=by)
         output, error = None, None
         try:
@@ -683,6 +723,7 @@ class Engine:
                              "Tell the user, call macro_show with wait_seconds=60, and once it is allowed repeat this call with the same arguments"}
         except Exception as e:
             error = _message(e)
+        self._rest()
         with self.lock:
             x = self._macro(x["id"])
             for key in keys:
@@ -925,7 +966,14 @@ class Engine:
         """Wątek jednego uruchomienia."""
         while (ending := self._next(mid, run)) is None:
             pass
+        self._rest()
         self._end(run, *ending)
+
+    @staticmethod
+    def _rest() -> None:
+        """Esc działa tylko podczas pracy. Moduł ekranu bywa niewczytany."""
+        if desk := sys.modules.get("modules._desk"):
+            desk.hands.rest()
 
     def _next(self, mid: str, run: dict) -> tuple | None:
         """Jeden krok. Zwraca (stan, błąd, zrzut), gdy makro ma stanąć."""
@@ -964,7 +1012,7 @@ class Engine:
 
         ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(mid)),
                       run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
-                  copy.deepcopy(run.get("shared", {})), mid)
+                  copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid))
         started = time.monotonic()
         output, error, stopped, consent, lost = None, None, False, None, None
         try:

@@ -17,7 +17,17 @@ from engine.macros import MacroError
 from engine.server import as_text
 
 mcp = FastMCP("macros")
+INSTRUCTIONS = """\
+Macros: repeated work with files, a local model, a database, bash commands and any desktop app (clicks, copy, paste).
+
+Everything you need is in the macro_* tools. Start with macro_list: it shows the saved macros, every block with its settings \
+and the open windows. Don't read this server's source code and don't look for apps with bash: bash may run in a sandbox \
+that can't see them, while the macro tools can.
+
+To work in an app: macro_create, then macro_do with block="window" and a part of the window's title. It returns a picture with \
+numbered elements for the next clicks. The user may have recorded a macro already: macro_show lists its steps."""
 RUN_WAIT = 45
+list_ = list           # niżej `list` to narzędzie
 
 
 async def _ask(op: str, **args) -> dict:
@@ -51,9 +61,16 @@ def _signature(b: dict) -> str:
     return f"{b['name']}({', '.join(fields)}) - {b['desc']}{inside}{gives}"
 
 
+async def _windows() -> list_[str]:
+    try:
+        return (await _ask("titles"))["titles"]
+    except ToolError:           # nie KDE albo pulpit nie odpowiada
+        return []
+
+
 @mcp.tool
 async def list():
-    """Start here. Lists saved macros and the blocks they are built from.
+    """Start here. Lists saved macros, open windows and all blocks with their settings, so there is no need to read any code.
     If a saved macro fits the task, just macro_run it instead of building a new one."""
     macros = (await _ask("list"))["macros"]
     blocks = (await _ask("blocks"))["blocks"]
@@ -68,6 +85,7 @@ async def list():
         about = [f"default database {base['path']}: {known}"[:3000]]
     except ToolError as e:
         about = [f"default database: {e}"]
+    lines.append("open windows: " + ("; ".join(await _windows()) or "unknown"))
     lines += ["blocks:", *(f"  {_signature(b)}" for b in blocks), *about,
               "The user can watch and edit macros in a window; macro_window gives its address."]
     return "\n".join(lines)
@@ -112,10 +130,13 @@ async def do(macro: str, block: str, args: dict[str, Any] | None = None, save_as
 @mcp.tool
 async def add(macro: str, block: str, args: dict[str, Any] | None = None, after: int | None = None,
               before: int | None = None, inside: int | None = None, in_else: bool = False,
-              save_as: str | None = None, title: str | None = None):
+              around: list_[int] | None = None, save_as: str | None = None, title: str | None = None):
     """Adds one step without running it, at the end by default. after / before: a step number.
-    inside: the number of a repeat, each or if step to put it in; in_else=true for the else branch of an if."""
+    inside: the number of a repeat, each or if step to put it in; in_else=true for the else branch of an if.
+    around: numbers of ready steps to put inside this new repeat, each or if, e.g. after a recording without a loop."""
     step = {"block": block, "args": args or {}, "save_as": save_as, "title": title}
+    if around:
+        return await _macro("wrap", macro=macro, steps=around, step=step)
     return await _macro("add", macro=macro, step=step, after=after, before=before, inside=inside,
                         branch="else" if in_else else None)
 

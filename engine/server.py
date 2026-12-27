@@ -33,9 +33,9 @@ from engine.macros import MacroError, write_json
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
-OPS = ("create", "edit", "delete", "add", "change", "remove", "move", "undo", "accept", "reject",
+OPS = ("create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
        "run", "resume", "allow", "stop", "reset")
-BY_NUMBER = ("add", "change", "remove", "move")
+BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
 
 
@@ -163,6 +163,12 @@ class App:
                 raise MacroError("only the user can change the default model server, in the window")
             e.set_default_llm(str(args.get("url") or "").strip())
             return {"rev": e.rev}
+        if op == "titles":
+            from modules import _desk as desk
+            try:
+                return {"titles": [w["title"] for w in desk.windows()][:40]}
+            except (ValueError, RuntimeError, OSError) as problem:
+                raise MacroError(str(problem)) from None
         if op in ("windows", "look"):
             if by != "user":
                 raise MacroError("use macro_do with the window block instead")

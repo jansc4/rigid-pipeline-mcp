@@ -7,7 +7,7 @@ import pytest
 
 from engine.blocks import Module, load_modules, number, text
 from engine.core import Engine
-from engine.macros import MacroError, fill, outline
+from engine.macros import MacroError, fill, outline, walk
 
 gate = threading.Event()
 TEST = Module("test", "Test")
@@ -268,3 +268,24 @@ def test_model_is_sent_to_the_saved_macro_instead_of_a_copy(engine):
         engine.op_change("model", "Katalog tekstów", 1, {"text": "/b x"})
     engine.op_change("model", "Katalog tekstów", 1, {"text": "{folder} y"})
     engine.op_change("user", "Katalog tekstów", 1, {"text": "/b"})
+
+
+
+def test_several_steps_move_wrap_and_go_together(engine):
+    engine.op_create("user", "t", steps=[log(x) for x in "abcde"])
+    order = lambda: [s["args"].get("text", s["block"]) for s, _ in walk(engine.macros["t"]["steps"])]
+    engine.op_move("user", "t", [4, 2], before=1)
+    assert order() == ["b", "d", "a", "c", "e"]
+    engine.op_wrap("user", "t", [3, 1], {"block": "repeat", "args": {"times": 2}})
+    assert order() == ["repeat", "b", "a", "d", "c", "e"]
+    assert [s["args"]["text"] for s in engine.macros["t"]["steps"][0]["steps"]] == ["b", "a"]
+    with pytest.raises(MacroError, match="into itself"):
+        engine.op_move("user", "t", [1, 2], after=3)
+    with pytest.raises(MacroError, match="can't hold steps"):
+        engine.op_wrap("user", "t", [1], log("x"))
+    engine.op_move("user", "t", [5, 6], inside=1)       # c, e na koniec pętli
+    assert order() == ["repeat", "b", "a", "c", "e", "d"]
+    engine.op_remove("user", "t", [1, 2])               # b jedzie razem z pętlą
+    assert order() == ["d"]
+    engine.op_undo("user", "t")
+    assert order() == ["repeat", "b", "a", "c", "e", "d"]
