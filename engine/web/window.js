@@ -505,12 +505,16 @@ function createMacroWindow(React, api) {
   }
 
   /* Dodawanie klocka: wybór z listy, a gdy potrzebuje danych, krótki formularz. */
+  /* „Kliknij” w stałe miejsce okna: ten sam klocek, ale na liście osobno, żeby było go widać. */
+  const AT_PLACE = 'Kliknij w miejsce';
+  const atPlace = (name, args) => name === 'click' && !!args.at && !!(args.at.place || args.at.fixed);
   function AddBox({ blocks, hints, where, onAdd, onClose, ctx, at }) {
     const [block, setBlock] = useState(null);
     const [args, setArgs] = useState({});
     const [saveAs, setSaveAs] = useState('');
     const last = useLast();
-    const pick = (b) => {
+    const pick = (b, given) => {
+      if (given) setArgs(given);
       if (b.fields.some((f) => f.required) || b.name === 'set') { setBlock(b); let name = b.gives && b.gives.auto ? b.gives.name : ''; for (let n = 2; name && ctx.names[name]; n++) name = b.gives.name + n; setSaveAs(name); }
       else onAdd({ block: b.name }).then((ok) => ok && onClose());
     };
@@ -518,7 +522,7 @@ function createMacroWindow(React, api) {
       return h('div', { className: 'rpw-box' },
         h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow rpw-soft' }, where), h(Btn, { onClick: onClose }, 'Zamknij')),
         [...new Set(blocks.map((b) => b.group))].map((group) => h(React.Fragment, { key: group }, h('strong', null, group),
-          h('div', { className: 'rpw-palette' }, blocks.filter((b) => b.group === group).map((b) => h(Btn, { key: b.name, 'aria-label': b.title, onClick: () => pick(b) }, h(BlockIcon, { block: b }), h('span', { style: { textAlign: 'left' } }, b.title, b.gives && h('span', { className: 'rpw-soft', style: { fontSize: 12, display: 'block' } }, KINDS[b.gives.kind]))))))));
+          h('div', { className: 'rpw-palette' }, blocks.filter((b) => b.group === group).flatMap((b) => (b.name === 'click' ? [[b, b.title], [b, AT_PLACE, { at: { place: [50, 50] } }]] : [[b, b.title]])).map(([b, name, given]) => h(Btn, { key: name, 'aria-label': name, onClick: () => pick(b, given) }, h(BlockIcon, { block: b }), h('span', { style: { textAlign: 'left' } }, name, given && h('span', { className: 'rpw-soft', style: { fontSize: 12, display: 'block' } }, 'bez sprawdzania obrazu'), b.gives && h('span', { className: 'rpw-soft', style: { fontSize: 12, display: 'block' } }, KINDS[b.gives.kind]))))))));
     }
     const missing = block.fields.some((f) => f.required && !String(args[f.name] === undefined ? '' : args[f.name]).trim()) || (block.name === 'set' && !saveAs.trim());
     const submit = (e) => {
@@ -526,7 +530,7 @@ function createMacroWindow(React, api) {
       if (!missing) onAdd({ block: block.name, args, save_as: saveAs.trim() }).then((ok) => ok && onClose());
     };
     return h('form', { className: 'rpw-box', onSubmit: submit, onFocus: last.onFocus },
-      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, block.title)), h(Io, { block, name: saveAs }),
+      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, atPlace(block.name, args) ? AT_PLACE : block.title)), h(Io, { block, name: saveAs }),
       h('div', { className: 'rpw-fields' }, block.fields.filter((f) => !f.advanced && visible(f, args, block.fields)).map((f, i) => h(Field, { key: f.name, name: f.name }, ((() => {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
@@ -546,7 +550,7 @@ function createMacroWindow(React, api) {
             : h('input', { value: now, onChange: set, autoFocus: i === 0 }));
       })()))), (block.gives || block.name === 'set') && h('label', null, block.name === 'set' ? 'Pod nazwą' : 'Zapamiętaj wynik jako', h('input', { placeholder: block.name === 'set' ? undefined : 'np. wynik', value: saveAs, onChange: (e) => setSaveAs(e.target.value) }))),
       block.fields.length > 0 && h(Hints, { hints, field: last, fields: block.fields, best: ctx.best }),
-      h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: missing }, 'Dodaj'), h(Btn, { onClick: () => setBlock(null) }, 'Wróć')));
+      h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: missing }, 'Dodaj'), h(Btn, { onClick: () => { setBlock(null); setArgs({}); } }, 'Wróć')));
   }
 
   /* Obraz z silnika jako <img>: zrzut albo wycinek elementu. */
@@ -591,17 +595,18 @@ function createMacroWindow(React, api) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const look = () => { setBusy(true); setError(''); api.call('look', { macro: ctx.macro, step, back: title() }).then((r) => { setShot(r.shot); setBusy(false); }, (e) => { setError(polish(e.message)); setBusy(false); }); };
-    const place = value && value.place;
+    const [image, setImage] = useState(false);      // przełączono na „Ten obraz”, ale jeszcze nie wskazano
+    const place = !image && !!value && !!(value.place || value.fixed);
     const frame = field.type === 'patch'; const canPlace = !field.when && !frame && field.name !== 'beside';            // „Czekaj na element” musi mieć co rozpoznać
-    const point = (at) => Promise.resolve(onPick(place ? { ...at, fixed: true } : at)).then((ok) => { if (ok !== false) setShot(null); });
+    const point = (at) => Promise.resolve(onPick(place ? { ...at, fixed: true } : at)).then((ok) => { if (ok !== false) { setShot(null); setImage(false); } });
     return h('div', { className: 'rpw-wide', style: { display: 'flex', flexDirection: 'column', gap: 6 }, role: 'group', 'aria-label': field.label },
       h('span', { className: 'rpw-soft' }, field.label + (field.required ? '' : ' (można pominąć)')),
-      value && canPlace && h('div', { className: 'rpw-tabs', style: { alignSelf: 'flex-start' } },
-        h('button', { type: 'button', 'aria-pressed': !place, onClick: () => place && look() }, 'Ten obraz'),
-        h('button', { type: 'button', 'aria-pressed': !!place, onClick: () => place || onPick({ place: value.was || [50, 50] }) }, 'Stałe miejsce w oknie')),
+      canPlace && h('div', { className: 'rpw-tabs', style: { alignSelf: 'flex-start' } },
+        h('button', { type: 'button', 'aria-pressed': !place, onClick: () => { if (place) { setImage(true); look(); } } }, 'Ten obraz'),
+        h('button', { type: 'button', 'aria-pressed': !!place, onClick: () => { setImage(false); if (!place && !(value && (value.place || value.fixed))) onPick({ place: (value && value.was) || [50, 50] }); } }, 'Stałe miejsce w oknie')),
       place && h('span', { className: 'rpw-soft' }, 'Makro nie sprawdza, co tu jest. Dobre dla zdjęć, które na każdej karcie są inne.'),
-      h('div', { className: 'rpw-row' }, place && h(PlaceField, { value, onPick }), value && value.near && h('span', { className: 'rpw-soft' }, 'Pole obok:'), value && value.anchor ? h(EngineImage, { query: { anchor: value.anchor }, className: 'rpw-anchor', alt: 'Wskazany element' }) : value && !place ? h('span', null, 'Wskazany') : null,
-        h(Btn, { onClick: look, disabled: busy }, busy ? 'Robię zrzut…' : value && !place ? 'Wskaż inny' : 'Wskaż na obrazie'),
+      h('div', { className: 'rpw-row' }, place && value.place && h(PlaceField, { value, onPick }), value && value.near && h('span', { className: 'rpw-soft' }, 'Pole obok:'), value && value.anchor ? h(EngineImage, { query: { anchor: value.anchor }, className: 'rpw-anchor', alt: 'Wskazany element' }) : value && !value.place && !image ? h('span', null, value.fixed ? 'Miejsce wskazane na obrazie' : 'Wskazany') : null,
+        h(Btn, { onClick: look, disabled: busy }, busy ? 'Robię zrzut…' : value && !place && !image ? 'Wskaż inny' : 'Wskaż na obrazie'),
         value && !field.required && h(Btn, { onClick: () => onPick('') }, 'Usuń wskazanie'), shot && h(Btn, { onClick: () => setShot(null) }, 'Zamknij obraz')),
       error && h('p', { className: 'rpw-alert' }, error), shot && frame && h('p', { className: 'rpw-soft' }, 'Przeciągnij myszą ramkę wokół napisu. Nie musi być dokładna, ale bez sąsiednich słów.'), shot && h(frame ? Frame : Look, { shot, label: frame ? 'Zaznacz ramką na obrazie' : 'Kliknij element na obrazie', onPoint: point }));
   }
@@ -769,7 +774,7 @@ function createMacroWindow(React, api) {
     const frame = ctx.frames[step.id];
     const [word, tone] = STATES[state.state] || [];
     const label = state.state === 'inside' && frame ? `${frame.i} z ${frame.n}` : state.state === 'running' && state.progress ? state.progress : word;
-    const title = step.title || (block ? block.title : step.block);
+    const title = step.title || (atPlace(step.block, step.args) ? AT_PLACE : block ? block.title : step.block);
     const save = (args) => ctx.edit('change', { step: step.id, args });
     const input = (f) => h(Field, { key: f.name, name: f.name }, h(FieldInput, { ctx, step: step.id, field: f, value: step.args[f.name], args: step.args, hints: ctx.hintsIn(ctx.parents[step.id]), onSave: (v) => save({ [f.name]: v }) }));
     const last = useLast();
