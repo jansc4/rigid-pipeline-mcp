@@ -257,9 +257,12 @@ def test_unknown_name_says_what_is_known():
 def test_model_is_sent_to_the_saved_macro_instead_of_a_copy(engine):
     step = {"block": "log", "args": {"text": "{folder} x"}}
     engine.op_create("user", "Katalog tekstów", "Opisuje każdy plik z folderu", {"folder": "/a"}, [step])
-    for name, desc in (("katalog tekstów", ""), ("Katalog", "coś"), ("Inne", "Opisuje każdy plik z folderu.")):
+    engine.op_edit("user", "Katalog tekstów", params={"folder": "/a", "raport": "/r"})
+    for name, desc, params in (("katalog tekstów", "", None), ("Katalog", "coś", None), ("Inne", "Opisuje każdy plik z folderu.", None),
+                               ("Nowe", "", {"raport": "/x", "folder": "/y"})):
         with pytest.raises(MacroError, match=r"macro_run\(macro='Katalog tekstów', params="):
-            engine.op_create("model", name, desc)
+            engine.op_create("model", name, desc, params)
+    assert engine.op_create("model", "Nowe", "", {"raport": "/x", "folder": "/y"})      # za drugim razem wie, co robi
     assert engine.op_create("model", "Spis filmów", "Lista filmów")["steps"] == []
     with pytest.raises(MacroError, match="uses the parameter {folder}"):
         engine.op_change("model", "Katalog tekstów", 1, {"text": "/b x"})

@@ -119,9 +119,12 @@ def test_model_needs_permission_then_clicks_by_number(engine, do, pc):
     assert engine.view(engine.macros["w"])["request"]["consent"] == "screen"
     with pytest.raises(MacroError, match="only the user"):
         engine.op_allow("model", "w")
+    assert "has not answered yet" in engine.text(engine.wait("w", 0.1, asked=True))["next"]
     engine.op_allow("user", "w")
+    assert "repeat your last macro_do" in engine.text(engine.macros["w"])["next"]
     seen = do("window", by="model", name="opera")
     assert seen["output"] == "Czytnik - Opera" and seen["image"].endswith("-marks.png")
+    assert "next" not in engine.text(engine.macros["w"])
     assert do("click", by="model", at=number(engine, seen["shot"], 230, 70))["ok"]
     assert pc.clicks() == ["b"] and engine.view(engine.macros["w"])["request"] is None
     assert "no element 99" in pytest.raises(MacroError, do, "click", by="model", at=99).value.args[0]

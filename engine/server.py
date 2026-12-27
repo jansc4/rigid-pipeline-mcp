@@ -203,7 +203,7 @@ class App:
         if macro is None:
             return {"rev": e.rev}
         if wait:
-            macro = e.wait(macro["id"], wait)
+            macro = e.wait(macro["id"], wait, asked=op == "show")
         with e.lock:
             if by == "model" and op in ("run", "resume", "show"):
                 e.last_shot = (e.runs.get(macro["id"]) or {}).get("shot") or e.last_shot

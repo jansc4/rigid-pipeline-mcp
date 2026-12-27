@@ -26,6 +26,7 @@ none fits and write a short sketch, one line per step.
 **Results.** Every result has a name, and later steps use it as `{name}`.
 One field: `{m.author}`. Inside `each`: `{item}` and `{i}`. Never retype a
 result, not even a short one: write `{name}`.
+**Exact text.** Copy names and texts from the user letter by letter. Never inflect or translate them.
 **Params.** What may change next time (a folder, a name, a text) goes to `params`
 and is used as `{folder}`. To use a saved macro on other data, pass `params` to
 `macro_run`; don't change its steps.

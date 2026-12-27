@@ -52,6 +52,8 @@ class Engine:
         self.threads: dict[str, threading.Thread] = {}
         self.approved: dict[str, list[str]] = {}    # trwałe zgody na komendy; poza makrem, żeby model ich nie dopisał
         self.requests: dict[str, dict] = {}         # zgody, na które czeka krok wykonywany osobno (macro_do)
+        self.answered: dict[str, bool] = {}     # makro -> odpowiedź na ostatnią prośbę z macro_do
+        self.hinted: set[tuple[str, str]] = set()    # podobne makra, o których model już wie
         self.granted: dict[tuple[str, str], float] = {}     # (makro, klucz) -> do kiedy ważna zgoda dla macro_do
         self.last_shot: str | None = None           # obraz, który ostatnio dostał model: jego numery elementów
         self._load()
@@ -173,6 +175,7 @@ class Engine:
 
     def _change(self, macro: dict, by: str, text: str) -> None:
         """Wołane PRZED zmianą: zapamiętuje stan do cofnięcia i wpis do historii zmian."""
+        self.answered.pop(macro["id"], None)
         if by == "user":
             macro["touched"] = True     # od teraz zmiany modelu są oznaczane do przejrzenia
             self.user_edits[macro["id"]] = self.user_edits.get(macro["id"], 0) + 1
@@ -277,6 +280,12 @@ class Engine:
                "steps": m.outline(macro, run["steps"] if run else None)}
         if problems := flow.scan(macro, self.blocks)["problems"]:
             out["problems"] = [f"step {m.number_of(macro, p['step'])}, {p['field']}: {p['text']}" for p in problems[:10]]
+        if macro["id"] in self.requests:
+            out["next"] = ("The user has not answered yet in the macro window. Check again with macro_show and wait_seconds=60, "
+                           "then repeat your last macro_do.")
+        elif macro["id"] in self.answered:
+            out["next"] = ("The user allowed it: repeat your last macro_do with the same arguments now." if self.answered[macro["id"]]
+                           else "The user refused it. Don't ask for it again; ask them what to do instead.")
         if not run:
             return out
         out["status"] = run["status"]
@@ -333,9 +342,10 @@ class Engine:
         if any(x["name"].casefold() == name.casefold() for x in self.macros.values()):
             raise MacroError(f"there already is a macro {name!r}; change it or pick another name"
                              + (". " + self._how_to_run(self._macro(name)) if by == "model" else ""))
-        if by == "model" and (same := self._alike(name, str(desc))):
-            raise MacroError(f"the saved macro {same['name']!r} already does this: {same['desc']}. {self._how_to_run(same)} "
-                             "If you really need another one, give it a clearly different name and desc")
+        if by == "model" and (same := self._alike(name, str(desc), params)) and (same["id"], name) not in self.hinted:
+            self.hinted.add((same["id"], name))
+            raise MacroError(f"the saved macro {same['name']!r} looks like the same job: {same['desc']}. {self._how_to_run(same)} "
+                             "Only if it really does something else, call macro_create again")
         mid = base = m.slug(name)
         n = 2
         while mid in self.macros:
@@ -347,13 +357,15 @@ class Engine:
         self._save_macro(macro)
         return macro
 
-    def _alike(self, name: str, desc: str) -> dict | None:
-        """Gotowe makro o prawie tej samej nazwie albo opisie: model ma je uruchomić, a nie budować kopię."""
+    def _alike(self, name: str, desc: str, params: Any) -> dict | None:
+        """Gotowe makro o podobnej nazwie, opisie albo tych samych parametrach: model ma je uruchomić, a nie budować kopię."""
         words = set(name.casefold().split())
+        inputs = set(params) if isinstance(params, dict) else set()
         for x in self.macros.values():
             known = set(x["name"].casefold().split())
             close = desc and x["desc"] and SequenceMatcher(None, desc.casefold(), x["desc"].casefold()).ratio() > 0.8
-            if x["steps"] and (words and (words <= known or known <= words) or close):
+            if x["steps"] and (words and (words <= known or known <= words) or close
+                               or len(inputs) > 1 and inputs == {p["name"] for p in x["params"]}):
                 return x
         return None
 
@@ -595,6 +607,7 @@ class Engine:
         if by != "user":
             raise MacroError("only the user can allow this, with a button in the macro window")
         if request := self.requests.pop(x["id"], None):
+            self.answered[x["id"]] = yes
             if yes and request["lasting"]:
                 self.approved.setdefault(x["id"], []).append(request["key"])
                 m.write_json(self.folder / "approved.json", self.approved)
@@ -637,6 +650,7 @@ class Engine:
         """Wykonuje jeden krok od razu i dopisuje go do makra tylko wtedy, gdy się udał (i save)."""
         with self.lock:
             x = self._macro(macro)
+            self.answered.pop(x["id"], None)
             new = m.new_step(self.blocks, self._pinned(step))
             self._name(x, new, step)
             block = self.blocks[new["block"]]
@@ -774,6 +788,7 @@ class Engine:
     # --- wykonanie --------------------------------------------------------
 
     def _launch(self, x: dict, run: dict) -> None:
+        self.answered.pop(x["id"], None)
         run.update(status="running", ask=None, error=None)
         self.stopping.discard(x["id"])
         self._save_run(run)
@@ -882,13 +897,13 @@ class Engine:
             return "waiting"
         return None
 
-    def wait(self, ref: str, seconds: float) -> dict:
-        """Czeka, aż makro przestanie działać, ale nie dłużej niż seconds."""
+    def wait(self, ref: str, seconds: float, asked: bool = False) -> dict:
+        """Czeka, aż makro przestanie działać (asked: i aż człowiek odpowie na prośbę o zgodę), najwyżej seconds."""
         end = time.monotonic() + seconds
         while True:
             with self.lock:
                 x = self._macro(ref)
-                if not self._running(x) or time.monotonic() >= end:
+                if not (self._running(x) or asked and x["id"] in self.requests) or time.monotonic() >= end:
                     return x
             time.sleep(0.05)
 
