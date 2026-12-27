@@ -11,6 +11,7 @@ import json
 import re
 import secrets
 import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -155,6 +156,69 @@ def bind_sql(query: str, names: dict[str, Any]) -> tuple[str, list]:
 
     pieces = re.split(r"('(?:[^']|'')*')", query)
     return "".join(quoted(p) if n % 2 else _REF.sub(bind, p) for n, p in enumerate(pieces)), values
+
+
+@dataclass(frozen=True)
+class Bash:
+    """Komenda po podstawieniu. fixed: wartości są tylko danymi, więc zgoda na samą treść wystarczy."""
+    raw: str
+    script: str
+    env: dict[str, str]
+    values: dict[str, str]
+    fixed: bool
+
+
+# miejsca, w których wartość może stać się kodem mimo cudzysłowów: programy, które same coś
+# interpretują, przełączniki -c i -e oraz interpreter czytający polecenia z wejścia
+_INTERPRETS = re.compile(r"\b(eval|source|exec|[gm]?awk|sed|perl|ssh|xargs|find|sqlite3|psql|parallel|env)\b|\s-\w*[ce]\b|--eval"
+                         r"|(^|[\s;&|(/])(ba|z|da|k)?(sh|python[\d.]*|node|ruby|php)\s*($|[\n;&|)<\"'{-])|(^|[;&|]\s*)\.\s", re.M)
+_COMMAND_PLACE = re.compile(r"(^|[;&|(\n`{!]|\b(then|do|else|if|while|until|time|nohup|command)\s)\s*(\w+=\S*\s+)*$")
+_HEREDOC = re.compile(r"(?<!<)<<-?\s*['\"\\]?[A-Za-z_]")
+
+
+def bind_bash(raw: str, names: dict[str, Any]) -> Bash:
+    """{nazwa} -> zmienna środowiska w cudzysłowie, więc żadna treść nie rozbije komendy.
+    ${NAZWA} i inne nawiasy basha zostają bez zmian, {{nazwa}} to zwykłe {nazwa}."""
+    env: dict[str, str] = {}
+    values: dict[str, str] = {}
+    fixed, out, i = not _INTERPRETS.search(raw), "", 0
+    inside = [""]                       # "" zwykły tekst, "'" i '"' cytaty, "(" wnętrze $( ) albo ( )
+    while i < len(raw):
+        c, state = raw[i], inside[-1]
+        if literal := re.compile(r"\{(\{[^\W\d][\w.-]*\})\}").match(raw, i):
+            out, i = out + literal[1], literal.end()
+            continue
+        match = _REF.match(raw, i) if c == "{" and not out.endswith("$") else None
+        if match and match[1] and (state != "'" or match[1].split(".")[0] in names):
+            value = fill(match[0], names)
+            value = "" if value is None else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            if "\0" in value or len(value.encode()) > 120_000:
+                raise MacroError(f"{match[0]} is too long for a command; put it in input or save it to a file")
+            values[match[1]] = value
+            name = f"RP_{list(values).index(match[1]) + 1}"
+            env[name] = value
+            fixed = fixed and state != "'" and not _COMMAND_PLACE.search(out)
+            out += f"${{{name}}}" if state == '"' else f"'\"${{{name}}}\"'" if state == "'" else f'"${{{name}}}"'
+            i = match.end()
+            continue
+        if c == "\\" and state != "'":
+            out, i = out + raw[i:i + 2], i + 2
+            continue
+        if state == "'":
+            if c == "'":
+                inside.pop()
+        elif c == '"':
+            inside.pop() if state == '"' else inside.append('"')
+        elif c == "'" and state != '"':
+            inside.append("'")
+        elif c == "(" and (state != '"' or out.endswith("$")):
+            inside.append("(")
+        elif c == ")" and state == "(":
+            inside.pop()
+        out, i = out + c, i + 1
+    if values and _HEREDOC.search(raw):
+        raise MacroError("a heredoc can't hold {name}; put the text in input, the command reads it from stdin")
+    return Bash(raw, out, env, values, fixed)
 
 
 def convert(name: str, field, value: Any) -> Any:

@@ -106,9 +106,9 @@ function createMacroWindow(React, api) {
   const ICONS = {
     repeat: 'M3 8a5 5 0 019-3l1 1M13 3v3h-3M13 8a5 5 0 01-9 3l-1-1M3 13v-3h3', each: 'M2 4h2M2 8h2M2 12h2M7 4h7M7 8h7M7 12h7',
     if: 'M8 2v4M8 6L3 10v4M8 6l5 4v4', break: 'M9 3h4v10H9M10 8H2M5 5L2 8l3 3', set: 'M4 2h8v12l-4-3-4 3z', log: 'M4 2h8v12H4zM6 5h4M6 8h4M6 11h2',
-    wait: 'M8 4v4l3 2M8 2a6 6 0 100 12A6 6 0 008 2z', ask: 'M2 3h12v8H7l-3 3v-3H2zM6 7h4', files: 'M2 3h4l2 2h6v8H2z', db: 'M3 4c0-2 10-2 10 0v8c0 2-10 2-10 0zM3 4c0 2 10 2 10 0M3 8c0 2 10 2 10 0', model: 'M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z', action: 'M3 2l4 11 2-4 4-2z',
+    wait: 'M8 4v4l3 2M8 2a6 6 0 100 12A6 6 0 008 2z', ask: 'M2 3h12v8H7l-3 3v-3H2zM6 7h4', files: 'M2 3h4l2 2h6v8H2z', system: 'M2 3h12v10H2zM5 6l2 2-2 2M8.5 10H11', db: 'M3 4c0-2 10-2 10 0v8c0 2-10 2-10 0zM3 4c0 2 10 2 10 0M3 8c0 2 10 2 10 0', model: 'M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z', action: 'M3 2l4 11 2-4 4-2z',
   };
-  const TONES = { logic: 'var(--violet)', wait: 'var(--soft)', ask: 'var(--amber)', action: 'var(--blue)', files: 'var(--green)', model: 'var(--amber)', db: 'var(--red)' };
+  const TONES = { logic: 'var(--violet)', wait: 'var(--soft)', ask: 'var(--amber)', action: 'var(--blue)', files: 'var(--green)', model: 'var(--amber)', db: 'var(--red)', system: 'var(--soft)' };
   const STATES = { running: ['działa', 'var(--blue)'], done: ['zrobione', 'var(--green)'], failed: ['błąd', 'var(--red)'],
     skipped: ['pominięty', 'var(--soft)'], waiting: ['czeka na odpowiedź', 'var(--amber)'], inside: ['w środku', 'var(--blue)'] };
 
@@ -140,6 +140,14 @@ function createMacroWindow(React, api) {
     [/^nothing answers at (.*);.*/s, (a) => `Nic nie odpowiada pod adresem ${a}. Włącz serwer w LM Studio.`],
     [/^no model is loaded.*/, () => 'W LM Studio nie ma załadowanego modelu. Załaduj go albo wybierz model w tym klocku.'],
     [/^the list is empty.*/, () => 'Lista jest pusta, więc nie ma na czym próbować.'],
+    [/^exit code (\d+): (.*)/s, (a, b) => `Komenda skończyła się błędem ${a}: ${b === 'the command wrote nothing' ? 'nic nie wypisała' : b.replace(/ characters left out/, ' znaków pominięto')}`],
+    [/^the command did not finish within (.*) s.*/s, (a) => `Komenda nie skończyła się w ${a} s, więc ją zatrzymałem.`],
+    [/^the command wrote (\d+) MB.*/s, (a) => `Komenda wypisała ${a} MB. Zapisz wynik do pliku przez >.`],
+    [/^(sudo|su|pkexec|doas) is not available.*/s, (a) => `Klocek nie obsługuje ${a}, bo nie może podać hasła.`],
+    [/^there is no folder (.*)/s, (a) => `Nie ma folderu ${a}.`],
+    [/^this folder belongs to the macro engine.*/, () => 'W tym folderze silnik trzyma swoje dane. Wybierz inny.'],
+    [/^\{(.+?)\} is too long for a command.*/s, (a) => `{${a}} jest za długie na część komendy. Wstaw je w pole „Tekst na wejściu”.`],
+    [/^a heredoc can't hold.*/s, () => 'Zamiast << wstaw tekst w pole „Tekst na wejściu komendy”.'],
     [/^there is no database (.*) yet.*/s, (a) => `Bazy ${a} jeszcze nie ma. Utworzy ją klocek „Zapisz do tabeli”.`],
     [/^there is no (table|column) '(.*?)'; there are: (.*)/s, (k, a, b) => `Nie ma ${k === 'table' ? 'tabeli' : 'kolumny'} „${a}”. Są: ${b === 'none' ? 'jeszcze żadne' : b}.`],
     [/^the list has no field '(.*?)'; it has: (.*)/s, (a, b) => `Lista nie ma pola „${a}”. Ma: ${b}.`],
@@ -181,7 +189,9 @@ function createMacroWindow(React, api) {
   // Zgody, o które może poprosić klocek (ctx.need_consent).
   const CONSENTS = { overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.`,
     move: () => 'Przenieść te pliki?', copy: () => 'Skopiować te pliki? Część zastąpi istniejące, a stare trafią do kosza.', delete: () => 'Przenieść do kosza systemowego?',
-    delete_rows: (about) => `Usunąć z bazy: ${about.replace(/^(\d+) rows from (.*)$/, 'wierszy $1, tabela $2')}? Najpierw zrobię kopię bazy.`, sql: () => 'Wykonać tę zmianę w bazie? Najpierw zrobię kopię bazy.' };
+    delete_rows: (about) => `Usunąć z bazy: ${about.replace(/^(\d+) rows from (.*)$/, 'wierszy $1, tabela $2')}? Najpierw zrobię kopię bazy.`, bash: (a) => `Uruchomić tę komendę w folderze ${a}? Zgoda zostaje przy makrze, dopóki komenda się nie zmieni.`,
+    bash_values: (a) => `Uruchomić tę komendę w folderze ${a}? Wstawiona wartość może w niej działać jak kod, więc zapytam znowu, gdy będzie inna.`,
+    sql: () => 'Wykonać tę zmianę w bazie? Najpierw zrobię kopię bazy.' };
   const size = (n) => { let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return `${n.toLocaleString('pl', { maximumFractionDigits: i ? 1 : 0 })} ${['B', 'kB', 'MB', 'GB', 'TB'][i]}`; };
   const Plan = ({ plan }) => plan[0].text !== undefined ? h('div', { className: 'rpw-plan', tabIndex: 0, role: 'group', 'aria-label': 'Szczegóły' }, plan.map((x, i) => h('div', { key: i, style: { whiteSpace: 'pre-wrap' } }, x.text))) : h('div', null,
     h('strong', null, `Pozycji: ${plan.length}, razem ${size(plan.reduce((sum, x) => sum + x.size, 0))}`),
@@ -435,7 +445,7 @@ function createMacroWindow(React, api) {
         if (['folder', 'file', 'new_file'].includes(f.type)) return h(FolderField, { files: f.type !== 'folder', saving: f.type === 'new_file', key: f.name, label: f.label, value: now, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
         return h('label', { key: f.name }, f.label, f.type === 'choice'
           ? h('select', { value: now, onChange: set }, f.choices.map((c) => h('option', { key: c.value, value: c.value }, c.label)))
-          : ['list', 'long', 'sql'].includes(f.type) ? h('textarea', { rows: 4, value: now, onChange: set, autoFocus: i === 0, placeholder: f.type === 'list' ? 'Jedna pozycja w wierszu' : undefined })
+          : ['list', 'long', 'sql', 'bash'].includes(f.type) ? h('textarea', { rows: 4, value: now, onChange: set, autoFocus: i === 0, placeholder: f.type === 'list' ? 'Jedna pozycja w wierszu' : undefined })
             : h('input', { value: now, onChange: set, autoFocus: i === 0 }));
       }), (block.name === 'set' || block.module !== 'logic') && h('label', null, block.name === 'set' ? 'Pod nazwą' : 'Zapamiętaj wynik jako', h('input', { placeholder: block.name === 'set' ? undefined : 'np. wynik', value: saveAs, onChange: (e) => setSaveAs(e.target.value) }))),
       block.fields.length > 0 && h(Hints, { hints, field: last }),
@@ -458,6 +468,7 @@ function createMacroWindow(React, api) {
     const label = (f) => { const v = a[f.name] === undefined ? f.default : a[f.name]; const c = f.choices.find((x) => x.value === v); return f.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : c ? c.label : show(v).replace(/\n/g, ', '); };
     let text;
     if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
+    else if (step.block === 'bash') text = show(a.command);
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');
     else if (step.block === 'local_model') text = show(a.prompt).replace(/\n/g, ' ');
     else if (step.block === 'analyze_folder') text = show(a.folder);

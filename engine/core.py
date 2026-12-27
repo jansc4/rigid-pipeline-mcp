@@ -48,11 +48,16 @@ class Engine:
         self.model_saw: dict[str, int] = {}
         self.stopping: set[str] = set()
         self.threads: dict[str, threading.Thread] = {}
+        self.approved: dict[str, list[str]] = {}    # trwałe zgody na komendy; poza makrem, żeby model ich nie dopisał
         self._load()
 
     # --- dysk -------------------------------------------------------------
 
     def _load(self) -> None:
+        try:
+            self.approved = json.loads((self.folder / "approved.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            pass
         for path in sorted((self.folder / "macros").glob("*.json")):
             try:
                 macro = json.loads(path.read_text("utf-8"))
@@ -86,12 +91,16 @@ class Engine:
         m.write_json(self.folder / "runs" / f"{run['macro']}.json", run)
         self._touch()
 
+    def _approved(self, mid: str) -> tuple[str, ...]:
+        return tuple(self.approved.get(mid, ()))
+
     def settings(self) -> dict:
         try:
             saved = json.loads((self.folder / "settings.json").read_text("utf-8"))
         except (OSError, ValueError):
             saved = {}
-        return {"db": str(self.folder / "data.db"), **saved, "backups": str(self.folder / "backups")}
+        return {"db": str(self.folder / "data.db"), **saved, "backups": str(self.folder / "backups"),
+                "home": str(self.folder)}
 
     def set_default_db(self, path: str) -> None:
         chosen = Path(path).expanduser()
@@ -301,6 +310,8 @@ class Engine:
         (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
         for store in (self.macros, self.runs, self.undo, self.user_edits, self.model_saw):
             store.pop(x["id"], None)
+        if self.approved.pop(x["id"], None):
+            m.write_json(self.folder / "approved.json", self.approved)
         self._touch()
 
     def op_add(self, by: str, macro: str, step: dict, after=None, before=None, inside=None,
@@ -491,7 +502,11 @@ class Engine:
         if not run or run["status"] != "waiting" or not run["ask"].get("consent"):
             raise MacroError("nothing waits for permission")
         if yes:
-            run.setdefault("consents", []).append(run["ask"]["key"])
+            if run["ask"].get("lasting"):
+                self.approved.setdefault(x["id"], []).append(run["ask"]["key"])
+                m.write_json(self.folder / "approved.json", self.approved)
+            else:
+                run.setdefault("consents", []).append(run["ask"]["key"])
             self._launch(x, run)
         else:
             error = "the user did not allow this"
@@ -530,7 +545,7 @@ class Engine:
             last = self.runs.get(x["id"])
             names = {**{p["name"]: p["value"] for p in x["params"]}, **(last["values"] if last else {})}
             args = self._arguments(block, new, names)
-        ctx = Context(journal=self._journal(x["name"]), settings=self.settings())
+        ctx = Context(allowed=self._approved(x["id"]), journal=self._journal(x["name"]), settings=self.settings())
         try:
             output = _plain(block.run(ctx, **args))
         except NeedsConsent as e:
@@ -607,8 +622,8 @@ class Engine:
 
     def _arguments(self, block: Block, step: dict, names: dict) -> dict:
         args = {n: f.default for n, f in block.fields.items() if not f.required}
-        args.update({n: m.bind_sql(v, names) if block.fields[n].type == "sql" and isinstance(v, str) else m.fill(v, names)
-                     for n, v in step["args"].items()})
+        bind = {"sql": m.bind_sql, "bash": m.bind_bash}
+        args.update({n: bind.get(block.fields[n].type, m.fill)(v, names) for n, v in step["args"].items()})
         return {n: m.convert(n, block.fields[n], v) for n, v in args.items()}
 
     def _advance(self, x: dict, run: dict) -> None:
@@ -737,7 +752,7 @@ class Engine:
                 state["progress"] = str(text)[:200]
                 self._touch()
 
-            ctx = Context(lambda: mid in self.stopping, progress, tuple(run.get("consents", ())),
+            ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(mid)),
                           run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings())
             started = time.monotonic()
             output, error, stopped, consent = None, None, False, None
@@ -763,7 +778,7 @@ class Engine:
                     run["steps"][sid] = {"state": "waiting"}
                     run["ask"] = {"step": sid, "question": str(consent), "who": "user",
                                   "consent": consent.what, "subject": consent.subject,
-                                  "key": consent.key, "plan": consent.plan}
+                                  "key": consent.key, "plan": consent.plan, "lasting": consent.lasting}
                     return self._finish(run, "waiting")
                 if error:
                     run["steps"][sid] = {**result, "error": error}

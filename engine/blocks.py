@@ -32,16 +32,16 @@ class Stopped(Exception):
 class NeedsConsent(Exception):
     """Klocek chce zrobić coś, na co musi się zgodzić człowiek w oknie."""
 
-    def __init__(self, what: str, subject: str, key: str, plan: list[dict]):
+    def __init__(self, what: str, subject: str, key: str, plan: list[dict], lasting: bool = False):
         super().__init__(f"the user has to allow this first: {what} {subject}")
-        self.what, self.subject, self.key, self.plan = what, subject, key, plan
+        self.what, self.subject, self.key, self.plan, self.lasting = what, subject, key, plan, lasting
 
 
 @dataclass(frozen=True)
 class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
-                                    # | database | table | new_table | filter | mapping | sql
+                                    # | database | table | new_table | filter | mapping | sql | bash
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -53,8 +53,8 @@ def text(label: str, default: str | None = None, advanced: bool = False) -> Fiel
     return Field(label, "text", default, default is None, advanced=advanced)
 
 
-def long_text(label: str) -> Field:
-    return Field(label, "long")
+def long_text(label: str, optional: bool = False) -> Field:
+    return Field(label, "long", "" if optional else None, not optional)
 
 
 def number(label: str, default: float | None = None, advanced: bool = False) -> Field:
@@ -85,6 +85,10 @@ def sql_text(label: str) -> Field:
     return Field(label, "sql")                  # klocek dostaje (polecenie, wartości)
 
 
+def bash_command(label: str) -> Field:
+    return Field(label, "bash")                 # klocek dostaje macros.Bash
+
+
 def model(label: str) -> Field:
     return Field(label, "model", "", False)     # w oknie lista modeli z LM Studio
 
@@ -93,8 +97,8 @@ def flag(label: str, default: bool = False, advanced: bool = False) -> Field:
     return Field(label, "flag", default, False, advanced=advanced)
 
 
-def folder(label: str) -> Field:
-    return Field(label, "folder")       # w oknie z przyciskiem wyboru
+def folder(label: str, default: str | None = None) -> Field:
+    return Field(label, "folder", default, default is None)       # w oknie z przyciskiem wyboru
 
 
 def file(label: str) -> Field:
@@ -189,13 +193,14 @@ class Context:
     def allowed(self, key: str) -> bool:
         return key in self._allowed
 
-    def need_consent(self, what: str, subject: str, key: str | None = None, plan: list[dict] | None = None) -> None:
+    def need_consent(self, what: str, subject: str, key: str | None = None, plan: list[dict] | None = None,
+                     lasting: bool = False) -> None:
         """Wołaj PRZED zrobieniem czegoś, czego nie da się cofnąć. Bez zgody klocek
         przerywa pracę, okno pyta człowieka, a po zgodzie klocek rusza od nowa.
         Zgoda na dane `what` (albo na dokładniejszy `key`) obowiązuje do końca
-        uruchomienia. plan: lista {path, to, size, …} do pokazania. Nowe `what` wymaga też tekstu w CONSENTS w engine/web/window.js."""
+        uruchomienia, a z lasting=True na zawsze dla tego makra. plan: lista {path, to, size, …} do pokazania. Nowe `what` wymaga też tekstu w CONSENTS w engine/web/window.js."""
         if not self.allowed(key or what):
-            raise NeedsConsent(what, subject, key or what, plan or [])
+            raise NeedsConsent(what, subject, key or what, plan or [], lasting)
 
     def check_stop(self) -> None:
         if self._stopping():

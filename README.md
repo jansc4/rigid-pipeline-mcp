@@ -88,12 +88,13 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (rest
 - Later steps use results as `{name}`: parameters, `save_as` names, `{i}` and `{item}` in loops, `{answer}`.
 - Moving, deleting and overwriting files need your permission in the window; the model cannot give it. You see the whole list with sizes and allow it once.
 - Deleting rows and changes made with the `sql` block also need permission, and a copy of the database is made first (the last 10 are kept in `backups/`).
+- The `bash` block needs permission for its exact command. The permission stays with the macro until the command changes; when a value could act as code (e.g. in `awk` or `bash -c`), it asks again for every new value.
 - Deleted and replaced files go to the system trash (except when `write_file` overwrites). Every change is logged in `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.
 - Macros are JSON files in `~/.local/share/rigid-pipeline-mcp/macros`; deleted ones go to `trash/` next to it.
 - The engine listens on 127.0.0.1 only and requires a token kept in `engine.json` (readable by you only).
 
 **Adding blocks:** put a file with a `MODULE` in `modules/`; see the
-docstring of `engine/blocks.py`. So far there are `db` (SQLite tables), `llm` (one question to the model in LM Studio), `logic` and `files` (find, read, write, hash, move, copy, delete, folder summary, metadata). The older
+docstring of `engine/blocks.py`. So far there are `system` (computer data, a bash command), `db` (SQLite tables), `llm` (one question to the model in LM Studio), `logic` and `files` (find, read, write, hash, move, copy, delete, folder summary, metadata). The older
 tools (`files_*`, `screen_*` and so on) are separate and will be moved
 into modules one at a time. After changing `engine/web/window.js`, run
 `uv run python dsh-plugin/build.py`.
@@ -196,12 +197,13 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness 
 - Dalsze kroki używają wyników jako `{nazwa}`: parametry, nazwy z `save_as`, w pętlach `{i}` i `{item}`, po pytaniu `{answer}`.
 - Przenoszenie, usuwanie i nadpisywanie plików wymaga Twojej zgody w oknie; model nie może jej udzielić. Widzisz całą listę z rozmiarami i zatwierdzasz ją raz.
 - Usuwanie wierszy i zmiany z klocka `sql` też wymagają zgody, a przed nimi powstaje kopia bazy (10 ostatnich w `backups/`).
+- Klocek `bash` wymaga zgody na dokładną treść komendy. Zgoda zostaje przy makrze, dopóki komenda się nie zmieni; gdy wartość może zadziałać jak kod (np. w `awk` albo `bash -c`), pyta przy każdej nowej wartości.
 - Usunięte i zastąpione pliki trafiają do kosza systemowego (oprócz nadpisania przez `write_file`). Każda zmiana jest zapisana w `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.
 - Makra to pliki JSON w `~/.local/share/rigid-pipeline-mcp/macros`, a usunięte trafiają do `trash/` obok.
 - Silnik słucha tylko na 127.0.0.1 i wymaga tokenu z `engine.json` (czytasz go tylko Ty).
 
 **Nowe klocki:** dodaj do `modules/` plik z obiektem `MODULE`, przykład
-jest na początku `engine/blocks.py`. Na razie są `db` (tabele SQLite), `llm` (jedno pytanie do modelu w LM Studio), `logic` i `files` (szukanie, czytanie, zapis, suma kontrolna, przenoszenie, kopiowanie, usuwanie, przegląd folderu, dane pliku).
+jest na początku `engine/blocks.py`. Na razie są `system` (dane komputera, komenda bash), `db` (tabele SQLite), `llm` (jedno pytanie do modelu w LM Studio), `logic` i `files` (szukanie, czytanie, zapis, suma kontrolna, przenoszenie, kopiowanie, usuwanie, przegląd folderu, dane pliku).
 Starsze narzędzia (`files_*`, `screen_*` i inne) działają osobno i będą
 przenoszone do modułów po jednym. Po zmianie `engine/web/window.js`
 uruchom `uv run python dsh-plugin/build.py`.

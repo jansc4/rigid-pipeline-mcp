@@ -92,6 +92,8 @@ def write_file(ctx, path, content, mode, separator):
         raise ValueError(f"path must be a full path, got {path}")
     if target.is_dir():
         raise ValueError(f"{path} is a folder, not a file")
+    if (home := ctx.settings.get("home")) and target.resolve().is_relative_to(Path(home).resolve()):
+        raise ValueError("this folder belongs to the macro engine; choose another one")
     if mode == "new" and target.exists():
         raise ValueError(f"the file {path} already exists; use another name, or mode append or overwrite")
     if mode == "overwrite" and target.exists():

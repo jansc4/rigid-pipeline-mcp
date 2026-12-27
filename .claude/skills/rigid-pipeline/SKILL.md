@@ -141,7 +141,7 @@ On an error fix that one step with `macro_change`, then `macro_continue`.
 The user edits the same macro in a window (`macro_window`), so read the
 returned step list before using a step number. So far there are
 logic blocks, local_model (short questions to the model in LM Studio;
-yes_no answers fit an if block), SQLite blocks (save_rows, get_rows,
+yes_no answers fit an if block), system_info and bash, SQLite blocks (save_rows, get_rows,
 delete_rows, sql) and file blocks (find_files, read_file, write_file, file_hash,
 move_files, copy_files, delete_files, analyze_folder, get_metadata); for the rest use the tools above.
 Give move, copy and delete the whole list at once, e.g. files={found}.
