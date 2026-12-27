@@ -114,6 +114,7 @@ function createMacroWindow(React, api) {
 `;
 
   const ICONS = {
+    browser: 'M8 2a6 6 0 100 12A6 6 0 008 2zM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12',
     repeat: 'M3 8a5 5 0 019-3l1 1M13 3v3h-3M13 8a5 5 0 01-9 3l-1-1M3 13v-3h3', each: 'M2 4h2M2 8h2M2 12h2M7 4h7M7 8h7M7 12h7',
     if: 'M8 2v4M8 6L3 10v4M8 6l5 4v4', break: 'M9 3h4v10H9M10 8H2M5 5L2 8l3 3', set: 'M4 2h8v12l-4-3-4 3z', log: 'M4 2h8v12H4zM6 5h4M6 8h4M6 11h2',
     wait: 'M8 4v4l3 2M8 2a6 6 0 100 12A6 6 0 008 2z', ask: 'M2 3h12v8H7l-3 3v-3H2zM6 7h4', files: 'M2 3h4l2 2h6v8H2z', screen: 'M4 2l8 6-4 .8L6 13z', window: 'M2 3h12v10H2zM2 6h12', note: 'M3 2h10v8l-3 4H3zM5.5 6h5M5.5 9h3', system: 'M2 3h12v10H2zM5 6l2 2-2 2M8.5 10H11', db: 'M3 4c0-2 10-2 10 0v8c0 2-10 2-10 0zM3 4c0 2 10 2 10 0M3 8c0 2 10 2 10 0', model: 'M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z', action: 'M3 2l4 11 2-4 4-2z',
@@ -210,6 +211,22 @@ function createMacroWindow(React, api) {
     [/^a step can't be moved into itself/, () => 'Nie można przenieść klocka do jego własnego wnętrza.'],
     [/^the engine was closed.*/, () => 'Silnik został zamknięty w trakcie tego kroku. Sprawdź, co krok zdążył zrobić, i wznów.'],
     [/^a macro needs a name/, () => 'Makro musi mieć nazwę.'],
+    [/^there is no '(.*?)' on the page(?:.*?there is: (.*))?$/s, (e, near) => `Na stronie nie ma „${e}”.${near ? ` Jest: ${near}` : ''}`],
+    [/^there is no picture on the page/, () => 'Na tej stronie nie ma obrazu.'],
+    [/^(\d+) elements fit '(.*?)'; give nth: (.*)$/s, (n, e, near) => `Do „${e}” pasuje kilka elementów (${n}). Podaj w ustawieniach zaawansowanych, który z kolei: ${near}`],
+    [/^(.*) is greyed out; page_wait.*/s, (e) => `${e} jest wyszarzone. Dodaj przed tym krokiem „Czekaj na stronie”.`],
+    [/^(.*) is covered by (.*); close it first$/s, (e, by) => `${e} jest zasłonięte przez ${by}. Najpierw to zamknij.`],
+    [/^there is no tab '(.*?)'; open tabs: (.*)$/s, (t, all) => `Nie ma karty „${t}”. Otwarte: ${all}`],
+    [/^(\d+) tabs fit '(.*?)', give more of the title: (.*)$/s, (n, t, all) => `Do „${t}” pasuje kilka kart (${n}). Podaj dłuższy kawałek tytułu: ${all}`],
+    [/^there is no (next|previous) tab in this window/, (to) => (to === 'next' ? 'Nie ma następnej karty w tym oknie.' : 'Nie ma poprzedniej karty w tym oknie.')],
+    [/^the tab this macro worked in was closed/, () => 'Karta, w której pracowało makro, jest zamknięta.'],
+    [/^no web page is open in Chrome.*/, () => 'W Chrome nie widać żadnej strony. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
+    [/^Chrome was closed during this step/, () => 'Chrome został zamknięty w trakcie tego kroku.'],
+    [/^Chrome did not open its port (\d+).*/s, (n) => `Chrome nie otworzył portu ${n}. Jeśli jest już otwarty bez tego portu, zamknij go i spróbuj jeszcze raz.`],
+    [/^the page asks a question.*?: (.*)$/s, (q) => `Strona o coś pyta, odpowiedz w Chrome: ${q}`],
+    [/^the page does not answer.*/s, () => 'Strona nie odpowiada. Może pokazuje okienko, które trzeba zamknąć.'],
+    [/^this is a password field.*/s, () => 'To pole na hasło. Zaloguj się sam w tym samym Chrome, sesja zostanie zapamiętana.'],
+    [/^this page shows the macro window.*/s, () => 'Na tej stronie jest okno makr, a makro nie może w nim pracować. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
     [/^the macro waits for an answer.*/s, () => 'Makro czeka na odpowiedź.'],
   ];
   const polish = (text) => {
@@ -225,6 +242,7 @@ function createMacroWindow(React, api) {
   const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
   const CONSENTS = { screen: (name) => `Oddać makru mysz i klawiaturę${name ? ` do pracy w oknie „${name}”` : ''}? Będzie też robić zrzuty tego okna. Zatrzymasz je przyciskiem „Zatrzymaj”.`,
+    browser: () => 'Oddać makru przeglądarkę Chrome, której używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
     overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.`,
     move: () => 'Przenieść te pliki?', copy: () => 'Skopiować te pliki? Część zastąpi istniejące, a stare trafią do kosza.', delete: () => 'Przenieść do kosza systemowego?',
     delete_rows: (about) => `Usunąć z bazy: ${about.replace(/^(\d+) rows from (.*)$/, 'wierszy $1, tabela $2')}? Najpierw zrobię kopię bazy.`, bash: (a) => `Uruchomić tę komendę w folderze ${a}? Zgoda zostaje przy makrze, dopóki komenda się nie zmieni.`,

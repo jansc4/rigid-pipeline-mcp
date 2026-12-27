@@ -56,7 +56,7 @@ def play(monkeypatch, tmp_path, studio, request):
 
 def test_every_example_uses_real_blocks_and_settings():
     blocks = load_modules()
-    assert sorted(EXAMPLES) == list("1234567")
+    assert sorted(EXAMPLES) == list("12345678")
     for number in EXAMPLES:
         for tool, args in calls(number):
             if "block" in args:

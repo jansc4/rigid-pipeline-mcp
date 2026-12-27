@@ -667,7 +667,7 @@ class Engine:
             now = time.time()
             keys = [k for (mid, k), until in self.granted.items() if mid == x["id"] and until > now]
             if by == "user":
-                keys.append("screen")       # sam klika na podglądzie, więc nie pytamy, czy wolno
+                keys += ["screen", "browser"]       # sam klika, więc nie pytamy, czy wolno
         ctx = Context(allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
                       shared=shared, macro=x["id"], single=True, by=by)
         output, error = None, None
@@ -686,7 +686,7 @@ class Engine:
         with self.lock:
             x = self._macro(x["id"])
             for key in keys:
-                if key == "screen" and by == "model":       # praca na ekranie to wiele kroków pod rząd
+                if key in ("screen", "browser") and by == "model":      # to wiele kroków pod rząd
                     self.granted[x["id"], key] = time.time() + GRANT_SECONDS
                 else:
                     self.granted.pop((x["id"], key), None)
