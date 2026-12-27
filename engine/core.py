@@ -86,6 +86,20 @@ class Engine:
         m.write_json(self.folder / "runs" / f"{run['macro']}.json", run)
         self._touch()
 
+    def settings(self) -> dict:
+        try:
+            saved = json.loads((self.folder / "settings.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        return {"db": str(self.folder / "data.db"), **saved, "backups": str(self.folder / "backups")}
+
+    def set_default_db(self, path: str) -> None:
+        chosen = Path(path).expanduser()
+        if not chosen.is_absolute():
+            raise MacroError(f"path must be a full path, got {path}")
+        m.write_json(self.folder / "settings.json", {"db": str(chosen)})
+        self._touch()
+
     def _journal(self, macro: str):
         """Dziennik tego, co makra zmieniły na dysku; zostaje po usunięciu makra."""
         def write(action: str, path: str, to: str | None = None) -> None:
@@ -516,7 +530,7 @@ class Engine:
             last = self.runs.get(x["id"])
             names = {**{p["name"]: p["value"] for p in x["params"]}, **(last["values"] if last else {})}
             args = self._arguments(block, new, names)
-        ctx = Context(journal=self._journal(x["name"]))
+        ctx = Context(journal=self._journal(x["name"]), settings=self.settings())
         try:
             output = _plain(block.run(ctx, **args))
         except NeedsConsent as e:
@@ -549,7 +563,7 @@ class Engine:
             names = {**last["values"], **{p["name"]: p["value"] for p in x["params"]}}
 
         def do(s: dict) -> tuple[Any, Context]:
-            block, ctx = self.blocks[s["block"]], Context()
+            block, ctx = self.blocks[s["block"]], Context(settings=self.settings())
             return _plain(block.run(ctx, **self._arguments(block, s, names))), ctx
 
         for target in [*reversed(m.ancestors(x, sid)), sid]:
@@ -593,7 +607,8 @@ class Engine:
 
     def _arguments(self, block: Block, step: dict, names: dict) -> dict:
         args = {n: f.default for n, f in block.fields.items() if not f.required}
-        args.update(m.fill(step["args"], names))
+        args.update({n: m.bind_sql(v, names) if block.fields[n].type == "sql" and isinstance(v, str) else m.fill(v, names)
+                     for n, v in step["args"].items()})
         return {n: m.convert(n, block.fields[n], v) for n, v in args.items()}
 
     def _advance(self, x: dict, run: dict) -> None:
@@ -723,7 +738,7 @@ class Engine:
                 self._touch()
 
             ctx = Context(lambda: mid in self.stopping, progress, tuple(run.get("consents", ())),
-                          run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]))
+                          run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings())
             started = time.monotonic()
             output, error, stopped, consent = None, None, False, None
             try:

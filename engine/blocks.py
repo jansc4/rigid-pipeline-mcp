@@ -41,6 +41,7 @@ class NeedsConsent(Exception):
 class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
+                                    # | database | table | new_table | filter | mapping | sql
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -62,6 +63,26 @@ def number(label: str, default: float | None = None, advanced: bool = False) -> 
 
 def items(label: str, optional: bool = False, when: dict[str, list[str]] | None = None) -> Field:
     return Field(label, "list", [] if optional else None, not optional, when=when)
+
+
+def database(label: str) -> Field:
+    return Field(label, "database", "", False)  # puste = domyślna, ustawiana w oknie
+
+
+def table(label: str, new: bool = False) -> Field:
+    return Field(label, "new_table" if new else "table")
+
+
+def filters(label: str, required: bool = False) -> Field:
+    return Field(label, "filter", None if required else [], required)     # lista warunków „kolumna > wartość”
+
+
+def mapping(label: str) -> Field:
+    return Field(label, "mapping", [], False)   # lista „kolumna = pole”
+
+
+def sql_text(label: str) -> Field:
+    return Field(label, "sql")                  # klocek dostaje (polecenie, wartości)
 
 
 def model(label: str) -> Field:
@@ -144,9 +165,12 @@ class Context:
 
     def __init__(self, stopping: Callable[[], bool] = lambda: False,
                  progress: Callable[[str], None] = lambda text: None, allowed: tuple[str, ...] = (),
-                 memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None):
+                 memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None,
+                 settings: dict | None = None):
         self._stopping = stopping
         self._allowed = allowed
+        self.stopping = stopping
+        self.settings = settings or {}  # ustawienia z okna: db (domyślna baza), backups (folder kopii)
         self.memory = {} if memory is None else memory      # przetrwa zatrzymanie kroku, znika po jego końcu
         self.journal = journal          # (co, ścieżka, dokąd): trwały dziennik zmian na dysku
         self.progress = progress        # krótki tekst widoczny przy działającym kroku

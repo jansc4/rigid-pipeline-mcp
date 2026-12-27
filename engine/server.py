@@ -138,6 +138,17 @@ class App:
                 return e.try_step(args.get("macro"), args.get("step"))
             except Exception as problem:
                 raise MacroError(str(problem) or type(problem).__name__) from None
+        if op == "schema":
+            from modules.db import schema
+            try:
+                return {**schema(Context(settings=e.settings()), args.get("db") or ""), "default": e.settings()["db"]}
+            except ValueError as problem:
+                raise MacroError(str(problem)) from None
+        if op == "default_db":
+            if by != "user":
+                raise MacroError("only the user can change the default database, in the window")
+            e.set_default_db(str(args.get("db") or ""))
+            return {"rev": e.rev}
         if op == "models":
             from modules.llm import URL, Server
             try:

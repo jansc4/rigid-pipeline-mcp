@@ -57,7 +57,13 @@ async def list():
         params = ", ".join(f"{p['name']}={p['value']!r}" for p in x["params"])
         lines.append(f"  {x['name']}({params}) - {x['desc'] or 'no description'}" + (f" [{x['status']}]" if x["status"] else ""))
     lines += [] if macros else ["  none yet"]
-    lines += ["blocks:", *(f"  {_signature(b)}" for b in blocks),
+    try:
+        base = await _ask("schema")
+        known = "; ".join(f"{t}({', '.join(c)})" for t, c in base["tables"].items()) or "no tables yet"
+        about = [f"default database {base['path']}: {known}"[:3000]]
+    except ToolError as e:
+        about = [f"default database: {e}"]
+    lines += ["blocks:", *(f"  {_signature(b)}" for b in blocks), *about,
               "The user can watch and edit macros in a window; macro_window gives its address."]
     return "\n".join(lines)
 

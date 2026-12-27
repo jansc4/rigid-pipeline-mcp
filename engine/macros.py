@@ -122,6 +122,41 @@ def has_ref(value: Any) -> bool:
 
 # --- sprawdzanie ----------------------------------------------------------
 
+LINES = ("filter", "mapping")
+
+
+def _lines(value: str) -> list[str]:
+    return [line.strip() for line in value.splitlines() if line.strip()]
+
+
+def bind_sql(query: str, names: dict[str, Any]) -> tuple[str, list]:
+    """{nazwa} w SQL -> parametr, więc treść nie może zmienić polecenia. W apostrofach
+    ('%{x}%') skleja tekst: ('%' || ? || '%')."""
+    values: list = []
+
+    def bind(match: re.Match) -> str:
+        if not match[1]:
+            return match[0][0]
+        value = fill(match[0], names)
+        values.append(value if value is None or isinstance(value, (str, int, float)) else json.dumps(value, ensure_ascii=False))
+        return "?"
+
+    def quoted(literal: str) -> str:
+        if not has_ref(literal):
+            return _REF.sub(lambda m: m[0][0], literal)
+        parts, at = [], 1
+        for match in _REF.finditer(literal):
+            if match[1]:
+                parts += [f"'{literal[at:match.start()]}'"] if match.start() > at else []
+                parts.append(bind(match))
+                at = match.end()
+        parts += [f"'{literal[at:-1]}'"] if at < len(literal) - 1 else []
+        return parts[0] if len(parts) == 1 else f"({' || '.join(parts)})"
+
+    pieces = re.split(r"('(?:[^']|'')*')", query)
+    return "".join(quoted(p) if n % 2 else _REF.sub(bind, p) for n, p in enumerate(pieces)), values
+
+
 def convert(name: str, field, value: Any) -> Any:
     """Wartość po podstawieniu -> typ pola."""
     if field.type == "number" and not isinstance(value, (int, float)):
@@ -135,6 +170,8 @@ def convert(name: str, field, value: Any) -> Any:
         if str(value).strip().lower() not in known:
             raise MacroError(f"{name} must be true or false, got {str(value)[:60]!r}")
         return known[str(value).strip().lower()]
+    if field.type in LINES and isinstance(value, str):
+        return _lines(value)
     if field.type in ("list", "files") and not isinstance(value, list):
         if isinstance(value, str):
             try:
@@ -142,6 +179,8 @@ def convert(name: str, field, value: Any) -> Any:
             except ValueError:
                 parsed = None
             return parsed if isinstance(parsed, list) else [line for line in value.splitlines() if line.strip()]
+        if isinstance(value, dict):
+            return [value]              # pojedynczy wynik to lista z jedną pozycją
         raise MacroError(f"{name} must be a list, got {type(value).__name__}")
     if field.type == "choice" and value not in (known := [c for c, _ in field.choices]):
         raise MacroError(f"{name} must be one of {', '.join(known)}; got {str(value)[:60]!r}")
@@ -157,6 +196,9 @@ def check_args(block: Block, args: dict) -> dict:
         raise MacroError(f"{block.name} has no {', '.join(sorted(extra))}; it takes: {takes}")
     if missing := [n for n, f in block.fields.items() if f.required and args.get(n) in (None, "")]:
         raise MacroError(f"{block.name} needs {', '.join(missing)}; it takes: {takes}")
+    # lista warunków dzielona już teraz: podstawiony później tekst nie dopisze własnego warunku
+    args = {n: [f"{k} = {v}" for k, v in a.items()] if block.fields[n].type in LINES and isinstance(a, dict)
+            else _lines(a) if block.fields[n].type in LINES and isinstance(a, str) else a for n, a in args.items()}
     for name, value in args.items():
         if not has_ref(value) and (block.fields[name].required or value not in (None, "")):
             convert(name, block.fields[name], value)
