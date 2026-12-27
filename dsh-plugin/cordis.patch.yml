@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-rigid-macros
+      name: 'dsh-rigid-macros'
+      config: {}

@@ -1,0 +1,126 @@
+"""
+engine/blocks.py — czym jest klocek i jak podłącza się moduły.
+
+Moduł to plik w folderze modules/ z obiektem MODULE:
+
+    from engine.blocks import Module, text, number
+
+    MODULE = Module("files", "Pliki")
+
+    @MODULE.block("read_file", "Czytaj plik", "Reads a text file.",
+                  path=text("Ścieżka"))
+    def read_file(ctx, path):
+        return Path(path).read_text()
+
+Nazwa klocka jest wszędzie ta sama: w oknie, w narzędziach modelu i w
+zapisanym makrze. Opis (dla modelu) jest po angielsku, tytuł i etykiety
+pól (dla człowieka) po polsku. Klocek zwraca wynik, a błąd zgłasza wyjątkiem.
+"""
+
+import importlib
+import pkgutil
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+
+class Stopped(Exception):
+    """Ktoś poprosił o zatrzymanie makra."""
+
+
+@dataclass(frozen=True)
+class Field:
+    label: str
+    type: str = "text"              # text | number | choice | list
+    default: Any = None
+    required: bool = True
+    choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
+
+
+def text(label: str, default: str | None = None) -> Field:
+    return Field(label, "text", default, default is None)
+
+
+def number(label: str, default: float | None = None) -> Field:
+    return Field(label, "number", default, default is None)
+
+
+def items(label: str) -> Field:
+    return Field(label, "list")
+
+
+def choice(label: str, choices: dict[str, str], default: str | None = None) -> Field:
+    return Field(label, "choice", default, default is None, tuple(choices.items()))
+
+
+@dataclass(frozen=True)
+class Block:
+    name: str
+    title: str
+    desc: str
+    fields: dict[str, Field]
+    run: Callable[..., Any] | None      # None: klocek logiczny, wykonuje go silnik
+    module: str
+    kind: str = "action"                # kolor i ikona w oknie: action | wait | logic | ask
+    branches: tuple[str, ...] = ()      # listy kroków w środku: steps, else
+
+    def view(self) -> dict:
+        return {
+            "name": self.name, "title": self.title, "desc": self.desc, "module": self.module,
+            "kind": self.kind, "branches": list(self.branches),
+            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required,
+                        "choices": [{"value": v, "label": t} for v, t in f.choices]}
+                       for n, f in self.fields.items()],
+        }
+
+
+@dataclass
+class Module:
+    name: str
+    title: str
+    blocks: list[Block] = field(default_factory=list)
+
+    def add(self, name: str, title: str, desc: str, /, run=None, kind="action", branches=(), **fields: Field) -> None:
+        self.blocks.append(Block(name, title, desc, fields, run, self.name, kind, tuple(branches)))
+
+    def block(self, name: str, title: str, desc: str, /, kind: str = "action", **fields: Field):
+        def register(fn):
+            self.add(name, title, desc, fn, kind, **fields)
+            return fn
+        return register
+
+
+class Context:
+    """To, co klocek dostaje od silnika jako pierwszy argument."""
+
+    def __init__(self, stopping: Callable[[], bool] = lambda: False,
+                 progress: Callable[[str], None] = lambda text: None):
+        self._stopping = stopping
+        self.progress = progress        # krótki tekst widoczny przy działającym kroku
+        self.image: str | None = None   # ścieżka obrazu do pokazania modelowi i człowiekowi
+
+    def check_stop(self) -> None:
+        if self._stopping():
+            raise Stopped("stopped on request")
+
+    def sleep(self, seconds: float) -> None:
+        """Czeka, ale reaguje na zatrzymanie. Używaj zamiast time.sleep."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            self.check_stop()
+            time.sleep(min(left, 0.1))
+        self.check_stop()
+
+
+def load_modules(folder: Path | None = None) -> dict[str, Block]:
+    """Zbiera klocki ze wszystkich plików w modules/."""
+    folder = folder or Path(__file__).parent.parent / "modules"
+    found: dict[str, Block] = {}
+    for info in sorted(pkgutil.iter_modules([str(folder)]), key=lambda m: m.name):
+        module = importlib.import_module(f"modules.{info.name}")
+        for b in module.MODULE.blocks:
+            if b.name in found:
+                raise ValueError(f"block {b.name!r} is defined in both {found[b.name].module} and {b.module}")
+            found[b.name] = b
+    return found

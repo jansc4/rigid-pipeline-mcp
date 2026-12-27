@@ -17,6 +17,23 @@ def call():
     return _call
 
 
+@pytest.fixture
+def macro(monkeypatch, tmp_path):
+    """Narzędzia macro_* na prawdziwym, osobnym procesie silnika. Zwraca tekst."""
+    from engine import client
+    monkeypatch.setenv("RIGID_ENGINE_HOME", str(tmp_path / "engine"))
+    monkeypatch.setenv("RIGID_ENGINE_PORT", "0")
+
+    def _macro(tool: str, /, **args):
+        async def go():
+            async with Client(mcp) as c:
+                return (await c.call_tool(f"macro_{tool}", args)).content
+        content = asyncio.run(go())
+        return content[0].text
+    yield _macro
+    client.stop()
+
+
 @pytest.fixture(autouse=True)
 def state_home(monkeypatch, tmp_path_factory):
     """Stan uruchomień w katalogu tymczasowym, nie w domowym."""

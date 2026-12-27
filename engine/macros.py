@@ -1,0 +1,251 @@
+"""
+engine/macros.py — makro jako drzewo kroków: szukanie, numeracja,
+podstawianie {nazw}, sprawdzanie i zapis na dysku.
+
+Krok: {"id", "block", "title"?, "args", "save_as"?, "steps"?, "else"?, "mark"?}
+Numery kroków (1, 2, 3…) liczymy z góry na dół razem z zagnieżdżonymi;
+widzą je i człowiek, i model. id jest stałe, numer zmienia się po edycji.
+"""
+
+import json
+import re
+import secrets
+import unicodedata
+from pathlib import Path
+from typing import Any, Iterator
+
+from engine.blocks import Block
+
+NAME = re.compile(r"[^\W\d]\w*")
+_REF = re.compile(r"\{\{|\}\}|\{([^\W\d]\w*(?:\.[\w-]+)*)\}")
+
+
+class MacroError(ValueError):
+    """Błąd, który można poprawić: treść trafia do modelu i do okna."""
+
+
+# --- drzewo ---------------------------------------------------------------
+
+def walk(steps: list[dict], depth: int = 0) -> Iterator[tuple[dict, int]]:
+    for step in steps:
+        yield step, depth
+        for branch in ("steps", "else"):
+            yield from walk(step.get(branch, []), depth + 1)
+
+
+def locate(steps: list[dict], sid: str, parent: tuple[str, str] | None = None):
+    """(lista, indeks, (id rodzica, gałąź) albo None) dla kroku o tym id."""
+    for i, step in enumerate(steps):
+        if step["id"] == sid:
+            return steps, i, parent
+        for branch in ("steps", "else"):
+            if branch in step and (found := locate(step[branch], sid, (step["id"], branch))):
+                return found
+    return None
+
+
+def find(macro: dict, sid: str) -> dict:
+    where = locate(macro["steps"], sid)
+    return where[0][where[1]]
+
+
+def container(macro: dict, inside: tuple[str, str] | list | None) -> list[dict]:
+    return macro["steps"] if inside is None else find(macro, inside[0])[inside[1]]
+
+
+def ancestors(macro: dict, sid: str) -> list[str]:
+    out = []
+    where = locate(macro["steps"], sid)
+    while where and where[2]:
+        out.append(where[2][0])
+        where = locate(macro["steps"], where[2][0])
+    return out
+
+
+def number_of(macro: dict, sid: str) -> int:
+    return next((n for n, (s, _) in enumerate(walk(macro["steps"]), 1) if s["id"] == sid), 0)
+
+
+def step_id(macro: dict, ref: Any) -> str:
+    """Numer kroku (3 albo "3") lub jego id -> id."""
+    every = [s["id"] for s, _ in walk(macro["steps"])]
+    if str(ref) in every:
+        return str(ref)
+    if str(ref).isdigit() and 1 <= int(ref) <= len(every):
+        return every[int(ref) - 1]
+    raise MacroError(f"no step {ref}; this macro has {len(every)} steps" if every else "this macro has no steps yet")
+
+
+# --- podstawianie {nazw} --------------------------------------------------
+
+def get_path(value: Any, path: list[str]) -> Any:
+    for part in path:
+        try:
+            value = value[int(part)] if isinstance(value, (list, tuple)) else value[part]
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise MacroError(f"there is no '{part}' in {json.dumps(value, ensure_ascii=False, default=str)[:120]}") from None
+    return value
+
+
+def fill(value: Any, names: dict[str, Any]) -> Any:
+    """'{nazwa}' albo '{nazwa.pole}' -> wartość. Samo '{nazwa}' zachowuje typ,
+    '{{' i '}}' to zwykłe nawiasy."""
+    if isinstance(value, dict):
+        return {k: fill(v, names) for k, v in value.items()}
+    if isinstance(value, list):
+        return [fill(v, names) for v in value]
+    if not isinstance(value, str):
+        return value
+
+    def lookup(path: str) -> Any:
+        name, *rest = path.split(".")
+        if name not in names:
+            known = ", ".join(sorted(names)) or "none yet"
+            raise MacroError(f"nothing is saved as {{{name}}} (known: {known}); for a literal brace write {{{{")
+        return get_path(names[name], rest)
+
+    if (whole := _REF.fullmatch(value)) and whole[1]:
+        return lookup(whole[1])
+
+    def one(match: re.Match) -> str:
+        if not match[1]:
+            return match[0][0]
+        found = lookup(match[1])
+        return found if isinstance(found, str) else json.dumps(found, ensure_ascii=False, default=str)
+
+    return _REF.sub(one, value)
+
+
+def has_ref(value: Any) -> bool:
+    return isinstance(value, str) and any(m[1] for m in _REF.finditer(value))
+
+
+# --- sprawdzanie ----------------------------------------------------------
+
+def convert(name: str, field, value: Any) -> Any:
+    """Wartość po podstawieniu -> typ pola."""
+    if field.type == "number" and not isinstance(value, (int, float)):
+        try:
+            number = float(str(value).replace(",", "."))
+        except ValueError:
+            raise MacroError(f"{name} must be a number, got {str(value)[:60]!r}") from None
+        return int(number) if number.is_integer() else number
+    if field.type == "list" and not isinstance(value, list):
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                parsed = None
+            return parsed if isinstance(parsed, list) else [line for line in value.splitlines() if line.strip()]
+        raise MacroError(f"{name} must be a list, got {type(value).__name__}")
+    if field.type == "choice" and value not in (known := [c for c, _ in field.choices]):
+        raise MacroError(f"{name} must be one of {', '.join(known)}; got {str(value)[:60]!r}")
+    return value
+
+
+def check_args(block: Block, args: dict) -> dict:
+    """Błędy widoczne od razu przy edycji. Zwraca args bez pustych braków."""
+    if not isinstance(args, dict):
+        raise MacroError("args must be an object, e.g. {\"seconds\": 2}")
+    takes = ", ".join(block.fields) or "nothing"
+    if extra := set(args) - set(block.fields):
+        raise MacroError(f"{block.name} has no {', '.join(sorted(extra))}; it takes: {takes}")
+    if missing := [n for n, f in block.fields.items() if f.required and args.get(n) in (None, "")]:
+        raise MacroError(f"{block.name} needs {', '.join(missing)}; it takes: {takes}")
+    for name, value in args.items():
+        if not has_ref(value) and (block.fields[name].required or value not in (None, "")):
+            convert(name, block.fields[name], value)
+    return dict(args)
+
+
+def check_name(name: str) -> str:
+    name = name.strip().strip("{}")
+    if not NAME.fullmatch(name):
+        raise MacroError(f"{name!r} can't be used as a name: use letters, digits and _, starting with a letter")
+    if name in ("i", "item"):
+        raise MacroError(f"{name!r} is reserved for loops")
+    return name
+
+
+def check_params(params: Any) -> list[dict]:
+    """Przyjmuje {"ile": 10} albo [{"name": "ile", "value": 10}]."""
+    if isinstance(params, dict):
+        params = [{"name": k, "value": v} for k, v in params.items()]
+    out = []
+    for p in params or []:
+        if not isinstance(p, dict) or "name" not in p:
+            raise MacroError('params look like {"count": 10}')
+        name = check_name(str(p["name"]))
+        if any(o["name"] == name for o in out):
+            raise MacroError(f"parameter {name} is given twice")
+        out.append({"name": name, "value": p.get("value", "")})
+    return out
+
+
+def new_step(blocks: dict[str, Block], raw: dict) -> dict:
+    """Krok od modelu albo z okna -> sprawdzony krok z id (razem z zagnieżdżonymi)."""
+    if not isinstance(raw, dict) or not raw.get("block"):
+        raise MacroError('a step looks like {"block": "wait", "args": {"seconds": 2}}')
+    block = blocks.get(raw["block"])
+    if block is None:
+        raise MacroError(f"unknown block {raw['block']!r}; known: {', '.join(blocks)}")
+    if extra := set(raw) - {"id", "block", "title", "args", "save_as", "steps", "else", "mark"}:
+        raise MacroError(f"unknown {', '.join(sorted(extra))} in step {block.name}; "
+                         "block settings go in args")
+    step = {"id": "s" + secrets.token_hex(4), "block": block.name, "args": check_args(block, raw.get("args") or {})}
+    if raw.get("title"):
+        step["title"] = str(raw["title"])
+    if raw.get("save_as"):
+        step["save_as"] = check_name(str(raw["save_as"]))
+    for branch in ("steps", "else"):
+        if branch in block.branches:
+            step[branch] = [new_step(blocks, s) for s in raw.get(branch) or []]
+        elif raw.get(branch):
+            raise MacroError(f"{block.name} can't have steps inside" if branch == "steps"
+                             else f"{block.name} has no else branch")
+    return step
+
+
+# --- widok tekstowy dla modelu --------------------------------------------
+
+def outline(macro: dict, states: dict[str, dict] | None = None) -> str:
+    """Makro jako krótka lista: numer, wcięcie, klocek, ustawienia, stan."""
+    states = states or {}
+    lines: list[str] = []
+    n = 0
+
+    def add(steps: list[dict], depth: int) -> None:
+        nonlocal n
+        for step in steps:
+            n += 1
+            parts = [step["block"]] + [f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in step["args"].items()]
+            if step.get("save_as"):
+                parts.append(f"-> {{{step['save_as']}}}")
+            if step.get("title"):
+                parts.append(f"# {step['title']}")
+            state = states.get(step["id"])
+            if state:
+                parts.append(f"[{state['state']}" + (f": {state['error']}" if state.get("error") else "") + "]")
+            lines.append(f"{n:>2} {'  ' * depth}{' '.join(parts)}")
+            add(step.get("steps", []), depth + 1)
+            if step.get("else"):
+                lines.append(f"   {'  ' * depth}else")
+                add(step["else"], depth + 1)
+
+    add(macro["steps"], 0)
+    return "\n".join(lines) or "(no steps yet)"
+
+
+# --- biblioteka na dysku --------------------------------------------------
+
+def slug(name: str) -> str:
+    plain = unicodedata.normalize("NFKD", name.replace("ł", "l").replace("Ł", "L")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:40] or "makro"
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.touch(mode=0o600)
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, default=str), "utf-8")
+    tmp.replace(path)

@@ -13,7 +13,7 @@ into one call via `run_pipeline`.
 
 ### Architecture
 
-`gateway.py` mounts six independent `FastMCP` sub-servers into one process:
+`gateway.py` mounts eight independent `FastMCP` sub-servers into one process:
 
 | Sub-server | Tools | Namespace |
 |---|---|---|
@@ -23,6 +23,7 @@ into one call via `run_pipeline`.
 | llm | local-model queries via LM Studio (OpenAI-compatible) | `llm_*` |
 | sql | SQLite schema/query/execute | `db_*` |
 | screen | screenshots, image anchors, mouse/keyboard macros for desktop apps | `screen_*` |
+| macros | build, run and fix saved macros in the shared engine (see below) | `macro_*` |
 | orchestrator | `run_pipeline` — compose any of the above; runs persist: check, stop, edit one step, resume | `run_*` |
 
 ### Running it
@@ -69,6 +70,31 @@ Requires KDE Plasma on Wayland (`spectacle`, `wl-clipboard`,
 `xdg-desktop-portal-kde`), display scale 100%. The first run shows a
 system permission dialog.
 
+### Macro window
+
+Macros are lists of blocks (loops, `if`, questions) that you and the
+model edit together. They live in a separate engine process, so the
+window, the harness plugin and every MCP client see the same macro and
+the same run. The engine starts by itself on first use.
+
+```bash
+uv run python -m engine         # open the window in a browser
+uv run python -m engine stop    # stop the engine
+dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (restart it afterwards)
+```
+
+- Steps can be changed while a macro runs; only the working step is locked.
+- A failed step stops the macro. Fix that step and continue; finished steps are not repeated.
+- Later steps use results as `{name}`: parameters, `save_as` names, `{i}` and `{item}` in loops, `{answer}`.
+- Macros are JSON files in `~/.local/share/rigid-pipeline-mcp/macros`; deleted ones go to `trash/` next to it.
+- The engine listens on 127.0.0.1 only and requires a token kept in `engine.json` (readable by you only).
+
+**Adding blocks:** put a file with a `MODULE` in `modules/`; see the
+docstring of `engine/blocks.py`. So far there is only `logic`. The older
+tools (`files_*`, `screen_*` and so on) are separate and will be moved
+into modules one at a time. After changing `engine/web/window.js`, run
+`uv run python dsh-plugin/build.py`.
+
 ### Safety
 
 Anything that writes or deletes (`write_file`, `execute_op`,
@@ -91,7 +117,7 @@ MCP, albo składanymi w jedno wywołanie przez `run_pipeline`.
 
 ### Architektura
 
-`gateway.py` montuje sześć niezależnych sub-serwerów `FastMCP` w jednym
+`gateway.py` montuje osiem niezależnych sub-serwerów `FastMCP` w jednym
 procesie:
 
 | Sub-serwer | Narzędzia | Namespace |
@@ -102,6 +128,7 @@ procesie:
 | llm | zapytania do lokalnego modelu przez LM Studio (OpenAI-compatible) | `llm_*` |
 | sql | schema/query/execute na SQLite | `db_*` |
 | screen | zrzuty ekranu, kotwice obrazowe, makra myszy i klawiatury dla aplikacji okienkowych | `screen_*` |
+| macros | budowanie, uruchamianie i poprawianie makr we wspólnym silniku (niżej) | `macro_*` |
 | orchestrator | `run_pipeline` — składa dowolne z powyższych; uruchomienia są trwałe: stan, stop, poprawka jednego kroku, wznowienie | `run_*` |
 
 ### Uruchomienie
@@ -147,6 +174,31 @@ makro się zatrzymuje.
 Wymaga KDE Plasma na Waylandzie (`spectacle`, `wl-clipboard`,
 `xdg-desktop-portal-kde`) i skali ekranu 100%. Przy pierwszym
 uruchomieniu system pyta o zgodę.
+
+### Okno makr
+
+Makra to listy klocków (pętle, „jeśli”, pytania), które zmieniasz razem
+z modelem. Działają w osobnym procesie silnika, więc okno, wtyczka do
+harnessa i każdy klient MCP widzą to samo makro i to samo uruchomienie.
+Silnik startuje sam przy pierwszym użyciu.
+
+```bash
+uv run python -m engine         # otwiera okno w przeglądarce
+uv run python -m engine stop    # zatrzymuje silnik
+dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness (potem uruchom go ponownie)
+```
+
+- Kroki można zmieniać, gdy makro działa; zablokowany jest tylko ten, który właśnie pracuje.
+- Błąd zatrzymuje makro. Popraw ten krok i wznów, zrobione kroki się nie powtórzą.
+- Dalsze kroki używają wyników jako `{nazwa}`: parametry, nazwy z `save_as`, w pętlach `{i}` i `{item}`, po pytaniu `{answer}`.
+- Makra to pliki JSON w `~/.local/share/rigid-pipeline-mcp/macros`, a usunięte trafiają do `trash/` obok.
+- Silnik słucha tylko na 127.0.0.1 i wymaga tokenu z `engine.json` (czytasz go tylko Ty).
+
+**Nowe klocki:** dodaj do `modules/` plik z obiektem `MODULE`, przykład
+jest na początku `engine/blocks.py`. Na razie jest tylko `logic`.
+Starsze narzędzia (`files_*`, `screen_*` i inne) działają osobno i będą
+przenoszone do modułów po jednym. Po zmianie `engine/web/window.js`
+uruchom `uv run python dsh-plugin/build.py`.
 
 ### Bezpieczeństwo
 

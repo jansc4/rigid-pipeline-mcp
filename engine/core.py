@@ -1,0 +1,723 @@
+"""
+engine/core.py — biblioteka makr, edycja i wykonywanie.
+
+Jeden obiekt Engine trzyma wszystko pod jedną blokadą. Okno i model wołają
+te same operacje (metody op_*), różnią się tylko polem `by`.
+
+Makro można zmieniać, gdy działa: silnik czyta kolejny krok dopiero wtedy,
+gdy do niego dojdzie. Zablokowany jest tylko krok, który właśnie pracuje,
+oraz pętle i warunki, w których on siedzi (nie można ich usunąć ani
+przenieść).
+"""
+
+import copy
+import json
+import os
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from engine import macros as m
+from engine.blocks import Block, Context, Stopped, load_modules
+from engine.macros import MacroError
+
+LOG_LINES = 200
+UNDO_STEPS = 50
+MAX_ROUNDS = 100_000
+FINISHED = ("done", "skipped")
+
+
+def home() -> Path:
+    base = os.environ.get("RIGID_ENGINE_HOME")
+    if base:
+        return Path(base)
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rigid-pipeline-mcp"
+
+
+class Engine:
+    def __init__(self, folder: Path | None = None, blocks: dict[str, Block] | None = None):
+        self.folder = folder or home()
+        self.blocks = blocks or load_modules()
+        self.lock = threading.RLock()
+        self.rev = 1                                # rośnie przy każdej zmianie; okno na nią czeka
+        self.macros: dict[str, dict] = {}
+        self.runs: dict[str, dict] = {}             # ostatnie uruchomienie każdego makra
+        self.undo: dict[str, list[dict]] = {}
+        self.user_edits: dict[str, int] = {}        # żeby model nie trafił w zły krok po Twojej zmianie
+        self.model_saw: dict[str, int] = {}
+        self.stopping: set[str] = set()
+        self.threads: dict[str, threading.Thread] = {}
+        self._load()
+
+    # --- dysk -------------------------------------------------------------
+
+    def _load(self) -> None:
+        for path in sorted((self.folder / "macros").glob("*.json")):
+            try:
+                macro = json.loads(path.read_text("utf-8"))
+                self.macros[macro["id"]] = macro
+            except (ValueError, KeyError):
+                path.rename(path.with_suffix(".broken"))    # nie kasujemy, ale nie blokuje startu
+        for path in (self.folder / "runs").glob("*.json"):
+            try:
+                run = json.loads(path.read_text("utf-8"))
+                if run["macro"] not in self.macros:
+                    continue
+            except (ValueError, KeyError):
+                continue
+            if run["status"] == "running":
+                run["status"] = "failed"
+                run["error"] = "the engine was closed during this step; check what it managed to do, then resume"
+                if run["at"]:
+                    run["steps"][run["at"]] = {"state": "failed", "error": run["error"]}
+            self.runs[run["macro"]] = run
+
+    def _touch(self) -> None:
+        self.rev += 1
+
+    def _save_macro(self, macro: dict) -> None:
+        macro["updated"] = time.time()
+        m.write_json(self.folder / "macros" / f"{macro['id']}.json", macro)
+        self._touch()
+
+    def _save_run(self, run: dict) -> None:
+        run["updated"] = time.time()
+        m.write_json(self.folder / "runs" / f"{run['macro']}.json", run)
+        self._touch()
+
+    # --- pomocnicze -------------------------------------------------------
+
+    def _macro(self, ref: str) -> dict:
+        """Po id albo po nazwie, bez względu na wielkość liter."""
+        ref = str(ref or "").strip()
+        if ref in self.macros:
+            return self.macros[ref]
+        named = [x for x in self.macros.values() if x["name"].casefold() == ref.casefold()]
+        if len(named) == 1:
+            return named[0]
+        names = ", ".join(repr(x["name"]) for x in self.macros.values()) or "none yet"
+        raise MacroError(f"no macro {ref!r}; saved macros: {names}")
+
+    def _running(self, macro: dict) -> bool:
+        return (self.runs.get(macro["id"]) or {}).get("status") == "running"
+
+    def _paused(self, macro: dict) -> dict | None:
+        run = self.runs.get(macro["id"])
+        return run if run and run["status"] in ("failed", "waiting", "stopped") else None
+
+    def _guard(self, macro: dict, sid: str, moving: bool) -> None:
+        """Nie rusza kroku, na którym stoi uruchomienie."""
+        run = self.runs.get(macro["id"])
+        if not run or run["status"] == "done":
+            return
+        at = run["at"] or (run["in"] or [None])[0]
+        if at is None:
+            return
+        n = m.number_of(macro, sid)
+        if run["status"] == "running" and at == sid:
+            raise MacroError(f"step {n} is working right now, so it is locked; stop the macro or wait")
+        if moving and (at == sid or sid in m.ancestors(macro, at)):
+            raise MacroError(f"the run stands in step {n}, so it can't be moved or removed while it works; "
+                             "stop and reset the run first" if run["status"] == "running" else
+                             f"the run stands in step {n}; reset the run first")
+
+    def _change(self, macro: dict, by: str, text: str) -> None:
+        """Wołane PRZED zmianą: zapamiętuje stan do cofnięcia i wpis do historii zmian."""
+        if by == "user":
+            macro["touched"] = True     # od teraz zmiany modelu są oznaczane do przejrzenia
+            self.user_edits[macro["id"]] = self.user_edits.get(macro["id"], 0) + 1
+        stack = self.undo.setdefault(macro["id"], [])
+        stack.append(copy.deepcopy({k: macro[k] for k in ("name", "desc", "params", "steps")}))
+        del stack[:-UNDO_STEPS]
+        macro.setdefault("changes", []).append({"by": by, "text": text, "at": time.time()})
+        del macro["changes"][:-30]
+
+    def _place(self, macro: dict, after=None, before=None, inside=None, branch: str = "steps") -> tuple[list, int, Any]:
+        """Gdzie wstawić: za krokiem, przed krokiem, na końcu wnętrza kroku albo na końcu makra."""
+        given = [x for x in (after, before, inside) if x not in (None, "")]
+        if len(given) > 1:
+            raise MacroError("give only one of: after, before, inside")
+        if not given:
+            return macro["steps"], len(macro["steps"]), None
+        sid = m.step_id(macro, given[0])
+        if inside not in (None, ""):
+            step = m.find(macro, sid)
+            if branch not in self.blocks[step["block"]].branches:
+                inner = ", ".join(self.blocks[step["block"]].branches) or "no steps"
+                raise MacroError(f"step {given[0]} ({step['block']}) can hold: {inner}")
+            return step[branch], len(step[branch]), (sid, branch)
+        steps, i, parent = m.locate(macro["steps"], sid)
+        return steps, i + (after not in (None, "")), parent
+
+    def _inserted(self, macro: dict, step: dict, steps: list, i: int, parent) -> None:
+        """Krok wstawiony tuż przed miejscem, w którym stoi makro, ma się wykonać."""
+        run = self._paused(macro)
+        if not run or run["status"] == "waiting":
+            return
+        following = steps[i + 1]["id"] if i + 1 < len(steps) else None
+        same_place = tuple(run["in"] or ()) == tuple(parent or ())
+        if same_place and run["at"] == following:
+            run["at"] = step["id"]
+            self._save_run(run)
+
+    # --- widok ------------------------------------------------------------
+
+    def _run_view(self, macro: dict) -> dict | None:
+        run = self.runs.get(macro["id"])
+        if not run:
+            return None
+        view = {k: run.get(k) for k in ("status", "at", "ask", "error", "log", "values", "started", "updated")}
+        view["steps"] = {sid: {k: (_short(v) if k == "output" else v) for k, v in s.items()}
+                         for sid, s in run["steps"].items()}
+        view["frames"] = {sid: {"i": f["i"], "n": f["n"]} for sid, f in run["frames"].items() if "i" in f}
+        view["step"] = m.number_of(macro, run["at"]) if run["at"] else None
+        return view
+
+    def view(self, macro: dict) -> dict:
+        return {**{k: macro.get(k) for k in ("id", "name", "desc", "params", "steps", "changes", "updated")},
+                "can_undo": bool(self.undo.get(macro["id"])) and not self._running(macro),
+                "run": self._run_view(macro)}
+
+    def brief(self, macro: dict) -> dict:
+        run = self.runs.get(macro["id"])
+        return {"id": macro["id"], "name": macro["name"], "desc": macro["desc"], "params": macro["params"],
+                "count": sum(1 for _ in m.walk(macro["steps"])), "status": run["status"] if run else None}
+
+    def text(self, macro: dict) -> dict:
+        """Zwięzły widok dla modelu."""
+        self.model_saw[macro["id"]] = self.user_edits.get(macro["id"], 0)
+        run = self.runs.get(macro["id"])
+        out = {"macro": macro["name"], "desc": macro["desc"],
+               "params": {p["name"]: p["value"] for p in macro["params"]},
+               "steps": m.outline(macro, run["steps"] if run else None)}
+        if not run:
+            return out
+        out["status"] = run["status"]
+        n = m.number_of(macro, run["at"]) if run["at"] else None
+        if run["status"] == "waiting":
+            out["question"] = run["ask"]["question"]
+            out["next"] = ("This question is for the user: ask them, then macro_continue with their answer."
+                           if run["ask"]["who"] == "user" else
+                           "This question is for you: check it, then macro_continue with your answer.")
+        elif run["status"] == "failed":
+            out["error"] = run["error"]
+            out["next"] = (f"Fix only step {n} with macro_change, then macro_continue. Finished steps are not repeated."
+                           if n else "Call macro_continue.")
+        elif run["status"] == "stopped":
+            out["next"] = f"macro_continue goes on from step {n}." if n else "macro_continue goes on."
+        elif run["status"] == "running":
+            out["next"] = "macro_show with wait_seconds=60 waits for it."
+        saved = {k: _short(v, 300) for k, v in run["values"].items() if k not in out["params"]}
+        if saved:
+            out["saved"] = saved
+        if run.get("image"):
+            out["image"] = run["image"]
+        if run["log"]:
+            out["log"] = [line["text"] for line in run["log"][-10:]]
+        return out
+
+    def check_fresh(self, ref: str) -> None:
+        """Numery kroków, które zna model, mogły się przesunąć po zmianie w oknie."""
+        x = self._macro(ref)
+        if self.user_edits.get(x["id"], 0) != self.model_saw.get(x["id"], 0):
+            raise MacroError("the user has just changed this macro in the window, so step numbers may differ. "
+                             f"Nothing was done. Current steps:\n{self.text(x)['steps']}\nRepeat with the right number.")
+
+    # --- operacje: biblioteka i edycja ------------------------------------
+
+    def op_create(self, by: str, name: str, desc: str = "", params: Any = None, steps: list | None = None) -> dict:
+        name = str(name).strip()
+        if not name:
+            raise MacroError("a macro needs a name")
+        if any(x["name"].casefold() == name.casefold() for x in self.macros.values()):
+            raise MacroError(f"there already is a macro {name!r}; change it or pick another name")
+        mid = base = m.slug(name)
+        n = 2
+        while mid in self.macros:
+            mid, n = f"{base}-{n}", n + 1
+        macro = {"id": mid, "name": name, "desc": str(desc).strip(), "params": m.check_params(params),
+                 "steps": [m.new_step(self.blocks, s) for s in steps or []], "created": time.time(), "touched": by == "user",
+                 "changes": [{"by": by, "text": "create", "at": time.time()}]}
+        self.macros[mid] = macro
+        self._save_macro(macro)
+        return macro
+
+    def op_edit(self, by: str, macro: str, name: str | None = None, desc: str | None = None,
+                params: Any = None) -> dict:
+        x = self._macro(macro)
+        if name is not None:
+            name = str(name).strip()
+            if not name:
+                raise MacroError("a macro needs a name")
+            if any(o is not x and o["name"].casefold() == name.casefold() for o in self.macros.values()):
+                raise MacroError(f"there already is a macro {name!r}")
+        checked = m.check_params(params) if params is not None else None
+        self._change(x, by, "edit")
+        if name is not None:
+            x["name"] = name
+        if desc is not None:
+            x["desc"] = str(desc).strip()
+        if checked is not None:
+            x["params"] = checked
+        self._save_macro(x)
+        return x
+
+    def op_delete(self, by: str, macro: str) -> None:
+        x = self._macro(macro)
+        if self._running(x):
+            raise MacroError("the macro is working; stop it first")
+        # plik zostaje w trash/, żeby pomyłkę dało się odkręcić
+        source = self.folder / "macros" / f"{x['id']}.json"
+        trash = self.folder / "trash"
+        trash.mkdir(mode=0o700, exist_ok=True)
+        source.replace(trash / f"{x['id']}-{int(time.time())}.json")
+        (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
+        for store in (self.macros, self.runs, self.undo, self.user_edits, self.model_saw):
+            store.pop(x["id"], None)
+        self._touch()
+
+    def op_add(self, by: str, macro: str, step: dict, after=None, before=None, inside=None,
+               branch: str = "steps") -> dict:
+        x = self._macro(macro)
+        new = m.new_step(self.blocks, step)
+        steps, i, parent = self._place(x, after, before, inside, branch)
+        if by == "model" and x.get("touched"):
+            new["mark"] = {"kind": "added"}
+        self._change(x, by, f"add {new['block']}")
+        steps.insert(i, new)
+        self._inserted(x, new, steps, i, parent)
+        self._save_macro(x)
+        return x
+
+    def op_change(self, by: str, macro: str, step, args: dict | None = None, title: str | None = None,
+                  save_as: str | None = None) -> dict:
+        """args dopisują się do obecnych: wystarczy podać to, co się zmienia. Puste = wartość domyślna."""
+        x = self._macro(macro)
+        sid = m.step_id(x, step)
+        self._guard(x, sid, moving=False)
+        old = m.find(x, sid)
+        block = self.blocks[old["block"]]
+        merged = m.check_args(block, {**old["args"], **(args or {})})
+        merged = {k: v for k, v in merged.items() if v not in (None, "") or block.fields[k].required}
+        name = m.check_name(save_as) if save_as else save_as
+        self._change(x, by, f"change {old['block']}")
+        now = m.find(x, sid)
+        if by == "model" and x.get("touched") and "mark" not in now:
+            now["mark"] = {"kind": "changed", "before": copy.deepcopy(
+                {k: now[k] for k in ("args", "title", "save_as") if k in now})}
+        elif by == "user":
+            now.pop("mark", None)
+        now["args"] = merged
+        for key, value in (("title", title), ("save_as", name)):
+            if value:
+                now[key] = value
+            elif value == "":
+                now.pop(key, None)
+        run = self.runs.get(x["id"])
+        if run and run["status"] != "running":
+            run["steps"].pop(sid, None)
+        self._save_macro(x)
+        return x
+
+    def op_remove(self, by: str, macro: str, step) -> dict:
+        x = self._macro(macro)
+        sid = m.step_id(x, step)
+        steps, i, parent = m.locate(x["steps"], sid)
+        run = self._paused(x)
+        stands_here = run and run["at"] == sid
+        if not stands_here:
+            self._guard(x, sid, moving=True)
+        self._change(x, by, f"remove {steps[i]['block']}")
+        del steps[i]
+        if stands_here:     # makro stało na usuniętym kroku: ruszy od następnego
+            run.update(at=steps[i]["id"] if i < len(steps) else None, status="stopped", ask=None, error=None)
+            run["frames"].pop(sid, None)
+            self._save_run(run)
+        self._save_macro(x)
+        return x
+
+    def op_move(self, by: str, macro: str, step, after=None, before=None, inside=None, branch: str = "steps") -> dict:
+        x = self._macro(macro)
+        sid = m.step_id(x, step)
+        self._guard(x, sid, moving=True)
+        steps, i, _ = m.locate(x["steps"], sid)
+        target = next((t for t in (after, before, inside) if t not in (None, "")), None)
+        if target is not None:
+            tid = m.step_id(x, target)
+            if tid == sid or sid in m.ancestors(x, tid):
+                raise MacroError("a step can't be moved into itself")
+        self._place(x, after, before, inside, branch)       # sprawdza, zanim cokolwiek ruszymy
+        after, before, inside = (m.step_id(x, t) if t not in (None, "") else None for t in (after, before, inside))
+        self._change(x, by, f"move {steps[i]['block']}")
+        moved = steps.pop(i)
+        steps, i, _ = self._place(x, after, before, inside, branch)
+        steps.insert(i, moved)
+        self._save_macro(x)
+        return x
+
+    def op_undo(self, by: str, macro: str) -> dict:
+        x = self._macro(macro)
+        if self._running(x):
+            raise MacroError("the macro is working; stop it first")
+        stack = self.undo.get(x["id"])
+        if not stack:
+            raise MacroError("nothing to undo")
+        if by == "user":
+            self.user_edits[x["id"]] = self.user_edits.get(x["id"], 0) + 1
+        x.update(stack.pop())
+        self._check_place(x)
+        self._save_macro(x)
+        return x
+
+    def _check_place(self, x: dict) -> None:
+        """Po cofnięciu krok, na którym stało makro, mógł zniknąć."""
+        run = self._paused(x)
+        if not run:
+            return
+        spots = [s for s in (run["at"], (run["in"] or [None])[0]) if s]
+        if all(m.locate(x["steps"], s) for s in spots):
+            if not run["at"] or tuple(m.locate(x["steps"], run["at"])[2] or ()) == tuple(run["in"] or ()):
+                return
+        self.op_reset("user", x["id"])
+
+    def op_accept(self, by: str, macro: str, step=None) -> dict:
+        """Zostaw zmianę modelu (bez step: wszystkie)."""
+        x = self._macro(macro)
+        only = m.step_id(x, step) if step not in (None, "") else None
+        for s, _ in m.walk(x["steps"]):
+            if only in (None, s["id"]):
+                s.pop("mark", None)
+        self._save_macro(x)
+        return x
+
+    def op_reject(self, by: str, macro: str, step) -> dict:
+        """Cofnij zmianę modelu w jednym kroku, bez ruszania późniejszych zmian."""
+        x = self._macro(macro)
+        sid = m.step_id(x, step)
+        mark = m.find(x, sid).get("mark")
+        if not mark:
+            raise MacroError("the model did not change this step")
+        if mark["kind"] == "added":
+            return self.op_remove(by, macro, sid)
+        self._guard(x, sid, moving=False)
+        self._change(x, by, "reject")
+        s = m.find(x, sid)
+        for key in ("mark", "args", "title", "save_as"):
+            s.pop(key, None)
+        s.update(copy.deepcopy(mark["before"]))
+        self._save_macro(x)
+        return x
+
+    # --- operacje: uruchamianie -------------------------------------------
+
+    def op_run(self, by: str, macro: str, params: dict | None = None) -> dict:
+        x = self._macro(macro)
+        if self._running(x):
+            raise MacroError("this macro is already working")
+        if not x["steps"]:
+            raise MacroError("this macro has no steps yet")
+        values = {p["name"]: p["value"] for p in x["params"]}
+        if unknown := set(params or {}) - set(values):
+            raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
+        run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
+               "values": {**values, **(params or {})}, "log": [], "ask": None, "error": None, "started": time.time()}
+        self.runs[x["id"]] = run
+        self._launch(x, run)
+        return x
+
+    def op_resume(self, by: str, macro: str, answer: Any = None, skip: bool = False) -> dict:
+        x = self._macro(macro)
+        run = self._paused(x)
+        if not run:
+            raise MacroError("this macro is already working" if self._running(x) else
+                             "there is nothing to continue; use run")
+        if run["status"] == "waiting" and not skip:
+            if answer in (None, ""):
+                raise MacroError(f"the macro waits for an answer to: {run['ask']['question']}")
+            step = m.find(x, run["at"])
+            run["values"]["answer"] = answer
+            if step.get("save_as"):
+                run["values"][step["save_as"]] = answer
+            run["steps"][run["at"]] = {"state": "done", "output": answer}
+            self._advance(x, run)
+        elif skip and run["at"]:
+            run["steps"][run["at"]] = {"state": "skipped"}
+            run["frames"].pop(run["at"], None)
+            self._advance(x, run)
+        self._launch(x, run)
+        return x
+
+    def op_stop(self, by: str, macro: str) -> dict:
+        x = self._macro(macro)
+        if self._running(x):
+            self.stopping.add(x["id"])
+        return x
+
+    def op_reset(self, by: str, macro: str) -> dict:
+        x = self._macro(macro)
+        if self._running(x):
+            raise MacroError("the macro is working; stop it first")
+        self.runs.pop(x["id"], None)
+        (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
+        self._touch()
+        return x
+
+    def do(self, by: str, macro: str, step: dict, after=None) -> dict:
+        """Wykonuje jeden krok od razu i dopisuje go do makra tylko wtedy, gdy się udał."""
+        with self.lock:
+            x = self._macro(macro)
+            new = m.new_step(self.blocks, step)
+            block = self.blocks[new["block"]]
+            if block.run is None:
+                raise MacroError(f"{block.name} can't be tried on its own; add it with macro_add")
+            if self._running(x):
+                raise MacroError("the macro is working; stop it first")
+            if after not in (None, ""):
+                after = m.step_id(x, after)
+            last = self.runs.get(x["id"])
+            names = {**{p["name"]: p["value"] for p in x["params"]}, **(last["values"] if last else {})}
+            args = self._arguments(block, new, names)
+        ctx = Context()
+        try:
+            output = _plain(block.run(ctx, **args))
+        except Exception as e:
+            return {"ok": False, "error": _message(e), "image": ctx.image, "macro": x}
+        with self.lock:
+            x = self._macro(x["id"])
+            self.op_add(by, x["id"], new, after=after)
+            if new.get("save_as"):
+                run = self.runs.setdefault(x["id"], {
+                    "macro": x["id"], "status": "done", "at": None, "in": None, "frames": {}, "steps": {}, "log": [],
+                    "values": names, "ask": None, "error": None, "started": time.time()})
+                run["values"][new["save_as"]] = output
+                self._save_run(run)
+        return {"ok": True, "output": output, "image": ctx.image, "macro": x}
+
+    # --- wykonanie --------------------------------------------------------
+
+    def _launch(self, x: dict, run: dict) -> None:
+        run.update(status="running", ask=None, error=None)
+        self.stopping.discard(x["id"])
+        self._save_run(run)
+        thread = threading.Thread(target=self._work, args=(x["id"], run), name=f"macro-{x['id']}", daemon=True)
+        self.threads[x["id"]] = thread
+        thread.start()
+
+    def _names(self, x: dict, run: dict, sid: str) -> dict:
+        names = dict(run["values"])
+        for parent in reversed(m.ancestors(x, sid)):
+            frame = run["frames"].get(parent, {})
+            if "i" in frame:
+                names["i"] = frame["i"]
+            if "items" in frame:
+                names["item"] = frame["items"][frame["i"] - 1]
+        return names
+
+    def _arguments(self, block: Block, step: dict, names: dict) -> dict:
+        args = {n: f.default for n, f in block.fields.items() if not f.required}
+        args.update(m.fill(step["args"], names))
+        return {n: m.convert(n, block.fields[n], v) for n, v in args.items()}
+
+    def _advance(self, x: dict, run: dict) -> None:
+        """Za krokiem run['at']: następny na tej samej liście albo koniec listy."""
+        steps, i, parent = m.locate(x["steps"], run["at"])
+        run["in"] = list(parent) if parent else None
+        run["at"] = steps[i + 1]["id"] if i + 1 < len(steps) else None
+
+    def _enter(self, x: dict, run: dict, step: dict, branch: str) -> None:
+        """Pierwszy krok wnętrza; stany z poprzedniego obrotu znikają."""
+        for s, _ in m.walk(step.get("steps", []) + step.get("else", [])):
+            run["steps"].pop(s["id"], None)
+            run["frames"].pop(s["id"], None)
+        run["in"] = [step["id"], branch]
+        run["at"] = step[branch][0]["id"] if step[branch] else None
+
+    def _leave(self, x: dict, run: dict, step: dict) -> None:
+        run["frames"].pop(step["id"], None)
+        run["steps"][step["id"]] = {"state": "done"}
+        run["at"] = step["id"]
+        self._advance(x, run)
+
+    def _end_of_branch(self, x: dict, run: dict) -> None:
+        """Skończyło się wnętrze pętli albo warunku."""
+        step = m.find(x, run["in"][0])
+        frame = run["frames"].get(step["id"], {})
+        if step["block"] in ("repeat", "each"):
+            if step["block"] == "repeat":   # liczbę obrotów można zmienić w trakcie
+                frame["n"] = self._rounds(x, run, step)
+            if frame["i"] < frame["n"] and step["steps"]:
+                frame["i"] += 1
+                return self._enter(x, run, step, "steps")
+        self._leave(x, run, step)
+
+    def _rounds(self, x: dict, run: dict, step: dict) -> int:
+        times = self._arguments(self.blocks["repeat"], step, self._names(x, run, step["id"]))["times"]
+        if not 0 <= times <= MAX_ROUNDS:
+            raise MacroError(f"times must be between 0 and {MAX_ROUNDS}, got {times}")
+        return int(times)
+
+    def _logic(self, x: dict, run: dict, step: dict) -> str | None:
+        """Klocki, które zmieniają kolejność. Zwraca 'waiting', gdy trzeba czekać na odpowiedź."""
+        kind, sid = step["block"], step["id"]
+        args = self._arguments(self.blocks[kind], step, self._names(x, run, sid))
+        if kind in ("repeat", "each"):
+            frame = {"i": 1, "n": self._rounds(x, run, step)} if kind == "repeat" else \
+                    {"i": 1, "n": len(args["list"]), "items": args["list"]}
+            if frame["n"] == 0 or not step["steps"]:
+                self._leave(x, run, step)
+            else:
+                run["frames"][sid] = frame
+                run["steps"][sid] = {"state": "inside"}
+                self._enter(x, run, step, "steps")
+        elif kind == "if":
+            true = compare(args["left"], args["is"], args["right"])
+            run["frames"][sid] = {}
+            run["steps"][sid] = {"state": "inside"}
+            self._enter(x, run, step, "steps" if true else "else")
+            for s, _ in m.walk(step["else" if true else "steps"]):
+                run["steps"][s["id"]] = {"state": "skipped"}
+        elif kind == "break":
+            loop = next((a for a in m.ancestors(x, sid) if m.find(x, a)["block"] in ("repeat", "each")), None)
+            if loop is None:
+                raise MacroError("break works only inside repeat or each")
+            for a in m.ancestors(x, sid):
+                if a == loop:
+                    break
+                run["steps"][a] = {"state": "done"}
+                run["frames"].pop(a, None)
+            run["steps"][sid] = {"state": "done"}
+            self._leave(x, run, m.find(x, loop))
+        elif kind == "ask":
+            run["steps"][sid] = {"state": "waiting"}
+            run["ask"] = {"step": sid, "question": str(args["question"]), "who": args["who"]}
+            return "waiting"
+        return None
+
+    def wait(self, ref: str, seconds: float) -> dict:
+        """Czeka, aż makro przestanie działać, ale nie dłużej niż seconds."""
+        end = time.monotonic() + seconds
+        while True:
+            with self.lock:
+                x = self._macro(ref)
+                if not self._running(x) or time.monotonic() >= end:
+                    return x
+            time.sleep(0.05)
+
+    def _finish(self, run: dict, status: str, error: str | None = None) -> None:
+        run.update(status=status, error=error)
+        self.stopping.discard(run["macro"])
+        self._save_run(run)
+
+    def _work(self, mid: str, run: dict) -> None:
+        """Wątek jednego uruchomienia."""
+        while True:
+            with self.lock:
+                x = self.macros[mid]
+                if mid in self.stopping:
+                    return self._finish(run, "stopped")
+                if run["at"] is None and run["in"] is None:
+                    return self._finish(run, "done")
+                sid = run["at"] or run["in"][0]
+                step = m.find(x, sid)
+                block = self.blocks.get(step["block"])
+                try:
+                    if run["at"] is None:
+                        self._end_of_branch(x, run)
+                        self._touch()
+                        continue
+                    if block is None:
+                        raise MacroError(f"block {step['block']} is not installed any more")
+                    if block.run is None:
+                        if self._logic(x, run, step):
+                            return self._finish(run, "waiting")
+                        self._touch()
+                        continue
+                    args = self._arguments(block, step, self._names(x, run, sid))
+                except Exception as e:
+                    run["steps"][sid] = {"state": "failed", "error": _message(e)}
+                    return self._finish(run, "failed", _message(e))
+                state = {"state": "running", "progress": ""}
+                run["steps"][sid] = state
+                self._save_run(run)
+
+            def progress(text: str, state=state) -> None:
+                state["progress"] = str(text)[:200]
+                self._touch()
+
+            ctx = Context(lambda: mid in self.stopping, progress)
+            started = time.monotonic()
+            output, error, stopped = None, None, False
+            try:
+                output = _plain(block.run(ctx, **args))
+            except Stopped:
+                stopped = True
+            except Exception as e:
+                error = _message(e)
+            with self.lock:
+                x = self.macros[mid]
+                result = {"state": "failed" if error else "done", "seconds": round(time.monotonic() - started, 1)}
+                if ctx.image:
+                    result["image"] = run["image"] = ctx.image
+                if stopped:
+                    run["steps"].pop(sid, None)
+                    return self._finish(run, "stopped")
+                if error:
+                    run["steps"][sid] = {**result, "error": error}
+                    return self._finish(run, "failed", error)
+                if output is not None:
+                    result["output"] = output
+                run["steps"][sid] = result
+                if step.get("save_as"):
+                    run["values"][step["save_as"]] = output
+                if step["block"] == "log":
+                    run["log"].append({"at": time.time(), "text": output})
+                    del run["log"][:-LOG_LINES]
+                self._advance(x, run)
+                self._save_run(run)
+
+
+def compare(left: Any, how: str, right: Any) -> bool:
+    if how in ("empty", "not_empty"):
+        blank = left is None or left == [] or left == {} or str(left).strip() == ""
+        return blank == (how == "empty")
+    if how in ("contains", "not_contains"):
+        inside = any(_same(v, right) for v in left) if isinstance(left, list) else \
+            str(right).casefold() in _as_text(left).casefold()
+        return inside == (how == "contains")
+    if how in ("equals", "not_equals"):
+        return _same(left, right) == (how == "equals")
+    a, b = _number(left), _number(right)
+    if a is None or b is None:
+        raise MacroError(f"{how} compares numbers, got {str(left)[:40]!r} and {str(right)[:40]!r}")
+    return a > b if how == "greater" else a < b
+
+
+def _number(value: Any) -> float | None:
+    try:
+        return float(str(value).strip().replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _as_text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _same(a: Any, b: Any) -> bool:
+    x, y = _number(a), _number(b)
+    return x == y if x is not None and y is not None else _as_text(a).strip().casefold() == _as_text(b).strip().casefold()
+
+
+def _plain(value: Any) -> Any:
+    """Wynik klocka musi dać się zapisać jako JSON."""
+    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def _message(e: Exception) -> str:
+    return str(e) or type(e).__name__
+
+
+def _short(value: Any, limit: int = 600) -> Any:
+    text = _as_text(value)
+    return value if len(text) <= limit else text[:limit] + "…"

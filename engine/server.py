@@ -1,0 +1,214 @@
+"""
+engine/server.py — silnik jako osobny proces z małym API na 127.0.0.1.
+
+Okno w przeglądarce, wtyczka do harnessa i narzędzia MCP to trzej klienci
+tego samego API, więc wszyscy widzą te same makra i to samo uruchomienie.
+
+Dostęp wymaga tokenu z pliku engine.json (tylko dla właściciela konta).
+Bez tego dowolna strona otwarta w przeglądarce mogłaby uruchamiać makra.
+"""
+
+import asyncio
+import fcntl
+import hmac
+import json
+import os
+import secrets
+import socket
+import time
+from pathlib import Path
+
+import uvicorn
+from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from engine.core import Engine, home
+from engine.macros import MacroError, write_json
+
+PORT = 8717
+WEB = Path(__file__).parent / "web"
+OPS = ("create", "edit", "delete", "add", "change", "remove", "move", "undo", "accept", "reject",
+       "run", "resume", "stop", "reset")
+BY_NUMBER = ("add", "change", "remove", "move")
+MAX_WAIT = 300
+
+
+def stamp() -> str:
+    """Zmienia się po aktualizacji kodu; klient wie wtedy, że trzeba uruchomić silnik od nowa."""
+    root = Path(__file__).parent.parent
+    files = [*(root / "engine").glob("*.py"), *(root / "modules").glob("*.py")]
+    return str(max(f.stat().st_mtime_ns for f in files)) + f"-{len(files)}"
+
+
+class App:
+    def __init__(self, engine: Engine, token: str):
+        self.engine, self.token, self.stamp = engine, token, stamp()
+        self.server: uvicorn.Server | None = None
+
+    def asgi(self) -> Starlette:
+        guard = self.guard
+        return Starlette(routes=[
+            Route("/api/ping", guard(self.ping)),
+            Route("/api/state", guard(self.state)),
+            Route("/api/image", guard(self.image)),
+            Route("/api/call", guard(self.call), methods=["POST"]),
+            Route("/api/shutdown", guard(self.shutdown), methods=["POST"]),
+            Mount("/", StaticFiles(directory=WEB, html=True)),
+        ])
+
+    def guard(self, handler):
+        async def checked(request: Request):
+            # nazwa hosta inna niż lokalna = obca strona podszywająca się przez DNS
+            if (request.url.hostname or "") not in ("127.0.0.1", "localhost"):
+                return JSONResponse({"error": "wrong host"}, 403)
+            given = request.headers.get("authorization", "").removeprefix("Bearer ")
+            if not hmac.compare_digest(given.encode(), self.token.encode()):
+                return JSONResponse({"error": "wrong or missing token"}, 401)
+            return await handler(request)
+        return checked
+
+    async def ping(self, request: Request):
+        busy = any(r["status"] == "running" for r in list(self.engine.runs.values()))
+        return JSONResponse({"stamp": self.stamp, "busy": busy, "pid": os.getpid()})
+
+    async def state(self, request: Request):
+        """Stan dla okna. Z since=rev czeka do 20 s na nowszą zmianę."""
+        since, end = request.query_params.get("since"), time.monotonic() + 20
+        while since == str(self.engine.rev) and time.monotonic() < end:
+            if await request.is_disconnected() or (self.server and self.server.should_exit):
+                break
+            await asyncio.sleep(0.1)
+        return JSONResponse(await run_in_threadpool(self._state, request.query_params.get("macro")))
+
+    def _state(self, macro: str | None) -> dict:
+        e = self.engine
+        with e.lock:
+            chosen = e.macros.get(macro or "")
+            return {"rev": e.rev, "macros": [e.brief(x) for x in sorted(e.macros.values(), key=lambda x: x["name"].casefold())],
+                    "macro": e.view(chosen) if chosen else None, "text": self._steps_text(chosen),
+                    "blocks": [b.view() for b in e.blocks.values()]}
+
+    def _steps_text(self, macro: dict | None) -> str | None:
+        """To, co zobaczyłby model; bez oznaczania, że je zobaczył."""
+        if not macro:
+            return None
+        saw = self.engine.model_saw.get(macro["id"])
+        view = as_text(self.engine.text(macro))
+        if saw is None:
+            self.engine.model_saw.pop(macro["id"], None)
+        else:
+            self.engine.model_saw[macro["id"]] = saw
+        return view
+
+    async def image(self, request: Request):
+        run = self.engine.runs.get(request.query_params.get("macro", ""), {})
+        path = run.get("steps", {}).get(request.query_params.get("step", ""), {}).get("image")
+        if not path or not Path(path).is_file():
+            return JSONResponse({"error": "no image"}, 404)
+        return FileResponse(path)
+
+    async def call(self, request: Request):
+        try:
+            body = await request.json()
+            result = await run_in_threadpool(self._call, body)
+        except MacroError as e:
+            return JSONResponse({"error": str(e)}, 400)
+        except (TypeError, ValueError, AttributeError) as e:
+            return JSONResponse({"error": f"bad request: {e}"}, 400)
+        return JSONResponse(result)
+
+    def _call(self, body: dict) -> dict:
+        op, args, by = body.get("op"), dict(body.get("args") or {}), body.get("by", "user")
+        if by not in ("user", "model"):
+            raise MacroError("by must be user or model")
+        e = self.engine
+        wait = min(float(args.pop("wait_seconds", 0) or 0), MAX_WAIT)
+        extra = {}
+        if op == "blocks":
+            return {"blocks": [b.view() for b in e.blocks.values()]}
+        if op == "list":
+            with e.lock:
+                return {"macros": [e.brief(x) for x in e.macros.values()]}
+        if op == "do":
+            if by == "model":
+                e.check_fresh(args.get("macro"))
+            done = e.do(by, **args)
+            macro = done.pop("macro")
+            extra = {"did": done}
+        elif op == "show":
+            macro = e._macro(args.get("macro"))
+        elif op in OPS:
+            with e.lock:
+                if by == "model" and op in BY_NUMBER:
+                    e.check_fresh(args.get("macro"))
+                macro = getattr(e, f"op_{op}")(by, **args)
+        else:
+            raise MacroError(f"unknown operation {op!r}")
+        if macro is None:
+            return {"rev": e.rev}
+        if wait:
+            macro = e.wait(macro["id"], wait)
+        with e.lock:
+            return {"rev": e.rev, "id": macro["id"], **extra,
+                    **({"text": e.text(macro)} if by == "model" else {"macro": e.view(macro)})}
+
+    async def shutdown(self, request: Request):
+        self.server.should_exit = True
+        return JSONResponse({"ok": True})
+
+
+def as_text(view: dict) -> str:
+    """Widok makra jako zwykły tekst: tyle czyta model."""
+    lines = [f"macro: {view['macro']}"]
+    if view.get("desc"):
+        lines.append(f"desc: {view['desc']}")
+    if view.get("params"):
+        lines.append("params: " + json.dumps(view["params"], ensure_ascii=False))
+    lines += ["steps:", view["steps"]]
+    for key in ("status", "error", "question"):
+        if view.get(key):
+            lines.append(f"{key}: {view[key]}")
+    if view.get("saved"):
+        lines.append("saved: " + json.dumps(view["saved"], ensure_ascii=False, default=str))
+    if view.get("log"):
+        lines += ["log:", *(f"  {line}" for line in view["log"])]
+    if view.get("next"):
+        lines.append(f"next: {view['next']}")
+    return "\n".join(lines)
+
+
+def _listen() -> socket.socket:
+    wanted = int(os.environ.get("RIGID_ENGINE_PORT", PORT))
+    for port in (wanted, 0):        # zajęty port: weź dowolny wolny
+        sock = socket.socket()
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", port))
+            return sock
+        except OSError:
+            sock.close()
+    raise OSError("no free port on 127.0.0.1")
+
+
+def serve() -> None:
+    folder = home()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = open(folder / "engine.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return                      # silnik już działa
+    info = folder / "engine.json"
+    try:
+        token = json.loads(info.read_text())["token"]   # stały, żeby zakładka z oknem działała dalej
+    except (OSError, ValueError, KeyError):
+        token = secrets.token_urlsafe(24)
+    app = App(Engine(folder), token)
+    sock = _listen()
+    write_json(info, {"port": sock.getsockname()[1], "token": token, "pid": os.getpid()})
+    app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2))
+    app.server.run(sockets=[sock])
