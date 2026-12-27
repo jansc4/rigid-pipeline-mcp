@@ -5,10 +5,12 @@ import json
 import os
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 
-from engine.blocks import Module, choice, file, files, flag, folder, long_text, new_file, number, text
+from engine.blocks import Module, chapters, choice, file, files, flag, folder, long_text, new_file, number, text
 from modules._documents import read_docx, read_epub, read_pdf
+from modules._metadata import describe
 
 MODULE = Module("files", "Pliki")
 
@@ -31,15 +33,21 @@ def find_files(ctx, folder, pattern, recursive):
 
 @MODULE.block("read_file", "Czytaj plik", "Reads the text of a file: plain text, epub, pdf or docx. lines: empty for the "
               "whole file, or a range such as 10-50. You see only the beginning, but save_as keeps the full text for "
-              "later steps.", kind="files",
-              path=file("Plik"), lines=text("Linie, np. 10-50 (puste = cały plik)", ""),
+              "later steps. chapters: only for an epub, numbers such as 1,3-5 from get_metadata.", kind="files",
+              path=file("Plik"), chapters=chapters("Rozdziały epuba, np. 1,3-5 (puste = wszystkie)"),
+              lines=text("Linie, np. 10-50 (puste = cały plik)", ""),
               max_chars=number("Najwięcej znaków (0 = bez limitu)", 0, advanced=True))
-def read_file(ctx, path, lines, max_chars):
+def read_file(ctx, path, chapters, lines, max_chars):
     source = Path(path).expanduser()
     if not source.is_file():
         raise ValueError(f"there is no file {path}")
-    read = {".epub": read_epub, ".pdf": read_pdf, ".docx": read_docx}.get(source.suffix.lower(), _plain)
-    content = read(ctx, source)
+    ext, wanted = source.suffix.lower(), str(chapters).strip()
+    if wanted and ext != ".epub":
+        raise ValueError("chapters works only for an epub; use lines")
+    if ext == ".epub":
+        content = read_epub(ctx, source, wanted)
+    else:
+        content = {".pdf": read_pdf, ".docx": read_docx}.get(ext, _plain)(ctx, source)
     if str(lines).strip():
         content = _pick_lines(content, str(lines))
     return content[:int(max_chars)] if max_chars > 0 else content
@@ -289,3 +297,96 @@ def _trash(path: str) -> None:
         send2trash(path)
     except OSError as e:
         raise ValueError(f"could not move {path} to the trash, so it was left in place: {e}") from None
+
+
+# --- rozeznanie -----------------------------------------------------------
+
+BORING = {"node_modules", "bower_components", "venv", "Pods"}   # i wszystkie foldery z kropką, np. .venv
+
+
+@MODULE.block("analyze_folder", "Przejrzyj folder", "A short summary of a folder: number of files, size and the most common "
+              "types. The user sees the folder tree in the window. tree=true shows it to you too (with macro_do; "
+              "use save=false when you only want to look).", kind="files",
+              folder=folder("Folder"), tree=flag("Pokaż drzewo także modelowi"),
+              depth=number("Głębokość drzewa", 3, advanced=True), per_folder=number("Najwięcej pozycji z jednego folderu", 25, advanced=True),
+              skip=flag("Pomiń ukryte foldery i biblioteki programistów", True, advanced=True),
+              outputs={"files": "liczba plików", "folders": "liczba folderów", "size": "rozmiar", "bytes": "rozmiar w bajtach"})
+def analyze_folder(ctx, folder, tree, depth, per_folder, skip):
+    root = Path(folder).expanduser()
+    if not root.is_dir():
+        raise ValueError(f"there is no folder {folder}")
+    types: dict[str, list[int]] = {}
+    lines, folders = [str(root)], 0
+
+    def walk(here: Path, level: int) -> None:
+        nonlocal folders
+        try:
+            inside = sorted(os.scandir(here), key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.casefold()))
+        except OSError:
+            if level <= depth:
+                lines.append("  " * level + "(brak dostępu)")
+            return
+        for n, entry in enumerate(inside):
+            ctx.check_stop()
+            shown = level <= depth and n < per_folder
+            if entry.is_dir(follow_symlinks=False):
+                skipped = skip and (entry.name in BORING or entry.name.startswith("."))
+                if shown:
+                    lines.append("  " * level + entry.name + "/" + (" (pominięty)" if skipped else ""))
+                if not skipped:
+                    folders += 1
+                    walk(Path(entry.path), level + 1 if shown else int(depth) + 1)
+            elif entry.is_file(follow_symlinks=False):
+                size = entry.stat(follow_symlinks=False).st_size
+                count = types.setdefault(Path(entry.name).suffix.lower() or "(bez rozszerzenia)", [0, 0])
+                count[0] += 1
+                count[1] += size
+                if shown:
+                    lines.append("  " * level + f"{entry.name}  {_human(size)}")
+        if level <= depth and len(inside) > per_folder:
+            lines.append("  " * level + f"… i jeszcze {len(inside) - int(per_folder)}")
+
+    walk(root, 1)
+    common = sorted(types.items(), key=lambda t: -t[1][0])
+    ctx.show("\n".join(f"{ext}: {n} ({_human(size)})" for ext, (n, size) in common[:20]) + "\n\n" + "\n".join(lines))
+    if tree:
+        ctx.tell("\n".join(lines))
+    total = sum(size for _, size in types.values())
+    return {"files": sum(n for n, _ in types.values()), "folders": folders, "size": _human(total), "bytes": total,
+            "types": {ext: n for ext, (n, _) in common[:8]}}
+
+
+FIELDS = {"title": "tytuł", "author": "autor", "series": "seria", "year": "rok", "language": "język", "genre": "gatunek",
+          "publisher": "wydawca", "isbn": "ISBN", "album": "album", "track": "numer utworu", "seconds": "długość w sekundach",
+          "pages": "liczba stron", "chapters": "rozdziały", "name": "nazwa pliku", "stem": "nazwa bez rozszerzenia",
+          "ext": "rozszerzenie", "type": "typ", "size": "rozmiar", "modified": "data zmiany", "path": "pełna ścieżka"}
+
+
+@MODULE.block("get_metadata", "Dane pliku", "Title, author, series, year and more from an epub, audio, pdf or docx. The "
+              "fields have the same names for every type and are empty when unknown, so with save_as=m a name can be "
+              "built as {m.author} - {m.title}{m.ext}. For an epub also the numbered list of chapters for read_file.",
+              kind="files", path=file("Plik"), outputs=FIELDS)
+def get_metadata(ctx, path):
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise ValueError(f"there is no file {path}")
+    about = source.stat()
+    found = {**dict.fromkeys(FIELDS, ""), "type": "other", "chapters": [], **describe(ctx, source),
+             "name": source.name, "stem": source.stem, "ext": source.suffix, "size": about.st_size, "path": str(source),
+             "modified": datetime.fromtimestamp(about.st_mtime).strftime("%Y-%m-%d %H:%M")}
+    numbered = "\n".join(f"{n}. {title}" for n, title in enumerate(found["chapters"], 1))
+    ctx.show("\n".join(f"{label}: {found[name]}" for name, label in FIELDS.items()
+                       if found[name] not in ("", []) and name != "chapters") + (f"\n\n{numbered}" if numbered else ""))
+    if numbered:
+        ctx.tell(f"chapters:\n{numbered}")
+    return found
+
+
+def _human(size: float) -> str:
+    for unit in ("B", "kB", "MB", "GB"):
+        if size < 1000:
+            break
+        size /= 1000
+    else:
+        unit = "TB"
+    return f"{size:.0f} {unit}" if unit == "B" or size >= 100 else f"{size:.1f} {unit}"

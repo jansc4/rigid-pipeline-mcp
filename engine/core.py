@@ -501,8 +501,8 @@ class Engine:
         self._touch()
         return x
 
-    def do(self, by: str, macro: str, step: dict, after=None) -> dict:
-        """Wykonuje jeden krok od razu i dopisuje go do makra tylko wtedy, gdy się udał."""
+    def do(self, by: str, macro: str, step: dict, after=None, save: bool = True) -> dict:
+        """Wykonuje jeden krok od razu i dopisuje go do makra tylko wtedy, gdy się udał (i save)."""
         with self.lock:
             x = self._macro(macro)
             new = m.new_step(self.blocks, step)
@@ -526,14 +526,15 @@ class Engine:
             return {"ok": False, "error": _message(e), "image": ctx.image, "macro": x}
         with self.lock:
             x = self._macro(x["id"])
-            self.op_add(by, x["id"], new, after=after)
-            if new.get("save_as"):
+            if save:
+                self.op_add(by, x["id"], new, after=after)
+            if save and new.get("save_as"):
                 run = self.runs.setdefault(x["id"], {
                     "macro": x["id"], "status": "done", "at": None, "in": None, "frames": {}, "steps": {}, "log": [],
                     "values": names, "ask": None, "error": None, "started": time.time()})
                 run["values"][new["save_as"]] = output
                 self._save_run(run)
-        return {"ok": True, "output": _short(output), "image": ctx.image, "macro": x}
+        return {"ok": True, "output": _short(output), "text": ctx.model_text, "saved": save, "image": ctx.image, "macro": x}
 
     # --- wykonanie --------------------------------------------------------
 
@@ -703,6 +704,8 @@ class Engine:
                 result = {"state": "failed" if error else "done", "seconds": round(time.monotonic() - started, 1)}
                 if ctx.image:
                     result["image"] = run["image"] = ctx.image
+                if ctx.window_text:
+                    result["view"] = ctx.window_text
                 if stopped:
                     run["steps"].pop(sid, None)
                     return self._finish(run, "stopped")

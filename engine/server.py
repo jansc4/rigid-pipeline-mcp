@@ -26,6 +26,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from engine.blocks import Context
 from engine.core import Engine, home
 from engine.macros import MacroError, write_json
 
@@ -132,6 +133,8 @@ class App:
             return {"blocks": [b.view() for b in e.blocks.values()]}
         if op == "folders":
             return folders(str(args.get("path") or ""), bool(args.get("files")))
+        if op == "chapters":
+            return chapters(str(args.get("path") or ""))
         if op == "list":
             with e.lock:
                 return {"macros": [e.brief(x) for x in e.macros.values()]}
@@ -175,6 +178,19 @@ def folders(path: str, files: bool = False) -> dict:
         raise MacroError(f"no access to {here}") from None
     return {"path": str(here), "parent": str(here.parent) if here.parent != here else None, "folders": [p.name for p in shown if p.is_dir()],
             "files": [p.name for p in shown if p.is_file()] if files else []}
+
+
+def chapters(path: str) -> dict:
+    """Rozdziały epuba do zaznaczenia w oknie."""
+    from modules._documents import epub_chapters, open_epub
+    source = Path(path).expanduser()
+    if source.suffix.lower() != ".epub" or not source.is_file():
+        raise MacroError("choose an epub file first")
+    try:
+        found = epub_chapters(Context(), open_epub(source))
+    except Exception as e:
+        raise MacroError(f"could not read {source.name}: {e}") from None
+    return {"chapters": [{"title": title, "chars": len(text)} for title, text in found]}
 
 
 def as_text(view: dict) -> str:

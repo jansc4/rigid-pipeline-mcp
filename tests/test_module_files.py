@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import wave
 from pathlib import Path
 
 import docx
@@ -13,7 +14,7 @@ from pypdf import PdfWriter
 
 from engine.core import Engine
 from engine.macros import MacroError
-from engine.server import folders
+from engine.server import chapters, folders
 
 
 @pytest.fixture
@@ -368,3 +369,76 @@ def test_file_hash(do, stuff):
     (stuff / "copy").write_text("a.txt")
     one, two = (do("file_hash", path=str(stuff / n))["output"] for n in ("a.txt", "copy"))
     assert one == two == hashlib.sha1(b"a.txt").hexdigest()
+
+
+# --- rozeznanie -----------------------------------------------------------
+
+@pytest.fixture
+def novel(tmp_path):
+    book = epub.EpubBook()
+    book.set_identifier("urn:isbn:978-83-1")
+    book.set_title("Solaris")
+    book.set_language("pl")
+    book.add_author("Stanisław Lem")
+    book.add_metadata("DC", "date", "1961-05-01")
+    pages = [epub.EpubHtml(title=t, file_name=f"{n}.xhtml", content=c) for n, (t, c) in enumerate((
+        ("Okładka", "<img src='x.png'/>"), ("Przybysz", "<h1>I</h1><p>pierwszy</p>"),
+        ("Solaryści", "<h1>II</h1><p>drugi</p>"), ("", "<p>Bez tytułu</p>")))]
+    for page in pages:
+        book.add_item(page)
+    book.toc = (epub.Link("1.xhtml", "Przybysz", "a"), (epub.Section("Część druga"), (epub.Link("2.xhtml#x", "Solaryści", "b"),)))
+    book.add_item(epub.EpubNcx())
+    book.add_item(epub.EpubNav())
+    book.spine = ["nav", *pages]
+    path = tmp_path / "solaris.epub"
+    epub.write_epub(str(path), book)
+    return path
+
+
+def test_metadata_has_the_same_names_for_every_type(engine, novel, tmp_path):
+    run = finish(engine, {"block": "get_metadata", "args": {"path": str(novel)}, "save_as": "m"},
+                 {"block": "log", "args": {"text": "{m.author} - {m.title} ({m.year}) {m.series}{m.ext}"}})
+    assert run["log"][0]["text"] == "Stanisław Lem - Solaris (1961) .epub", run
+    assert run["values"]["m"]["isbn"] == "978-83-1"
+    assert "autor: Stanisław Lem" in run["steps"][engine._macro("w")["steps"][0]["id"]]["view"]
+    with wave.open(str(tmp_path / "x.wav"), "wb") as f:
+        f.setnchannels(1), f.setsampwidth(2), f.setframerate(8000), f.writeframes(b"\0" * 16000)
+    (tmp_path / "x.txt").write_text("x")
+    fields = set(run["values"]["m"])
+    for name, kind in (("x.wav", "audio"), ("x.txt", "other")):
+        engine.op_create("model", name)
+        engine.do("model", name, {"block": "get_metadata", "args": {"path": str(tmp_path / name)}, "save_as": "m"})
+        data = engine.runs[engine._macro(name)["id"]]["values"]["m"]
+        assert set(data) == fields and data["type"] == kind and data["author"] == ""
+        assert data["seconds"] == (1.0 if kind == "audio" else "")
+
+
+def test_chapters_have_the_same_numbers_everywhere(do, engine, novel):
+    out = do("get_metadata", path=str(novel))
+    assert "1. Przybysz\n2. Część druga / Solaryści\n3. Bez tytułu" in out["text"]
+    assert [c["title"] for c in chapters(str(novel))["chapters"]] == ["Przybysz", "Część druga / Solaryści", "Bez tytułu"]
+    assert do("read_file", path=str(novel), chapters="2")["output"] == "II\ndrugi"
+    assert do("read_file", path=str(novel), chapters="1, 3")["output"] == "I\npierwszy\n\nBez tytułu"
+    assert "chapters 1-3" in do("read_file", path=str(novel), chapters="2-4")["error"]
+    assert "1,3-5" in do("read_file", path=str(novel), chapters="x")["error"]
+    run = finish(engine, {"block": "get_metadata", "args": {"path": str(novel)}, "save_as": "m"},
+                 {"block": "each", "args": {"list": "{m.chapters}"}, "steps": [
+                     {"block": "read_file", "args": {"path": str(novel), "chapters": "{i}"}, "save_as": "t"},
+                     {"block": "log", "args": {"text": "{item}: {t}"}}]})
+    assert run["log"][1]["text"] == "Część druga / Solaryści: II\ndrugi", run
+
+
+def test_folder_summary_is_short_and_the_tree_is_optional(do, stuff):
+    (stuff / "node_modules").mkdir()
+    (stuff / "node_modules" / "x.js").write_text("x")
+    short = do("analyze_folder", folder=str(stuff))
+    assert short["text"] == ""
+    assert short["output"] == {"files": 3, "folders": 2, "size": "19 B", "bytes": 19, "types": {".txt": 3}}
+    tree = do("analyze_folder", folder=str(stuff), tree=True, depth=1, per_folder=4)["text"].splitlines()
+    assert tree[1:] == ["  dir/", "  node_modules/ (pominięty)", "  out/", "  a.txt  5 B", "  … i jeszcze 1"]
+
+
+def test_looking_without_saving(engine, stuff):
+    engine.op_create("model", "t")
+    out = engine.do("model", "t", {"block": "analyze_folder", "args": {"folder": str(stuff)}, "save_as": "x"}, save=False)
+    assert out["ok"] and engine._macro("t")["steps"] == [] and "t" not in engine.runs

@@ -141,8 +141,11 @@ On an error fix that one step with `macro_change`, then `macro_continue`.
 The user edits the same macro in a window (`macro_window`), so read the
 returned step list before using a step number. So far there are
 logic and file blocks (find_files, read_file, write_file, file_hash,
-move_files, copy_files, delete_files); for the rest use the tools above.
+move_files, copy_files, delete_files, analyze_folder, get_metadata); for the rest use the tools above.
 Give move, copy and delete the whole list at once, e.g. files={found}.
+To name files by their data: get_metadata with save_as=m, then
+`{m.author} - {m.title}{m.ext}`. To read chosen epub chapters:
+get_metadata lists them, read_file takes chapters="1,3-5".
 Moving, deleting and overwriting wait for the user's button in the window.
 
 ## Long writes

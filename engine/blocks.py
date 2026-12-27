@@ -40,7 +40,7 @@ class NeedsConsent(Exception):
 @dataclass(frozen=True)
 class Field:
     label: str
-    type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file
+    type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -63,8 +63,8 @@ def items(label: str) -> Field:
     return Field(label, "list")
 
 
-def flag(label: str, default: bool = False) -> Field:
-    return Field(label, "flag", default, False)
+def flag(label: str, default: bool = False, advanced: bool = False) -> Field:
+    return Field(label, "flag", default, False, advanced=advanced)
 
 
 def folder(label: str) -> Field:
@@ -73,6 +73,10 @@ def folder(label: str) -> Field:
 
 def file(label: str) -> Field:
     return Field(label, "file")
+
+
+def chapters(label: str) -> Field:
+    return Field(label, "chapters", "", False)      # w oknie lista rozdziałów pliku z pola path
 
 
 def files(label: str) -> Field:
@@ -97,11 +101,13 @@ class Block:
     module: str
     kind: str = "action"                # kolor i ikona w oknie: action | wait | logic | ask | files
     branches: tuple[str, ...] = ()      # listy kroków w środku: steps, else
+    group: str = ""                     # nagłówek na liście klocków
+    outputs: dict[str, str] = field(default_factory=dict)   # pola wyniku do kliknięcia w oknie: nazwa -> etykieta
 
     def view(self) -> dict:
         return {
             "name": self.name, "title": self.title, "desc": self.desc, "module": self.module,
-            "kind": self.kind, "branches": list(self.branches),
+            "kind": self.kind, "group": self.group, "outputs": self.outputs, "branches": list(self.branches),
             "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced,
                         "choices": [{"value": v, "label": t} for v, t in f.choices]}
                        for n, f in self.fields.items()],
@@ -114,12 +120,15 @@ class Module:
     title: str
     blocks: list[Block] = field(default_factory=list)
 
-    def add(self, name: str, title: str, desc: str, /, run=None, kind="action", branches=(), **fields: Field) -> None:
-        self.blocks.append(Block(name, title, desc, fields, run, self.name, kind, tuple(branches)))
+    def add(self, name: str, title: str, desc: str, /, run=None, kind="action", branches=(), outputs=None,
+            **fields: Field) -> None:
+        self.blocks.append(Block(name, title, desc, fields, run, self.name, kind, tuple(branches),
+                                 self.title, dict(outputs or {})))
 
-    def block(self, name: str, title: str, desc: str, /, kind: str = "action", **fields: Field):
+    def block(self, name: str, title: str, desc: str, /, kind: str = "action", outputs: dict[str, str] | None = None,
+              **fields: Field):
         def register(fn):
-            self.add(name, title, desc, fn, kind, **fields)
+            self.add(name, title, desc, fn, kind, outputs=outputs, **fields)
             return fn
         return register
 
@@ -135,7 +144,17 @@ class Context:
         self.memory = {} if memory is None else memory      # przetrwa zatrzymanie kroku, znika po jego końcu
         self.journal = journal          # (co, ścieżka, dokąd): trwały dziennik zmian na dysku
         self.progress = progress        # krótki tekst widoczny przy działającym kroku
+        self.window_text = ""           # patrz show()
+        self.model_text = ""            # patrz tell()
         self.image: str | None = None   # ścieżka obrazu do pokazania modelowi i człowiekowi
+
+    def show(self, text: str) -> None:
+        """Dłuższy opis wyniku tylko dla okna; model dostaje sam wynik."""
+        self.window_text = text[:20_000]
+
+    def tell(self, text: str) -> None:
+        """Dopisek dla modelu, gdy sam próbuje klocka przez macro_do."""
+        self.model_text = text[:8_000]
 
     def allowed(self, key: str) -> bool:
         return key in self._allowed

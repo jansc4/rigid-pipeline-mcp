@@ -1,7 +1,8 @@
-"""modules/_documents.py — tekst z epub, PDF i DOCX dla klocka read_file."""
+"""modules/_documents.py — tekst z epub, PDF i DOCX dla klocków read_file i get_metadata."""
 
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 
 def _need_text(content: str, path: Path) -> str:
@@ -10,17 +11,64 @@ def _need_text(content: str, path: Path) -> str:
     return content
 
 
-def read_epub(ctx, path: Path) -> str:
-    """Rozdziały w kolejności czytania, oddzielone pustą linią."""
+def open_epub(path: Path):
     from ebooklib import epub
-    book = epub.read_epub(str(path), options={"ignore_ncx": True})
+    try:
+        return epub.read_epub(str(path), options={"ignore_ncx": False})
+    except Exception:                               # zepsuty spis treści nie przeszkadza w czytaniu
+        return epub.read_epub(str(path), options={"ignore_ncx": True})
+
+
+def epub_chapters(ctx, book) -> list[tuple[str, str]]:
+    """(tytuł, tekst) w kolejności czytania. Rozdział to jeden plik wewnątrz epuba;
+    pliki bez tekstu (np. okładka) pomijamy, więc numery są takie same wszędzie."""
+    from ebooklib import epub
+    titles: dict[str, list[str]] = {}
+
+    def collect(entries) -> None:
+        for entry in entries:
+            if isinstance(entry, (tuple, list)):
+                collect(entry[:1])
+                collect(entry[1])
+            elif getattr(entry, "href", None) and entry.title:
+                titles.setdefault(unquote(entry.href).split("#")[0].rsplit("/", 1)[-1], []).append(entry.title.strip())
+
+    toc = book.toc or []
+    collect(toc if isinstance(toc, (list, tuple)) else [toc])     # jeden wpis bywa podany bez listy
     chapters = []
     for item_id, _ in book.spine:
         ctx.check_stop()
         item = book.get_item_with_id(item_id)
-        if item is not None and not isinstance(item, epub.EpubNav):
-            chapters.append(_html_text(item.get_content()))
-    return _need_text("\n\n".join(c for c in chapters if c), path)
+        if item is None or isinstance(item, epub.EpubNav):
+            continue
+        content = _html_text(item.get_content())
+        if content:
+            named = titles.get(item.get_name().rsplit("/", 1)[-1], [])
+            chapters.append((" / ".join(named[:3]) or content.split("\n", 1)[0][:80], content))
+    return chapters
+
+
+def read_epub(ctx, path: Path, wanted: str = "") -> str:
+    """Wybrane rozdziały (albo wszystkie), oddzielone pustą linią."""
+    chapters = epub_chapters(ctx, open_epub(path))
+    _need_text("".join(c for _, c in chapters), path)
+    return "\n\n".join(chapters[n - 1][1] for n in pick_numbers(wanted, len(chapters)))
+
+
+def pick_numbers(wanted: str, count: int) -> list[int]:
+    """'1, 3-5' -> [1, 3, 4, 5]; puste -> wszystkie."""
+    if not wanted.strip():
+        return list(range(1, count + 1))
+    found: list[int] = []
+    for part in wanted.split(","):
+        match = re.fullmatch(r"\s*(\d+)\s*(?:[-–]\s*(\d+)\s*)?", part)
+        if not match:
+            raise ValueError(f"chapters must look like 1,3-5, got {wanted!r}")
+        first, last = int(match[1]), int(match[2] or match[1])
+        if not 1 <= first <= last <= count:
+            raise ValueError(f"this book has chapters 1-{count}, got {part.strip()}")
+        found += [n for n in range(first, last + 1) if n not in found]
+    return found
 
 
 BLOCKS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "section", "article", "pre", "hr", "dt", "dd"}

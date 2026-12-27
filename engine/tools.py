@@ -78,15 +78,17 @@ async def show(macro: str, wait_seconds: int = 0):
 
 @mcp.tool
 async def do(macro: str, block: str, args: dict[str, Any] | None = None, save_as: str | None = None,
-             after: int | None = None):
+             after: int | None = None, save: bool = True):
     """Runs one block right now and, if it worked, saves it as the macro's next step.
     The easiest way to build a macro: do a step, look at the result, do the next one.
-    save_as: name for the result, used later as {name}. Blocks that hold steps, ask and break go through macro_add."""
+    save_as: name for the result, used later as {name}. Blocks that hold steps, ask and break go through macro_add.
+    save=false: only look at the result, without adding a step."""
     step = {"block": block, "args": args or {}, "save_as": save_as}
-    out = await _ask("do", macro=macro, step=step, after=after)
+    out = await _ask("do", macro=macro, step=step, after=after, save=save)
     did = out["did"]
     if did["ok"]:
-        text = f"worked, saved as a step. result: {did['output']}\n{as_text(out['text'])}"
+        kept = "worked, saved as a step" if did["saved"] else "worked, not saved"
+        text = "\n".join(t for t in (f"{kept}. result: {did['output']}", did["text"], as_text(out["text"])) if t)
     else:
         text = f"did not work, so nothing was saved: {did['error']}"
     return _reply(text, did["image"])
