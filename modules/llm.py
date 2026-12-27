@@ -14,10 +14,10 @@ import threading
 
 import httpx
 
-from engine.blocks import Module, choice, flag, items, long_text, model, number, text
+from engine.blocks import Gives, Module, choice, flag, items, long_text, model, number, text
 
 MODULE = Module("llm", "Lokalny model")
-URL = "http://localhost:1234"
+URL = os.environ.get("LM_STUDIO_URL", "http://localhost:1234")
 YES = {"yes", "tak", "true"}
 NO = {"no", "nie", "false"}
 
@@ -28,7 +28,9 @@ ANSWERS = {"text": "tekst", "yes_no": "tak albo nie", "one_of": "jedna z listy",
 @MODULE.block("local_model", "Lokalny model", "Asks the small local model one short question and returns its answer. Put "
               "earlier results into the prompt, e.g. Summarize in one sentence: {text}. For many items put it inside an "
               "each block. answer: text; yes_no gives yes or no, ready for an if block; one_of picks from options; "
-              "fields returns the fields named in options.", kind="model", can_try=True,
+              "fields returns the fields named in options.",
+              gives=Gives("odpowiedz", "text", "yes"),
+              kind="model", can_try=True,
               prompt=long_text("Pytanie"),
               answer=choice("Rodzaj odpowiedzi", ANSWERS, "text"),
               options=items("Możliwe odpowiedzi albo nazwy pól", optional=True, when={"answer": ["one_of", "fields"]}),

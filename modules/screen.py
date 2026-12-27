@@ -15,7 +15,7 @@ import cv2
 
 from blocks import screen as old
 from blocks.portal import parse_chord
-from engine.blocks import (Module, NeedsSpot, choice, flag, items, long_text, model, new_file, number, spot, text,
+from engine.blocks import (Gives, Module, NeedsSpot, choice, flag, items, long_text, model, new_file, number, spot, text,
                            window)
 from modules import _desk as desk
 from modules.llm import ANSWERS, URL, Server, question
@@ -27,7 +27,9 @@ WAIT = "Ile sekund czekać na element"
 # --- klocki ---------------------------------------------------------------
 
 @MODULE.block("window", "Okno", "Finds a window by a part of its title or by its app's name and brings it to the front. "
-              "The screen blocks after it work only inside this window. Start with it. Returns the title.", kind="screen",
+              "The screen blocks after it work only inside this window. Start with it. Returns the title.",
+              gives=Gives("okno", "text", "Kokoro TTS - Opera", auto=False),
+              kind="screen",
               name=window("Nazwa okna"), timeout=number("Ile sekund czekać na okno", 10, advanced=True))
 def choose_window(ctx, name, timeout):
     if not str(name).strip():
@@ -56,6 +58,8 @@ def choose_window(ctx, name, timeout):
 def click(ctx, at, button, timeout):
     x, y = _find(ctx, "at", at, timeout)
     _click(ctx, x, y, button)
+    if ctx.shared.get("chain"):
+        ctx.shared["chain"][-1]["button"] = button
     _finish(ctx)
 
 
@@ -115,9 +119,11 @@ def _check_pasted(ctx, body: str) -> None:
     ctx.tell("pasted, but the app doesn't let it be copied back, so it was not checked")
 
 
-@MODULE.block("copy", "Kopiuj", "Copies and returns the text, or the path of a PNG when an image was copied. at: what to "
+@MODULE.block("copy", "Kopiuj z okna", "Copies and returns the text, or the path of a PNG when an image was copied. at: what to "
               "click to copy, such as a Copy button or a context menu item; without it, presses ctrl+c on the selection. "
-              "Waits until the clipboard has the new content.", kind="screen",
+              "Waits until the clipboard has the new content.",
+              gives=Gives("schowek", "text", "Rozdział 1. …"),
+              kind="screen",
               at=spot("Co kliknąć (puste = Ctrl+C na zaznaczeniu)", optional=True),
               image_file=new_file("Obraz zapisz jako (puste = folder silnika)", optional=True),
               keys=text("Skrót kopiowania", "ctrl+c", advanced=True),
@@ -242,7 +248,9 @@ def wait_for(ctx, until, at, timeout):
 
 
 @MODULE.block("ask_image", "Zapytaj o obraz", "The local model looks at the window and answers a question about it. Good for "
-              "checking a result inside a macro. answer works like in local_model.", kind="model",
+              "checking a result inside a macro. answer works like in local_model.",
+              gives=Gives("odpowiedz", "text", "yes"),
+              kind="model",
               prompt=long_text("Pytanie"), answer=choice("Rodzaj odpowiedzi", ANSWERS, "yes_no"),
               options=items("Możliwe odpowiedzi albo nazwy pól", optional=True, when={"answer": ["one_of", "fields"]}),
               model=model("Model (puste = załadowany w LM Studio)"),

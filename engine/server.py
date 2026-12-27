@@ -27,6 +27,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from engine.blocks import Context
+from engine import flow
 from engine.core import Engine, home
 from engine.macros import MacroError, write_json
 
@@ -91,7 +92,7 @@ class App:
             chosen = e.macros.get(macro or "")
             return {"rev": e.rev, "macros": [e.brief(x) for x in sorted(e.macros.values(), key=lambda x: x["name"].casefold())],
                     "macro": e.view(chosen) if chosen else None, "text": self._steps_text(chosen),
-                    "blocks": [b.view() for b in e.blocks.values()]}
+                    "blocks": [b.view() for b in e.blocks.values()], "best": flow.BEST}
 
     def _steps_text(self, macro: dict | None) -> str | None:
         """To, co zobaczyłby model; bez oznaczania, że je zobaczył."""
@@ -248,6 +249,8 @@ def as_text(view: dict) -> str:
     if view.get("params"):
         lines.append("params: " + json.dumps(view["params"], ensure_ascii=False))
     lines += ["steps:", view["steps"]]
+    if view.get("problems"):
+        lines += ["fix before running:", *(f"  {p}" for p in view["problems"])]
     for key in ("status", "error", "question", "goal", "progress"):
         if view.get(key):
             lines.append(f"{key}: {view[key]}")

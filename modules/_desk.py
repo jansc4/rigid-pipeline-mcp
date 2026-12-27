@@ -7,7 +7,8 @@ blocks/portal.py). Nowe jest to, co trzyma się między krokami: wybrane okno
 siedzi w ctx.shared, a jedna sesja sterowania służy wielu krokom.
 
 Zrzut (shot): shots/<id>.png z opisem w <id>.json. Kotwica: anchors/<skrót>.png,
-w makrze zapisana jako {"anchor": "<skrót>.png", "dx": 0, "dy": 0}.
+w makrze zapisana jako {"anchor": "<skrót>.png", "dx": 0, "dy": 0}
+(near: wycinek pokazuje sąsiada pola, nie samo pole; outside: element jest poza oknem, np. w menu).
 """
 
 import fcntl
@@ -177,7 +178,7 @@ def pin(home: str, given, last: str | None) -> dict:
     """Wskazanie -> kotwica. Numer elementu albo {x, y} z obrazu dla modelu, {shot, x, y} z okna."""
     if isinstance(given, dict) and "anchor" in given:
         anchor_file(home, given["anchor"])
-        return {k: given[k] for k in ("anchor", "dx", "dy", "outside") if given.get(k)}
+        return {k: given[k] for k in ("anchor", "dx", "dy", "outside", "near") if given.get(k)}
     number = int(given) if str(given).strip().isdigit() else None
     point = isinstance(given, dict) and {"x", "y"} <= set(given)
     if number is None and not point:
@@ -200,8 +201,9 @@ def pin(home: str, given, last: str | None) -> dict:
         box = info["elements"][number - 1]
         px, py = box[0] + box[2] // 2, box[1] + box[3] // 2
     small = info["elements"][:len(info["elements"]) - info.get("fields", 0)]
-    name, hit = (_beside(home, image, box, small) if box not in small and box in info["elements"] else None) or _cut(home, image, box)
-    out = {"anchor": name, "dx": px - hit["x"], "dy": py - hit["y"]}
+    beside = _beside(home, image, box, small) if box not in small and box in info["elements"] else None
+    name, hit = beside or _cut(home, image, box)
+    out = {"anchor": name, "near": bool(beside), "dx": px - hit["x"], "dy": py - hit["y"]}
     x, y = info["region"][0] + px, info["region"][1] + py
     wx, wy, ww, wh = info["window"]
     out["outside"] = not (wx <= x < wx + ww and wy <= y < wy + wh)

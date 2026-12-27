@@ -12,6 +12,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.utilities.types import Image
 
 from engine import client
+from engine.flow import KINDS
 from engine.macros import MacroError
 from engine.server import as_text
 
@@ -43,7 +44,11 @@ def _signature(b: dict) -> str:
         kind = "|".join(c["value"] for c in f["choices"]) or f["type"]
         fields.append(f"{f['name']}: {kind}" + ("" if f["required"] else f" = {f['default']!r}"))
     inside = " Holds steps inside" + (" and an else branch." if "else" in b["branches"] else ".") if b["branches"] else ""
-    return f"{b['name']}({', '.join(fields)}) - {b['desc']}{inside}"
+    gives = ""
+    if b["gives"]:
+        gives = f" Gives {KINDS[b['gives']['kind']]}"
+        gives += f" with fields {', '.join(b['outputs'])}." if b["outputs"] else f", e.g. {b['gives']['example']}."
+    return f"{b['name']}({', '.join(fields)}) - {b['desc']}{inside}{gives}"
 
 
 @mcp.tool
@@ -87,7 +92,7 @@ async def do(macro: str, block: str, args: dict[str, Any] | None = None, save_as
              after: int | None = None, save: bool = True):
     """Runs one block right now and, if it worked, saves it as the macro's next step.
     The easiest way to build a macro: do a step, look at the result, do the next one.
-    save_as: name for the result, used later as {name}. Blocks that hold steps, ask and break go through macro_add.
+    save_as: name for the result, used later as {name}; without it the result gets a default name, "" means none. Blocks that hold steps, ask and break go through macro_add.
     save=false: only look at the result, without adding a step."""
     step = {"block": block, "args": args or {}, "save_as": save_as}
     out = await _ask("do", macro=macro, step=step, after=after, save=save)

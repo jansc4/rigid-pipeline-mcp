@@ -79,6 +79,23 @@ def step_id(macro: dict, ref: Any) -> str:
 
 # --- podstawianie {nazw} --------------------------------------------------
 
+class _Unknown(MacroError):
+    def __init__(self, name: str, names: dict):
+        super().__init__(f"nothing is saved as {{{name}}} (known: {', '.join(sorted(names)) or 'none yet'}); "
+                         "for a literal brace write {{")
+        self.name = name
+
+
+class _Any(dict):
+    """Udaje wynik z dowolnymi polami, gdy sprawdzamy same nazwy."""
+
+    def __contains__(self, key) -> bool:
+        return True
+
+    def __missing__(self, key):
+        return _Any()
+
+
 def get_path(value: Any, path: list[str]) -> Any:
     for part in path:
         try:
@@ -101,8 +118,7 @@ def fill(value: Any, names: dict[str, Any]) -> Any:
     def lookup(path: str) -> Any:
         name, *rest = path.split(".")
         if name not in names:
-            known = ", ".join(sorted(names)) or "none yet"
-            raise MacroError(f"nothing is saved as {{{name}}} (known: {known}); for a literal brace write {{{{")
+            raise _Unknown(name, names)
         return get_path(names[name], rest)
 
     if (whole := _REF.fullmatch(value)) and whole[1]:
@@ -115,6 +131,20 @@ def fill(value: Any, names: dict[str, Any]) -> Any:
         return found if isinstance(found, str) else json.dumps(found, ensure_ascii=False, default=str)
 
     return _REF.sub(one, value)
+
+
+def whole_ref(value: Any) -> str | None:
+    """'{pliki}' -> 'pliki'; None, gdy to nie jest samo odwołanie."""
+    match = _REF.fullmatch(value.strip()) if isinstance(value, str) else None
+    return match[1] if match else None
+
+
+def refs(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        return [r for v in value.values() for r in refs(v)]
+    if isinstance(value, list):
+        return [r for v in value for r in refs(v)]
+    return [match[1] for match in _REF.finditer(value) if match[1]] if isinstance(value, str) else []
 
 
 def has_ref(value: Any) -> bool:
@@ -219,6 +249,19 @@ def bind_bash(raw: str, names: dict[str, Any]) -> Bash:
     if values and _HEREDOC.search(raw):
         raise MacroError("a heredoc can't hold {name}; put the text in input, the command reads it from stdin")
     return Bash(raw, out, env, values, fixed)
+
+
+def bash_unknown(raw: str, known: set[str]) -> list[str]:
+    """Nazwy w komendzie, których nikt nie zapisał. Pola wyników nie są tu sprawdzane."""
+    missing: list[str] = []
+    while True:
+        try:
+            bind_bash(raw, {name: _Any() for name in [*known, *missing]})
+            return missing
+        except _Unknown as e:
+            missing.append(e.name)
+        except MacroError:
+            return missing
 
 
 def convert(name: str, field, value: Any) -> Any:

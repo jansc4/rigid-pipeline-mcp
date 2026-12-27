@@ -8,7 +8,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from engine.blocks import Module, chapters, choice, file, files, flag, folder, long_text, new_file, number, text
+from engine.blocks import Gives, Module, chapters, choice, file, files, flag, folder, long_text, new_file, number, text
 from modules._documents import read_docx, read_epub, read_pdf
 from modules._metadata import describe
 
@@ -16,7 +16,9 @@ MODULE = Module("files", "Pliki")
 
 
 @MODULE.block("find_files", "Znajdź pliki", "Finds files in a folder. Returns a list of full paths: give save_as, "
-              "then use it as the list of an each block. pattern: for example *.epub.", kind="files", can_try=True,
+              "then use it as the list of an each block. pattern: for example *.epub.",
+              gives=Gives("pliki", "files", '["/home/jan/ksiazka.epub", …]'),
+              kind="files", can_try=True,
               folder=folder("Folder"), pattern=text("Wzorzec nazwy", "*"), recursive=flag("Szukaj też w podfolderach", True))
 def find_files(ctx, folder, pattern, recursive):
     root = Path(folder).expanduser()
@@ -33,7 +35,9 @@ def find_files(ctx, folder, pattern, recursive):
 
 @MODULE.block("read_file", "Czytaj plik", "Reads the text of a file: plain text, epub, pdf or docx. lines: empty for the "
               "whole file, or a range such as 10-50. You see only the beginning, but save_as keeps the full text for "
-              "later steps. chapters: only for an epub, numbers such as 1,3-5 from get_metadata.", kind="files", can_try=True,
+              "later steps. chapters: only for an epub, numbers such as 1,3-5 from get_metadata.",
+              gives=Gives("tekst", "text", "Rozdział 1. …"),
+              kind="files", can_try=True,
               path=file("Plik"), chapters=chapters("Rozdziały epuba, np. 1,3-5 (puste = wszystkie)"),
               lines=text("Linie, np. 10-50 (puste = cały plik)", ""),
               max_chars=number("Najwięcej znaków (0 = bez limitu)", 0, advanced=True))
@@ -83,6 +87,7 @@ def _plain(ctx, path: Path) -> str:
               "content is just {name}: it is written whole, never retype it. A list gets one line per item. "
               "mode: new stops if the file already exists, append adds at the end, overwrite needs the user's "
               "permission. Only text you write yourself goes in parts of about 30 lines: first new, then append.",
+              gives=Gives("plik", "file", "/home/jan/wynik.txt", auto=False),
               kind="files", path=new_file("Plik"), content=long_text("Treść"),
               mode=choice("Tryb", {"new": "nowy plik", "append": "dopisz", "overwrite": "nadpisz"}, "new"),
               separator=text("Między elementami listy (\\n to nowa linia)", "\\n", advanced=True))
@@ -129,7 +134,9 @@ def _unfinished_line(path: Path) -> bool:
 
 
 @MODULE.block("file_hash", "Suma kontrolna", "SHA1 of a file's contents. The same hash means the same contents, whatever "
-              "the name.", kind="files", can_try=True, path=file("Plik"))
+              "the name.",
+              gives=Gives("suma", "text", "3f786850e387…"),
+              kind="files", can_try=True, path=file("Plik"))
 def file_hash(ctx, path):
     source = Path(path).expanduser()
     if not source.is_file():
@@ -151,7 +158,9 @@ IF_EXISTS = {"stop": "zatrzymaj się", "number": "dopisz numer", "overwrite": "n
 
 @MODULE.block("move_files", "Przenieś", "Moves files or folders into a folder and returns the list of new paths. Give the "
               "whole list at once, not in a loop: the user sees all of it in the window and allows it once. "
-              "new_name renames, for a single file.", kind="files",
+              "new_name renames, for a single file.",
+              gives=Gives("przeniesione", "files", '["/home/jan/nowy/a.txt", …]', auto=False),
+              kind="files",
               files=files("Pliki lub foldery"), to=folder("Folder docelowy"), new_name=text("Nowa nazwa (tylko dla jednego pliku)", ""),
               if_exists=choice("Gdy plik już tam jest", IF_EXISTS, "stop"))
 def move_files(ctx, files, to, new_name, if_exists):
@@ -160,7 +169,9 @@ def move_files(ctx, files, to, new_name, if_exists):
 
 @MODULE.block("copy_files", "Kopiuj", "Copies files or folders into a folder and returns the list of new paths. The "
               "originals stay. Give the whole list at once. new_name: for a single file. Only overwriting needs the "
-              "user's permission.", kind="files",
+              "user's permission.",
+              gives=Gives("skopiowane", "files", '["/home/jan/kopia/a.txt", …]', auto=False),
+              kind="files",
               files=files("Pliki lub foldery"), to=folder("Folder docelowy"), new_name=text("Nowa nazwa (tylko dla jednego pliku)", ""),
               if_exists=choice("Gdy plik już tam jest", IF_EXISTS, "stop"))
 def copy_files(ctx, files, to, new_name, if_exists):
@@ -308,11 +319,14 @@ BORING = {"node_modules", "bower_components", "venv", "Pods"}   # i wszystkie fo
 
 @MODULE.block("analyze_folder", "Przejrzyj folder", "A short summary of a folder: number of files, size and the most common "
               "types. The user sees the folder tree in the window. tree=true shows it to you too (with macro_do; "
-              "use save=false when you only want to look).", kind="files", can_try=True,
+              "use save=false when you only want to look).",
+              gives=Gives("folder", "record", "files: 120, size: 1,4 GB"),
+              kind="files", can_try=True,
               folder=folder("Folder"), tree=flag("Pokaż drzewo także modelowi"),
               depth=number("Głębokość drzewa", 3, advanced=True), per_folder=number("Najwięcej pozycji z jednego folderu", 25, advanced=True),
               skip=flag("Pomiń ukryte foldery i biblioteki programistów", True, advanced=True),
-              outputs={"files": "liczba plików", "folders": "liczba folderów", "size": "rozmiar", "bytes": "rozmiar w bajtach"})
+              outputs={"files": ("liczba plików", "number"), "folders": ("liczba folderów", "number"), "size": "rozmiar",
+                       "bytes": ("rozmiar w bajtach", "number")})
 def analyze_folder(ctx, folder, tree, depth, per_folder, skip):
     root = Path(folder).expanduser()
     if not root.is_dir():
@@ -367,6 +381,7 @@ FIELDS = {"title": "tytuł", "author": "autor", "series": "seria", "year": "rok"
 @MODULE.block("get_metadata", "Dane pliku", "Title, author, series, year and more from an epub, audio, pdf or docx. The "
               "fields have the same names for every type and are empty when unknown, so with save_as=m a name can be "
               "built as {m.author} - {m.title}{m.ext}. For an epub also the numbered list of chapters for read_file.",
+              gives=Gives("dane", "record", "title: Solaris, author: Stanisław Lem"),
               kind="files", can_try=True, path=file("Plik"), outputs=FIELDS)
 def get_metadata(ctx, path):
     source = Path(path).expanduser()

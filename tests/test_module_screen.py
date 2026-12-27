@@ -1,0 +1,266 @@
+"""Klocki ekranowe i nagrywanie na sztucznym pulpicie: bez KDE, myszy i schowka."""
+
+import json
+
+import cv2
+import numpy as np
+import pytest
+
+from engine.blocks import Context
+from engine.core import Engine
+from engine.macros import MacroError
+from modules import _desk as desk
+from modules import llm, screen
+
+
+class Desktop:
+    """Pulpit 500x400 z jednym oknem i wzorzystymi przyciskami; pamięta, co zrobiono."""
+
+    def __init__(self):
+        rng = np.random.default_rng(1)
+        self.back = np.full((400, 500, 3), 240, np.uint8)
+        self.looks = {n: cv2.resize(rng.integers(0, 255, (5, 10, 3), dtype=np.uint8), (60, 24), interpolation=cv2.INTER_NEAREST)
+                      for n in ("a", "b", "menu")}
+        self.shown = {"a": (60, 60), "b": (200, 60)}
+        self.window = [20, 20, 400, 300]
+        self.open = [{"id": "{1}", "title": "Czytnik - Opera", "app": "opera"}]
+        self.clip, self.events, self.on = b"", [], {}
+
+    def grab(self):
+        image = self.back.copy()
+        for name, (x, y) in self.shown.items():
+            image[y:y + 24, x:x + 60] = self.looks[name]
+        return image
+
+    def info(self, uid):
+        return next(({**w, "normal": True, "rect": self.window} for w in self.open if w["id"] == uid), None)
+
+    def __enter__(self):
+        return self
+
+    def close(self):
+        self.events.append(("closed",))
+
+    def move(self, x, y):
+        self.at = (x, y)
+
+    def click(self, button, count=1):
+        hit = next((n for n, (x, y) in self.shown.items() if x <= self.at[0] < x + 60 and y <= self.at[1] < y + 24), None)
+        self.events.append(("click", button, count, hit))
+        self.on.get((button, hit), lambda: None)()
+
+    def key(self, chord):
+        self.events.append(("key", chord))
+        self.on.get(chord, lambda: None)()
+
+    def drag(self, *points):
+        self.events.append(("drag", *points))
+
+    def scroll(self, clicks):
+        self.events.append(("scroll", clicks))
+
+    def clicks(self):
+        return [e[3] for e in self.events if e[0] == "click"]
+
+
+@pytest.fixture
+def pc(monkeypatch, tmp_path):
+    fake = Desktop()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(desk.old, "_grab", fake.grab)
+    monkeypatch.setattr(desk, "windows", lambda: [fake.info(w["id"]) for w in fake.open])
+    monkeypatch.setattr(desk, "window_info", fake.info)
+    monkeypatch.setattr(desk, "activate", lambda uid: fake.events.append(("front", uid)))
+    monkeypatch.setattr(desk, "PortalInput", lambda: fake)
+    monkeypatch.setattr(desk, "hands", desk._Hands())
+    monkeypatch.setattr(desk, "clip_types", lambda: ["image/png"] if fake.clip[:4] == b"\x89PNG" else ["text/plain"] if fake.clip else [""])
+    monkeypatch.setattr(desk, "clip_text", lambda: fake.clip.decode())
+    monkeypatch.setattr(desk, "clip_image", lambda: fake.clip)
+    monkeypatch.setattr(desk, "set_clip", lambda data, kind="": setattr(fake, "clip", data))
+    monkeypatch.setattr(desk, "clear_clip", lambda: setattr(fake, "clip", b""))
+    monkeypatch.setattr(screen, "URL", "http://127.0.0.1:9")
+    yield fake
+    desk.hands.close()
+
+
+@pytest.fixture
+def engine(pc, tmp_path):
+    e = Engine(tmp_path / "engine")
+    e.op_create("model", "w", desc="kopiuje rozdziały")
+    return e
+
+
+@pytest.fixture
+def do(engine):
+    def _do(block, by="user", save_as=None, **args):
+        return engine.do(by, "w", {"block": block, "args": args, "save_as": save_as})
+    return _do
+
+
+def number(engine, shot, x, y):
+    """Numer elementu, w którym leży punkt pulpitu."""
+    info = json.loads((engine.folder / "shots" / f"{shot}.json").read_text())
+    x, y = x - info["region"][0], y - info["region"][1]
+    hits = [(b[2] * b[3], n) for n, b in enumerate(info["elements"], 1) if b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]]
+    return min(hits)[1]
+
+
+def run(engine, seconds=8):
+    engine.op_run("user", "w")
+    engine.wait("w", seconds)
+    engine.op_allow("user", "w")
+    engine.wait("w", seconds)
+    return engine.runs["w"]
+
+
+def test_model_needs_permission_then_clicks_by_number(engine, do, pc):
+    first = do("window", by="model", name="opera")
+    assert "allow this first: screen opera" in first["error"] and not pc.events
+    assert engine.view(engine.macros["w"])["request"]["consent"] == "screen"
+    with pytest.raises(MacroError, match="only the user"):
+        engine.op_allow("model", "w")
+    engine.op_allow("user", "w")
+    seen = do("window", by="model", name="opera")
+    assert seen["output"] == "Czytnik - Opera" and seen["image"].endswith("-marks.png")
+    assert do("click", by="model", at=number(engine, seen["shot"], 230, 70))["ok"]
+    assert pc.clicks() == ["b"] and engine.view(engine.macros["w"])["request"] is None
+    assert "no element 99" in pytest.raises(MacroError, do, "click", by="model", at=99).value.args[0]
+
+
+def test_macro_finds_the_element_where_it_is_now(engine, do, pc):
+    shot = do("window", name="opera")["shot"]
+    do("click", at={"shot": shot, "x": 60, "y": 52})
+    pc.shown["a"], pc.window, pc.events = (300, 200), [40, 40, 440, 300], []
+    assert run(engine)["status"] == "done" and pc.clicks() == ["a"]
+    pc.window = [20, 20, 200, 100]      # element jest na pulpicie, ale poza oknem
+    assert run(engine)["status"] == "waiting" and pc.clicks() == ["a"]
+
+
+def test_lost_element_is_pointed_out_and_the_macro_goes_on(engine, do, pc):
+    shot = do("window", name="opera")["shot"]
+    do("click", at={"shot": shot, "x": 60, "y": 52}, timeout=0)
+    del pc.shown["a"]
+    pc.events = []
+    stuck = run(engine)
+    assert stuck["status"] == "waiting" and stuck["ask"]["spot"] == "at" and pc.clicks() == []
+    assert "macro_change that step" in engine.text(engine.macros["w"])["next"]
+    engine.op_change("user", "w", 2, args={"at": {"shot": stuck["ask"]["shot"], "x": 200, "y": 52}})
+    engine.op_resume("user", "w")
+    engine.wait("w", 5)
+    assert engine.runs["w"]["status"] == "done" and pc.clicks() == ["b"]
+
+
+@pytest.mark.parametrize("sure, status", [("yes", "done"), ("no", "waiting")])
+def test_local_model_helps_only_when_it_is_sure(engine, do, pc, monkeypatch, sure, status):
+    shot = do("window", name="opera")["shot"]
+    do("click", at={"shot": shot, "x": 60, "y": 52}, timeout=0)
+    del pc.shown["a"]
+    pc.events = []
+
+    class Server:
+        def __init__(self, *_):
+            pass
+
+        def pick(self, name):
+            return "qwen"
+
+        def sees(self, name):
+            return True
+
+        def ask(self, name, prompt, thinking, images=()):
+            assert len(images) == 2
+            return sure if "same control" in prompt else str(number(engine, sorted((engine.folder / "shots").glob("*-marks.png"))[-1].name[:16], 230, 70))
+
+    monkeypatch.setattr(screen, "Server", Server)
+    monkeypatch.setattr(llm, "Server", Server)
+    assert run(engine)["status"] == status and pc.clicks() == (["b"] if status == "done" else [])
+
+
+def test_menu_closed_by_our_own_window_is_opened_again(engine, do, pc):
+    def menu(*_):
+        pc.shown["menu"] = (120, 80)
+    pc.on["right", "a"] = menu
+    pc.on["left", "menu"] = lambda: (pc.shown.pop("menu"), setattr(pc, "clip", b"\x89PNG-data"))
+    shot = do("window", name="opera")["shot"]
+    shot = do("click", at={"shot": shot, "x": 60, "y": 52}, button="right")["shot"]
+    info = json.loads((engine.folder / "shots" / f"{shot}.json").read_text())
+    pc.shown.pop("menu")                # klik w okno makr zamyka menu
+    out = do("copy", at={"shot": shot, "x": 150 - info["region"][0], "y": 90 - info["region"][1]})
+    assert out["ok"], out
+    assert pc.clicks() == ["a", "a", "menu"] and out["output"].endswith(".png")
+    assert [s["block"] for s in engine.macros["w"]["steps"]] == ["window", "click", "copy"]
+
+
+def test_copy_waits_for_new_content_and_restores_the_old(engine, do, pc):
+    do("window", name="opera")
+    pc.clip = b"stare"
+    pc.on["ctrl+c"] = lambda: setattr(pc, "clip", "żółw".encode())
+    assert do("copy")["output"] == "żółw"
+    assert do("copy")["ok"]             # ta sama treść drugi raz to też nowa kopia
+    pc.on.clear()
+    assert "nothing was copied within 0 s" in do("copy", wait=0)["error"] and pc.clip == "żółw".encode()
+
+
+def test_paste_checks_that_everything_arrived(engine, do, pc, monkeypatch):
+    monkeypatch.setattr(Context, "sleep", lambda self, s: None)
+    do("window", name="opera")
+    field = {"limit": 1000}
+    pc.on["ctrl+v"] = lambda: field.update(text=pc.clip[:field["limit"]])
+    pc.on["ctrl+c"] = lambda: setattr(pc, "clip", field["text"])
+    assert do("paste", content="raz\ndwa")["ok"] and field["text"] == b"raz\ndwa" and pc.clip == b"raz\ndwa"
+    field["limit"] = 10
+    assert "10 of 50 characters" in do("paste", content="x" * 50)["error"]
+
+
+def test_wait_for_states(engine, do, pc):
+    shot = do("window", name="opera")["shot"]
+    at = {"shot": shot, "x": 60, "y": 52}
+    assert do("wait_for", at=at)["ok"]
+    assert "is still there" in do("wait_for", at=at, until="gone", timeout=0)["error"]
+    normal = pc.looks["a"]
+    pc.looks["a"] = (normal * 0.3 + 160).astype(np.uint8)
+    assert do("wait_for", at=at, until="enabled", timeout=0)["ok"]
+    assert "did not appear" in do("wait_for", at=at, timeout=0)["error"]
+    del pc.shown["a"]
+    assert do("wait_for", at=at, until="gone", timeout=0)["ok"] and do("wait_for", until="still", timeout=3)["ok"]
+    assert "needs at" in do("wait_for")["error"]
+
+
+def test_other_moves_and_window_mistakes(engine, do, pc):
+    assert "open windows: Czytnik - Opera" in do("window", name="kokoro", timeout=0)["error"]
+    pc.open.append({"id": "{2}", "title": "Poczta - Opera", "app": "opera"})
+    assert "2 windows match" in do("window", name="opera")["error"]
+    shot = do("window", name="Czytnik")["shot"]
+    do("scroll", direction="up", amount=3)
+    do("key", keys="ctrl+a", times=2)
+    do("drag", start={"shot": shot, "x": 60, "y": 52}, end={"shot": shot, "x": 200, "y": 52})
+    assert [e for e in pc.events if e[0] in ("scroll", "key", "drag")] == [("scroll", -3), ("key", "ctrl+a"), ("key", "ctrl+a"), ("drag", 80, 72, 220, 72)]
+    assert "unknown key" in do("key", keys="ctrl+nope")["error"]
+    pc.open = pc.open[1:]
+    assert "is gone" in do("key", keys="a")["error"]
+
+
+def test_note_returns_with_goal_progress_and_picture(engine, do, pc):
+    do("window", name="opera")
+    engine.op_add("model", "w", {"block": "repeat", "args": {"times": 4}, "steps": [
+        {"block": "note", "args": {"note": "czy tekst się nie powtarza?", "every": 2}}]})
+    out = run(engine)
+    text = engine.text(engine.macros["w"])
+    assert out["status"] == "waiting" and text["goal"] == "kopiuje rozdziały" and text["progress"] == "round 2 of 4"
+    assert "czy tekst się nie powtarza?" in text["question"] and text["image"].endswith("-marks.png")
+    engine.op_resume("model", "w", answer="ok")
+    engine.wait("w", 5)
+    assert engine.text(engine.macros["w"])["progress"] == "round 4 of 4"
+    engine.op_resume("model", "w", answer="ok")
+    engine.wait("w", 5)
+    assert engine.runs["w"]["status"] == "done"
+
+
+def test_pictures_and_anchors_are_only_read_from_their_folders(engine):
+    for bad in ("../../etc/passwd", "x", "", "0" * 16):
+        with pytest.raises(ValueError):
+            desk.shot_file(str(engine.folder), bad)
+        with pytest.raises(ValueError):
+            desk.anchor_file(str(engine.folder), bad)
+    with pytest.raises(MacroError, match="missing"):
+        engine.op_add("model", "w", {"block": "click", "args": {"at": {"anchor": "../a.png"}}})

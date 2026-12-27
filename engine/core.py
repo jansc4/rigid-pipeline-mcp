@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from engine import macros as m
+from engine import flow, macros as m
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, Stopped, load_modules
 from engine.macros import MacroError
 
@@ -188,6 +188,13 @@ class Engine:
                 out[branch] = [self._pinned(s) for s in step[branch]]
         return out
 
+    def _name(self, macro: dict, new: dict, given: dict) -> None:
+        """Wynik dostaje domyślną nazwę, chyba że ktoś podał własną albo pustą."""
+        if given.get("save_as") is None:
+            taken = {p["name"] for p in macro["params"]} | {s.get("save_as") for s, _ in m.walk(macro["steps"])}
+            if name := flow.default_name(self.blocks[new["block"]], taken):
+                new["save_as"] = name
+
     def _place(self, macro: dict, after=None, before=None, inside=None, branch: str = "steps") -> tuple[list, int, Any]:
         """Gdzie wstawić: za krokiem, przed krokiem, na końcu wnętrza kroku albo na końcu makra."""
         given = [x for x in (after, before, inside) if x not in (None, "")]
@@ -231,10 +238,16 @@ class Engine:
         view["step"] = m.number_of(macro, run["at"]) if run["at"] else None
         return view
 
+    def _flow_view(self, macro: dict) -> dict:
+        found = flow.scan(macro, self.blocks)
+        return {"names": {k: v.view() for k, v in found["names"].items()}, "items": {k: v.view() for k, v in found["items"].items()},
+                "problems": [{**p, "n": m.number_of(macro, p["step"])} for p in found["problems"]]}
+
     def view(self, macro: dict) -> dict:
         return {**{k: macro.get(k) for k in ("id", "name", "desc", "params", "steps", "changes", "updated")},
                 "can_undo": bool(self.undo.get(macro["id"])) and not self._running(macro),
-                "run": self._run_view(macro), "request": self.requests.get(macro["id"])}
+                "run": self._run_view(macro), "request": self.requests.get(macro["id"]),
+                **self._flow_view(macro)}
 
     def brief(self, macro: dict) -> dict:
         run = self.runs.get(macro["id"])
@@ -248,6 +261,8 @@ class Engine:
         out = {"macro": macro["name"], "desc": macro["desc"],
                "params": {p["name"]: p["value"] for p in macro["params"]},
                "steps": m.outline(macro, run["steps"] if run else None)}
+        if problems := flow.scan(macro, self.blocks)["problems"]:
+            out["problems"] = [f"step {m.number_of(macro, p['step'])}, {p['field']}: {p['text']}" for p in problems[:10]]
         if not run:
             return out
         out["status"] = run["status"]
@@ -355,6 +370,7 @@ class Engine:
         x = self._macro(macro)
         new = m.new_step(self.blocks, self._pinned(step))
         steps, i, parent = self._place(x, after, before, inside, branch)
+        self._name(x, new, step)
         if by == "model" and x.get("touched"):
             new["mark"] = {"kind": "added"}
         self._change(x, by, f"add {new['block']}")
@@ -581,6 +597,7 @@ class Engine:
         with self.lock:
             x = self._macro(macro)
             new = m.new_step(self.blocks, self._pinned(step))
+            self._name(x, new, step)
             block = self.blocks[new["block"]]
             if block.run is None:
                 raise MacroError(f"{block.name} can't be tried on its own; add it with macro_add")

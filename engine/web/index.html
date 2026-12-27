@@ -45,7 +45,7 @@ async function ask(path, options = {}) {
 const api = {
   state: async (query, signal) => (await ask('api/state?' + new URLSearchParams(query), { signal })).json(),
   call: async (op, args) => (await ask('api/call', { method: 'POST', body: JSON.stringify({ op, args, by: 'user' }) })).json(),
-  image: async (macro, step) => (await ask('api/image?' + new URLSearchParams({ macro, step }))).blob(),
+  image: async (query) => (await ask('api/image?' + new URLSearchParams(query))).blob(),
 };
 ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(createMacroWindow(React, api)));
 </script>

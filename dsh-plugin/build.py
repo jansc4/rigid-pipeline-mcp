@@ -20,7 +20,7 @@ TAIL = """
     const MacroWindow = createMacroWindow(React, {
       state: async (query, signal) => (await ask('state?' + new URLSearchParams(query), { signal })).json(),
       call: async (op, args) => (await ask('call', { method: 'POST', body: JSON.stringify({ op, args, by: 'user' }) })).json(),
-      image: async (macro, step) => (await ask('image?' + new URLSearchParams({ macro, step }))).blob(),
+      image: async (query) => (await ask('image?' + new URLSearchParams(query))).blob(),
     });
     return {
       inject: ['slots', 'sidebarRight'],

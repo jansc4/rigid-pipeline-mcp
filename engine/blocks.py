@@ -20,7 +20,7 @@ pól (dla człowieka) po polsku. Klocek zwraca wynik, a błąd zgłasza wyjątki
 import importlib
 import pkgutil
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
@@ -138,6 +138,15 @@ def choice(label: str, choices: dict[str, str], default: str | None = None) -> F
 
 
 @dataclass(frozen=True)
+class Gives:
+    """Wynik klocka: domyślna nazwa, rodzaj (KINDS w engine/flow.py) i przykład."""
+    name: str
+    kind: str
+    example: str
+    auto: bool = True                   # czy nowy krok od razu dostaje tę nazwę
+
+
+@dataclass(frozen=True)
 class Block:
     name: str
     title: str
@@ -149,12 +158,14 @@ class Block:
     branches: tuple[str, ...] = ()      # listy kroków w środku: steps, else
     can_try: bool = False               # tylko czyta, więc okno może go wypróbować bez uruchamiania makra
     group: str = ""                     # nagłówek na liście klocków
-    outputs: dict[str, str] = field(default_factory=dict)   # pola wyniku do kliknięcia w oknie: nazwa -> etykieta
+    outputs: dict[str, tuple[str, str]] = field(default_factory=dict)   # pola wyniku: nazwa -> (etykieta, rodzaj)
+    gives: Gives | None = None          # None: klocek nic nie zwraca
 
     def view(self) -> dict:
         return {
             "name": self.name, "title": self.title, "desc": self.desc, "module": self.module,
-            "kind": self.kind, "can_try": self.can_try, "group": self.group, "outputs": self.outputs, "branches": list(self.branches),
+            "kind": self.kind, "can_try": self.can_try, "group": self.group, "outputs": {k: label for k, (label, _) in self.outputs.items()},
+            "gives": asdict(self.gives) if self.gives else None, "branches": list(self.branches),
             "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced, "when": f.when,
                         "choices": [{"value": v, "label": t} for v, t in f.choices]}
                        for n, f in self.fields.items()],
@@ -168,14 +179,15 @@ class Module:
     blocks: list[Block] = field(default_factory=list)
 
     def add(self, name: str, title: str, desc: str, /, run=None, kind="action", branches=(), outputs=None,
-            can_try=False, **fields: Field) -> None:
+            can_try=False, gives=None, **fields: Field) -> None:
         self.blocks.append(Block(name, title, desc, fields, run, self.name, kind, tuple(branches),
-                                 can_try, self.title, dict(outputs or {})))
+                                 can_try, self.title, 
+                                 {k: v if isinstance(v, tuple) else (v, "text") for k, v in (outputs or {}).items()}, gives))
 
-    def block(self, name: str, title: str, desc: str, /, kind: str = "action", outputs: dict[str, str] | None = None,
-              can_try: bool = False, **fields: Field):
+    def block(self, name: str, title: str, desc: str, /, kind: str = "action", outputs: dict[str, str | tuple[str, str]] | None = None,
+              can_try: bool = False, gives: Gives | None = None, **fields: Field):
         def register(fn):
-            self.add(name, title, desc, fn, kind, outputs=outputs, can_try=can_try, **fields)
+            self.add(name, title, desc, fn, kind, outputs=outputs, can_try=can_try, gives=gives, **fields)
             return fn
         return register
 

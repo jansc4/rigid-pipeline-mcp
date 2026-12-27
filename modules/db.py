@@ -14,7 +14,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from engine.blocks import Module, choice, database, filters, flag, items, mapping, number, sql_text, table, text
+from engine.blocks import Gives, Module, choice, database, filters, flag, items, mapping, number, sql_text, table, text
 from engine.macros import get_path
 
 MODULE = Module("db", "Baza danych")
@@ -97,13 +97,15 @@ def _backup(ctx, con, path: Path) -> None:
 @MODULE.block("save_rows", "Zapisz do tabeli", "Saves a list to a database table, all of it or nothing. rows: a saved list, "
               "e.g. {books}, or a single result such as {m}. The table is created when missing. columns: empty to use all "
               "fields under their own names, or a list such as [\"writer = author\", \"status = 'new'\"]. key: the "
-              "column(s) that tell whether a row is already there.", kind="db",
+              "column(s) that tell whether a row is already there.",
+              gives=Gives("zapisane", "record", "added: 12, skipped: 3", auto=False),
+              kind="db",
               rows=items("Lista z wcześniejszego kroku"), table=table("Tabela", new=True),
               columns=mapping("Kolumny (puste = wszystkie pola)"),
               key=text("Po czym poznać, że wiersz już jest (kolumna, puste = zawsze dodaj)", ""),
               if_exists=choice("Gdy wiersz już jest", {"skip": "pomiń", "update": "zaktualizuj"}, "skip"),
               db=database("Baza"),
-              outputs={"added": "dodane", "updated": "zaktualizowane", "skipped": "pominięte"})
+              outputs={"added": ("dodane", "number"), "updated": ("zaktualizowane", "number"), "skipped": ("pominięte", "number")})
 def save_rows(ctx, rows, table, columns, key, if_exists, db):
     result = {"added": 0, "updated": 0, "skipped": 0}
     if not rows:
@@ -148,7 +150,9 @@ def save_rows(ctx, rows, table, columns, key, if_exists, db):
 
 
 @MODULE.block("get_rows", "Pobierz z tabeli", f"Reads rows from a database table as a list; use it in an each block, where "
-              f"{{item.title}} is a column. {FILTER_HELP}", kind="db", can_try=True,
+              f"{{item.title}} is a column. {FILTER_HELP}",
+              gives=Gives("wiersze", "rows", '[{"title": "Solaris", "year": 1961}, …]'),
+              kind="db", can_try=True,
               table=table("Tabela"), filter=filters("Filtr"), sort=text("Sortuj według kolumny", ""),
               descending=flag("Od największych", False), limit=number("Najwięcej wierszy (0 = wszystkie)", 0),
               db=database("Baza"))
@@ -166,9 +170,11 @@ def get_rows(ctx, table, filter, sort, descending, limit, db):
 
 
 @MODULE.block("delete_rows", "Usuń wiersze", "Deletes the rows that match the filter, after the user allows it in the window. "
-              f"A backup of the database is made first. {FILTER_HELP}", kind="db",
+              f"A backup of the database is made first. {FILTER_HELP}",
+              gives=Gives("usuniete", "record", "deleted: 4", auto=False),
+              kind="db",
               table=table("Tabela"), filter=filters("Które wiersze", required=True), db=database("Baza"),
-              outputs={"deleted": "usunięte"})
+              outputs={"deleted": ("usunięte", "number")})
 def delete_rows(ctx, table, filter, db):
     path = db_path(ctx, db)
     with _open(ctx, path) as con:
@@ -194,7 +200,9 @@ def delete_rows(ctx, table, filter, db):
 
 @MODULE.block("sql", "SQL", "Runs one SQLite statement, for what the other database blocks can't do. {name} is passed as a "
               "value, so don't put quotes around it. Reading works at once and returns a list of rows; any change waits "
-              "for the user's permission and is preceded by a backup.", kind="db",
+              "for the user's permission and is preceded by a backup.",
+              gives=Gives("wiersze", "rows", '[{"title": "Solaris"}, …]'),
+              kind="db",
               query=sql_text("Polecenie SQL"), db=database("Baza"))
 def sql(ctx, query, db):
     statement, values = query

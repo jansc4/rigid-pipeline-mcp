@@ -22,7 +22,7 @@ from pathlib import Path
 
 import psutil
 
-from engine.blocks import Module, bash_command, flag, folder, long_text, number, text
+from engine.blocks import Gives, Module, bash_command, flag, folder, long_text, number, text
 
 MODULE = Module("system", "System")
 GB = 1024 ** 3
@@ -35,16 +35,18 @@ NO_PASSWORD = re.compile(r"(?:^|[;&|(`\n])\s*(?:\w+=\S*\s+)*(sudo|su|pkexec|doas
 @MODULE.block("system_info", "Dane systemu", "Reads this computer's specification and current state. spec: os, cpu, cores, "
               "ram_gb, gpu, vram_gb, monitors, disks. now: ram_free_gb, vram_free_gb, disk_free_gb, cpu_percent, "
               "gpu_percent. programs: names of running programs, one per line. The numbers fit an if block, e.g. "
-              "{s.vram_free_gb} less 8. A value that can't be read is null.", kind="system", can_try=True,
+              "{s.vram_free_gb} less 8. A value that can't be read is null.",
+              gives=Gives("system", "record", "vram_free_gb: 14.2"),
+              kind="system", can_try=True,
               spec=flag("Specyfikacja: procesor, pamięć, grafika, dyski, monitory", True),
               now=flag("Stan teraz: wolna pamięć, miejsce na dysku, obciążenie", True),
               programs=flag("Działające programy", False),
               disk=text("Dysk, na którym jest folder", "~", advanced=True),
-              outputs={"vram_free_gb": "wolny VRAM (GB)", "ram_free_gb": "wolny RAM (GB)",
-                       "disk_free_gb": "wolne miejsce na dysku (GB)", "cpu_percent": "obciążenie procesora (%)",
-                       "gpu_percent": "obciążenie karty graficznej (%)", "programs": "działające programy", "os": "system",
-                       "cpu": "procesor", "cores": "rdzenie", "ram_gb": "RAM (GB)", "gpu": "karta graficzna",
-                       "vram_gb": "VRAM (GB)", "monitors": "monitory", "disks": "dyski"})
+              outputs={"vram_free_gb": ("wolny VRAM (GB)", "number"), "ram_free_gb": ("wolny RAM (GB)", "number"),
+                       "disk_free_gb": ("wolne miejsce na dysku (GB)", "number"), "cpu_percent": ("obciążenie procesora (%)", "number"),
+                       "gpu_percent": ("obciążenie karty graficznej (%)", "number"), "programs": "działające programy", "os": "system",
+                       "cpu": "procesor", "cores": ("rdzenie", "number"), "ram_gb": ("RAM (GB)", "number"), "gpu": "karta graficzna",
+                       "vram_gb": ("VRAM (GB)", "number"), "monitors": ("monitory", "list"), "disks": ("dyski", "rows")})
 def system_info(ctx, spec, now, programs, disk):
     if not (spec or now or programs):
         raise ValueError("choose at least one of spec, now, programs")
@@ -65,7 +67,7 @@ def system_info(ctx, spec, now, programs, disk):
     if programs:
         used = _programs()
         out["programs"] = "\n".join(used)
-    labels = MODULE.blocks[0].outputs
+    labels = {k: label for k, (label, _) in MODULE.blocks[0].outputs.items()}
     lines = [f"{labels[k]}: {_line(v)}" for k, v in out.items() if k != "programs"]
     if len(cards) > 1:
         lines += [f"karta: {_line(c)}" for c in cards]
@@ -181,11 +183,13 @@ def _programs() -> dict[str, int]:
               "stops the macro at this step. {name} is passed as a variable, already quoted: write ffprobe {file}, "
               "without your own quotes. Long text goes to input, which the command reads from stdin. The user approves "
               "the exact command once, and again after any change to it. No sudo, no questions, no heredocs with {name}. "
-              "Prefer the file and database blocks when they can do it.", kind="system",
+              "Prefer the file and database blocks when they can do it.",
+              gives=Gives("wynik", "record", "output: 125.4, code: 0"),
+              kind="system",
               command=bash_command("Komenda"), folder=folder("Folder", "~"),
               timeout=number("Limit czasu w sekundach", 120),
               input=long_text("Tekst na wejściu komendy (stdin)", optional=True),
-              outputs={"output": "wynik", "errors": "błędy", "code": "kod wyjścia"})
+              outputs={"output": "wynik", "errors": "błędy", "code": ("kod wyjścia", "number")})
 def bash(ctx, command, folder, timeout, input):
     where = Path(folder or "~").expanduser()
     if not where.is_dir():
