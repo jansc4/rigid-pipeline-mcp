@@ -694,19 +694,20 @@ class Engine:
             self.stopping.add(x["id"])
         return x
 
-    def op_live(self, by: str, macro: str, on: bool = True, back: str = "") -> dict:
-        """Nagrywanie w samym programie: włącza je i wyłącza człowiek."""
+    def op_live(self, by: str, macro: str, on: bool = True, back: str = "", after=None, inside=None, branch: str = "steps") -> dict:
+        """Nagrywanie w samym programie: włącza je i wyłącza człowiek. Bez miejsca kroki idą na koniec."""
         x = self._macro(macro)
         if by != "user":
             raise MacroError("only the user can record")
         if on and self._running(x):
             raise MacroError("the macro is working; stop it first")
+        self._place(x, after, None, inside, branch)
         if self.live:
             self.live.stop()
         if on:
             from modules._live import Live
             try:
-                self.live = Live(self, x["id"], back)
+                self.live = Live(self, x["id"], back, {"after": after} if after else {"inside": inside, "branch": branch} if inside else {})
             except ValueError as problem:
                 raise MacroError(str(problem)) from None
         self._touch()
@@ -721,7 +722,8 @@ class Engine:
         self._touch()
         return x
 
-    def do(self, by: str, macro: str, step: dict, after=None, save: bool = True, quick: bool = False) -> dict:
+    def do(self, by: str, macro: str, step: dict, after=None, save: bool = True, quick: bool = False, inside=None,
+           branch: str = "steps") -> dict:
         """Wykonuje jeden krok od razu i dopisuje go do makra tylko wtedy, gdy się udał (i save)."""
         with self.lock:
             x = self._macro(macro)
@@ -735,6 +737,9 @@ class Engine:
                 raise MacroError("the macro is working; stop it first")
             if after not in (None, ""):
                 after = m.step_id(x, after)
+            if inside not in (None, ""):
+                inside = m.step_id(x, inside)
+            self._place(x, after, None, inside, branch)     # błąd ma wyjść, zanim cokolwiek klikniemy
             last = self.runs.get(x["id"])
             names = {**{p["name"]: p["value"] for p in x["params"]}, **(last["values"] if last else {})}
             args = self._arguments(block, new, names)
@@ -771,11 +776,16 @@ class Engine:
                 self.last_shot = ctx.shot
             result = {"shot": ctx.shot, "image": self._shown_image(ctx.shot) if by == "model" else None}
             if not error and save:
-                self.op_add(by, x["id"], new, after=after)
+                paused = self._paused(x)
+                stands = paused and (paused["at"], paused["in"])
+                known = {s["id"] for s, _ in m.walk(x["steps"])}
+                self.op_add(by, x["id"], new, after=after, inside=inside, branch=branch)
+                result["step"] = next(s["id"] for s, _ in m.walk(x["steps"]) if s["id"] not in known)
+                if stands:                  # krok już się wykonał, więc wznowienie go nie powtórzy
+                    paused["at"], paused["in"] = stands
+                    self._save_run(paused)
             if shared or (not error and save and new.get("save_as")):
-                run = self.runs.setdefault(x["id"], {
-                    "macro": x["id"], "status": "done", "at": None, "in": None, "frames": {}, "steps": {}, "log": [],
-                    "values": names, "ask": None, "error": None, "started": time.time()})
+                run = self._any_run(x, names)
                 run["shared"] = shared
                 if not error and save and new.get("save_as"):
                     run["values"][new["save_as"]] = output
@@ -783,6 +793,58 @@ class Engine:
         if error:
             return {"ok": False, "error": error, "macro": x, **result}
         return {"ok": True, "output": _short(output), "text": ctx.model_text, "saved": save, "macro": x, **result}
+
+    def _any_run(self, x: dict, names: dict) -> dict:
+        """Ostatnie uruchomienie albo puste: tu kroki robione osobno trzymają okno i wyniki."""
+        return self.runs.setdefault(x["id"], {
+            "macro": x["id"], "status": "done", "at": None, "in": None, "frames": {}, "steps": {}, "log": [],
+            "values": names, "ask": None, "error": None, "started": time.time()})
+
+    def window_at(self, ref: str, after=None, inside=None, branch: str = "steps") -> dict | None:
+        """Okno, w którym makro pracuje w tym miejscu, według ostatniego klocka „Okno” przed nim."""
+        from modules import _desk as desk
+        with self.lock:
+            x = self._macro(ref)
+            trial = copy.deepcopy(x)
+            steps, i, _ = self._place(trial, after, None, inside, branch)
+            here = {"id": "", "block": "", "args": {}}
+            steps.insert(i, here)
+            name = None
+            for s, _ in m.walk(trial["steps"]):
+                if s is here:
+                    break
+                if s["block"] == "window":
+                    name = s["args"]["name"]
+            if name is None:
+                return None
+            name = m.fill(name, {p["name"]: p["value"] for p in x["params"]} | (self.runs.get(x["id"]) or {}).get("values", {}))
+        found = desk.find_window(name)
+        if found is None:
+            raise MacroError(f"there is no window {desk.window_name(name)!r}; open windows: {'; '.join(w['title'] for w in desk.windows())}")
+        return {"name": desk.window_name(name), "id": found["id"], "title": found["title"]}
+
+    def use_window(self, ref: str, window: dict) -> None:
+        """Kolejne kroki robione osobno pracują w tym oknie, jakby makro samo do niego doszło."""
+        with self.lock:
+            x = self._macro(ref)
+            run = self._any_run(x, {p["name"]: p["value"] for p in x["params"]})
+            if run.get("shared", {}).get("window", {}).get("id") != window["id"]:
+                run["shared"] = {"window": window}
+                self._save_run(run)
+
+    def record_here(self, ref: str, back: str = "", **place) -> str | None:
+        """Początek nagrywania w środku makra: zrzut okna z wcześniejszego kroku. None: nie ma takiego kroku."""
+        from modules import _desk as desk
+        window = self.window_at(ref, **place)
+        if window is None:
+            return None
+        self.use_window(ref, window)
+        desk.activate(window["id"])
+        time.sleep(0.6)
+        shot = desk.take(str(self.folder), {"window": window})
+        if back:
+            self.back_to(back)
+        return shot
 
     def look(self, ref: str, step=None, back: str = "") -> str:
         """Świeży zrzut do wskazania elementu: okno, w którym pracuje ten krok, albo cały pulpit."""

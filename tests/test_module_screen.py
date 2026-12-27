@@ -348,8 +348,9 @@ def test_invisible_characters_in_titles():
     assert desk.clean("\u200eOpera\u200b \u2068x\u2069\n") == "Opera x"
 
 
-def test_recording_in_the_app_keeps_its_focus(engine, pc, monkeypatch):
-    """Klawisz nad elementem zapisuje krok i klika, a okno programu nie jest ruszane."""
+@pytest.fixture
+def press(engine, pc, monkeypatch):
+    """Naciska klawisz nagrywania nad punktem pulpitu i zwraca błąd albo pusty tekst."""
     from modules import _live as live
 
     class Keys:
@@ -368,7 +369,7 @@ def test_recording_in_the_app_keeps_its_focus(engine, pc, monkeypatch):
     monkeypatch.setattr(live.Live, "_notify", lambda self, text: None)
     pc.on["left", "a"] = lambda: setattr(pc, "clip", b"tekst")
 
-    def press(key, x, y):
+    def _press(key, x, y):
         where.update(x=x, y=y)
         engine.live.keys.press(key)
         end = time.monotonic() + 10
@@ -377,6 +378,12 @@ def test_recording_in_the_app_keeps_its_focus(engine, pc, monkeypatch):
         time.sleep(0.05)
         return engine.live.error
 
+    _press.where = where
+    return _press
+
+
+def test_recording_in_the_app_keeps_its_focus(engine, pc, press):
+    """Klawisz nad elementem zapisuje krok i klika, a okno programu nie jest ruszane."""
     with pytest.raises(MacroError, match="only the user"):
         engine.op_live("model", "w")
     engine.op_live("user", "w", back="Makra w DSH")
@@ -386,12 +393,54 @@ def test_recording_in_the_app_keeps_its_focus(engine, pc, monkeypatch):
     assert [s["block"] for s in steps] == ["window", "click", "copy"] and steps[0]["args"]["name"]["name"] == "Opera"
     assert pc.clicks() == ["b", "a"] and engine.runs["w"]["values"]["schowek"] == "tekst"
     assert len([e for e in pc.events if e[0] == "front"]) <= 1 + 2          # sam krok „Okno”; reszta to atrapa activate()
+    where = press.where
     where["under"] = ""
     assert "no app window" in press("f8", 5, 5) and len(engine.macros["w"]["steps"]) == 3
     where["under"], pc.open[0]["title"] = "{1}", "Makra w DSH - Opera"
     assert "macro window" in press("f8", 230, 72)
     engine.op_live("user", "w", on=False)
     assert engine.live is None and not keys.open
+
+
+def test_recording_in_the_middle_of_a_macro(engine, do, pc, press):
+    do("window", name="opera")
+    engine.op_add("user", "w", {"block": "repeat", "args": {"times": 3}, "steps": [{"block": "log", "args": {"text": "koniec"}}]})
+    loop = engine.macros["w"]["steps"][1]
+    engine.op_live("user", "w", inside=loop["id"])
+    assert engine.view(engine.macros["w"])["live"]["place"]["inside"] == loop["id"]
+    assert press("f5", 220, 170) == "" and press("f8", 90, 72) == ""
+    window, loop = engine.macros["w"]["steps"]
+    assert [s["block"] for s in loop["steps"]] == ["log", "click", "click"]     # bez drugiego kroku „Okno”
+    assert loop["steps"][1]["args"]["at"] == {"place": [50, 50]} and "anchor" in loop["steps"][2]["args"]["at"]
+    engine.op_live("user", "w", after=loop["steps"][0]["id"])
+    assert press("f8", 230, 72) == ""
+    pc.open.append({"id": "{2}", "title": "Notatki", "app": "kate"})
+    press.where["under"] = "{2}"
+    assert press("f8", 90, 72) == ""                                            # inne okno, więc z krokiem „Okno”
+    assert [s["block"] for s in engine.macros["w"]["steps"][1]["steps"]] == ["log", "click", "window", "click", "click", "click"]
+    with pytest.raises(MacroError):
+        engine.op_live("user", "w", after="nie-ma")
+    engine.op_live("user", "w", on=False)
+
+
+def test_recording_on_the_preview_in_the_middle(engine, do, pc):
+    assert engine.record_here("w") is None                                      # nie ma jeszcze kroku „Okno”
+    do("window", name="opera")
+    do("click", at={"shot": engine.record_here("w"), "x": 60, "y": 52})
+    first = engine.macros["w"]["steps"][0]["id"]
+    engine.runs.clear()                                                         # okno bierze z makra, a nie z ostatniego uruchomienia
+    shot = engine.record_here("w", after=first)
+    done = engine.do("user", "w", {"block": "click", "args": {"at": {"shot": shot, "x": 200, "y": 52}}}, after=first)
+    assert done["ok"] and [s["id"] for s in engine.macros["w"]["steps"]][1] == done["step"] and pc.clicks() == ["a", "b"]
+
+
+def test_step_done_where_the_macro_stands_is_not_repeated(engine):
+    engine.op_create("user", "s", steps=[{"block": "log", "args": {"text": "a"}}, {"block": "log", "args": {"text": "{nic}"}}])
+    engine.op_run("user", "s")
+    engine.wait("s", 5)
+    first, second = engine.macros["s"]["steps"]
+    assert engine.do("user", "s", {"block": "log", "args": {"text": "teraz"}}, after=first["id"])["ok"]
+    assert engine.runs["s"]["at"] == second["id"] and len(engine.macros["s"]["steps"]) == 3
 
 
 def test_continue_from_an_earlier_step(engine):

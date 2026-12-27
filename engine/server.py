@@ -176,6 +176,13 @@ class App:
                 return self._windows() if op == "windows" else {"shot": e.look(args.get("macro"), args.get("step"), str(args.get("back") or ""))}
             except (ValueError, RuntimeError) as problem:
                 raise MacroError(str(problem)) from None
+        if op == "here":
+            if by != "user":
+                raise MacroError("only the user can record")
+            try:
+                return {"shot": e.record_here(**args)}
+            except (ValueError, RuntimeError) as problem:
+                raise MacroError(str(problem)) from None
         if op == "models":
             from modules.llm import connect
             try:

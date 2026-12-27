@@ -20,19 +20,22 @@ from modules import _kwin
 from modules._escape import GlobalKeys
 
 ACTIONS = {                     # klawisz -> (klocek, ustawienia, co pokazać)
+    "f5": ("click", {}, "Kliknij w tym miejscu"),
     "f6": ("click", {"button": "right"}, "Prawy przycisk w tym miejscu"),
     "f7": ("click", {"button": "right"}, "Prawy przycisk"),
     "f8": ("click", {}, "Kliknij"),
     "f9": ("copy", {}, "Kopiuj"),
     "f10": ("wait_for", {}, "Czekaj na element"),
 }
+FIXED = ("f5", "f6")            # miejsce w oknie zamiast obrazu elementu
 FORGOTTEN = 600                 # po tylu sekundach bez klawisza oddajemy go programom
 _NOTES = DBusAddress("/org/freedesktop/Notifications", "org.freedesktop.Notifications", "org.freedesktop.Notifications")
 
 
 class Live:
-    def __init__(self, engine, macro: str, back: str = ""):
+    def __init__(self, engine, macro: str, back: str = "", place: dict | None = None):
         self.engine, self.macro, self.back = engine, macro, back
+        self.place = place or {}        # gdzie trafi następny krok; puste: na koniec
         self.error, self.busy, self.note = "", False, 0
         self.jobs: queue.Queue = queue.Queue()
         self.keys = GlobalKeys(tuple(ACTIONS), self._pressed)
@@ -43,7 +46,7 @@ class Live:
         threading.Thread(target=self._work, daemon=True).start()
 
     def view(self) -> dict:
-        return {"taken": self.keys.taken, "busy": self.busy, "error": self.error}
+        return {"taken": self.keys.taken, "busy": self.busy, "error": self.error, "place": self.place}
 
     def stop(self) -> None:
         self.jobs.put(None)
@@ -100,23 +103,34 @@ class Live:
         shot = desk.take(home, {**shared, "menu": shared.get("menu") or not inside})
         region = json.loads(desk.shot_file(home, shot).with_suffix(".json").read_text())["region"]
         block, args, _ = ACTIONS[key]
-        at = {"shot": shot, "x": seen["x"] - region[0], "y": seen["y"] - region[1], "fixed": key == "f6"}
-        done = self.engine.do("user", self.macro, {"block": block, "args": {**args, "at": at}}, quick=True)
+        at = {"shot": shot, "x": seen["x"] - region[0], "y": seen["y"] - region[1], "fixed": key in FIXED}
+        problem = self._do(block, {**args, "at": at})
         desk.hands.rest()
-        return None if done["ok"] else done["error"]
+        return problem
+
+    def _do(self, block: str, args: dict) -> str | None:
+        done = self.engine.do("user", self.macro, {"block": block, "args": args}, quick=True, **self.place)
+        if not done["ok"]:
+            return done["error"]
+        if self.place:
+            self.place = {"after": done["step"]}
+        return None
 
     def _shared(self) -> dict:
         return dict((self.engine.runs.get(self.macro) or {}).get("shared", {}))
 
     def _choose(self, window: dict) -> str | None:
-        """Pierwszy klik w innym programie dopisuje przed sobą krok „Okno”."""
-        steps = self.engine.macros[self.macro]["steps"]
-        if self._shared().get("window", {}).get("id") == window["id"] and any(s["block"] == "window" for s in _walk(steps)):
+        """Klik w innym oknie niż to, w którym makro w tym miejscu pracuje, dopisuje przed sobą krok „Okno”."""
+        try:
+            now = self.engine.window_at(self.macro, **self.place)
+        except ValueError:                          # tamtego okna już nie ma albo pasuje kilka
+            now = None
+        if now and now["id"] == window["id"]:
+            self.engine.use_window(self.macro, now)
             return None
         title = re.sub(r"[{}]", r"\g<0>\g<0>", window["title"])
         name = {"name": re.split(r" [-–—] ", title)[-1], "id": window["id"].strip("{}"), "title": title, "app": window["app"]}
-        done = self.engine.do("user", self.macro, {"block": "window", "args": {"name": name}}, quick=True)
-        return None if done["ok"] else done["error"]
+        return self._do("window", {"name": name})
 
     def _notify(self, text: str) -> None:
         """Powiadomienie KDE nie zabiera fokusu. Pusty tekst zamyka poprzednie."""
@@ -129,8 +143,3 @@ class Live:
                     unwrap_msg(bus.send_and_get_reply(new_method_call(_NOTES, "CloseNotification", "u", (self.note,)), timeout=2))
         except Exception:
             pass                                    # bez powiadomień też da się nagrywać
-
-
-def _walk(steps: list[dict]):
-    from engine.macros import walk
-    return (step for step, _ in walk(steps))
