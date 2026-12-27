@@ -308,3 +308,40 @@ def test_escape_stops_the_macro_but_its_own_escape_does_not(engine, do, pc):
     desk.hands.escape.pressed()
     engine.wait("w", 2)
     assert engine.runs["w"]["status"] == "stopped" and not desk.hands.escape.taken
+
+
+def test_windows_of_one_browser(engine, do, pc):
+    """Człowiek wskazuje okno raz, a makro trzyma się go mimo innej karty i drugiego okna."""
+    pc.open = [{"id": "{1}", "title": "Makra (Rigid Pipeline) – Opera", "app": "Opera GX"}, {"id": "{2}", "title": "Opera", "app": "Opera GX"}]
+    assert do("window", name="Opera")["output"] == "Opera"
+    pc.open[1]["title"] = "Poczta – Opera"
+    assert do("window", name="Opera")["output"] == "Poczta – Opera"         # okno makr nie wchodzi w drogę
+    pc.open.append({"id": "{3}", "title": "Rozdział {1} – Opera", "app": "Opera GX"})
+    assert "2 windows match 'Opera'" in do("window", name="Opera")["error"]
+
+    engine.op_create("user", "o", steps=[{"block": "window", "args": {"name": "Opera"}}])
+    engine.op_run("user", "o")
+    engine.wait("o", 3)
+    engine.op_allow("user", "o")
+    engine.wait("o", 3)
+    ask = engine.runs["o"]["ask"]
+    assert [w["title"] for w in ask["windows"]] == ["Poczta – Opera", "Rozdział {1} – Opera"], ask
+    assert "pick it with a button" in engine.text(engine.macros["o"])["next"]
+    pick = {"name": "Opera", "id": "3", "title": "Rozdział {{1}} – Opera"}
+    engine.op_change("user", "o", 1, args={"name": pick})
+    engine.op_resume("user", "o")
+    engine.wait("o", 5)
+    assert engine.runs["o"]["status"] == "done" and "window picked by the user" in engine.text(engine.macros["o"])["steps"]
+    assert next(iter(engine.runs["o"]["steps"].values()))["output"] == "Rozdział {1} – Opera"
+
+    pc.open[2]["title"] = "Inna karta – Opera"
+    assert do("window", name=pick)["output"] == "Inna karta – Opera"
+    pc.open[2] = {"id": "{9}", "title": "Rozdział {1} – Opera", "app": "Opera GX"}     # przeglądarka ruszyła od nowa
+    assert do("window", name=pick)["output"] == "Rozdział {1} – Opera"
+    pc.open[1]["title"] = "Opera"
+    pc.open[2]["title"] = "Zupełnie inna – Opera"
+    assert "2 windows match" in do("window", name=pick)["error"]            # nie zgaduje
+
+
+def test_invisible_characters_in_titles():
+    assert desk.clean("\u200eOpera\u200b \u2068x\u2069\n") == "Opera x"

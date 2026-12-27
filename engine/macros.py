@@ -279,6 +279,8 @@ def convert(name: str, field, value: Any) -> Any:
         return known[str(value).strip().lower()]
     if field.type == "spot" and value not in (None, "") and not (isinstance(value, dict) and "anchor" in value):
         raise MacroError(f"{name} must point at an element of the last picture, got {str(value)[:60]!r}")
+    if field.type == "window" and not (isinstance(value, str) or isinstance(value, dict) and isinstance(value.get("name"), str)):
+        raise MacroError(f"{name} must be a part of the window's title, got {str(value)[:60]!r}")
     if field.type in LINES and isinstance(value, str):
         return _lines(value)
     if field.type in ("list", "files") and not isinstance(value, list):
@@ -365,7 +367,11 @@ def new_step(blocks: dict[str, Block], raw: dict) -> dict:
 # --- widok tekstowy dla modelu --------------------------------------------
 
 def _shown(value: Any) -> str:
-    return "<element>" if isinstance(value, dict) and "anchor" in value else json.dumps(value, ensure_ascii=False)
+    if isinstance(value, dict) and "anchor" in value:
+        return "<element>"
+    if isinstance(value, dict) and set(value) == {"name", "id", "title"}:       # okno wskazane przez człowieka
+        return f"{json.dumps(value['name'], ensure_ascii=False)} (window picked by the user)"
+    return json.dumps(value, ensure_ascii=False)
 
 
 def outline(macro: dict, states: dict[str, dict] | None = None) -> str:

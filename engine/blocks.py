@@ -45,6 +45,15 @@ class NeedsSpot(Exception):
         self.field, self.shot = field, shot
 
 
+class NeedsWindow(ValueError):
+    """Do nazwy pasuje kilka okien, więc człowiek wskaże jedno z listy, a krok ruszy od nowa."""
+
+    def __init__(self, name: str, windows: list[dict]):
+        super().__init__(f"{len(windows)} windows match {name!r}: {'; '.join(w['title'] for w in windows)}. "
+                         "Give the whole title of one of them")
+        self.name, self.windows = name, [{"id": w["id"], "title": w["title"]} for w in windows]
+
+
 @dataclass(frozen=True)
 class Field:
     label: str

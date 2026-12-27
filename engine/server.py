@@ -219,7 +219,7 @@ class App:
     @staticmethod
     def _windows() -> dict:
         from modules._desk import windows
-        return {"windows": [{"title": w["title"], "app": w["app"]} for w in windows()]}
+        return {"windows": [{"id": w["id"], "title": w["title"], "app": w["app"]} for w in windows()]}
 
     async def shutdown(self, request: Request):
         self.server.should_exit = True

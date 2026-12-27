@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from engine import flow, macros as m
-from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, Stopped, load_modules
+from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 
 LOG_LINES = 200
@@ -303,6 +303,10 @@ class Engine:
             out["next"] = (f"Look at the picture. If you clearly see the element of step {n}, macro_change that step with "
                            f"{{\"{run['ask']['spot']}\": its number}} and macro_continue. If you are not sure, ask the user "
                            "to click it in the macro window (macro_window gives its address).")
+        elif run["status"] == "waiting" and run["ask"].get("windows"):
+            out["question"] = run["ask"]["question"]
+            out["next"] = (f"If you know which window it is, macro_change step {n} and macro_continue. If not, the user can "
+                           "pick it with a button in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting":
             out["question"] = run["ask"]["question"]
             out["next"] = ("Only the user can allow this, with a button in the macro window (macro_window gives its "
@@ -620,7 +624,7 @@ class Engine:
                              "there is nothing to continue; use run")
         if run["status"] == "waiting" and not skip and run["ask"].get("consent"):
             raise MacroError("only the user can allow this, with a button in the macro window")
-        if run["status"] == "waiting" and not skip and run["ask"].get("spot"):
+        if run["status"] == "waiting" and not skip and (run["ask"].get("spot") or run["ask"].get("windows")):
             pass                            # ten sam krok jeszcze raz, zwykle już z nowym wskazaniem
         elif run["status"] == "waiting" and not skip:
             if answer in (None, ""):
@@ -760,11 +764,12 @@ class Engine:
             names = {p["name"]: p["value"] for p in x["params"]} | (self.runs.get(x["id"]) or {}).get("values", {})
         shared = {}
         if name:
-            name = str(m.fill(name, names))
+            name = m.fill(name, names)
             found = desk.find_window(name)
+            name = desk.window_name(name)
             if found is None:
                 raise MacroError(f"there is no window {name!r}; open windows: {'; '.join(w['title'] for w in desk.windows())}")
-            shared["window"] = {"name": name, "id": found["id"]}
+            shared["window"] = {"name": name, "id": found["id"], "title": found["title"]}
             desk.activate(found["id"])
             time.sleep(0.6)
         shot = desk.take(str(self.folder), shared)
@@ -1014,7 +1019,7 @@ class Engine:
                       run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
                   copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid))
         started = time.monotonic()
-        output, error, stopped, consent, lost = None, None, False, None, None
+        output, error, stopped, consent, lost, many = None, None, False, None, None, None
         try:
             output = _plain(block.run(ctx, **args))
         except Stopped:
@@ -1023,6 +1028,8 @@ class Engine:
             consent = e
         except NeedsSpot as e:
             lost = e
+        except NeedsWindow as e:
+            many = e
         except Exception as e:
             error = _message(e)
         with self.lock:
@@ -1048,6 +1055,10 @@ class Engine:
                 run["steps"][sid] = {"state": "waiting"}
                 run["ask"] = {"step": sid, "question": str(lost), "who": "user", "spot": lost.field, "shot": lost.shot}
                 return "waiting", None, lost.shot
+            if many:
+                run["steps"][sid] = {"state": "waiting"}
+                run["ask"] = {"step": sid, "question": str(many), "who": "user", "window": many.name, "windows": many.windows}
+                return ("waiting",)
             if error:
                 run["steps"][sid] = {**result, "error": error}
                 return "failed", error, ctx.shot

@@ -32,18 +32,19 @@ WAIT = "Ile sekund czekać na element"
               kind="screen",
               name=window("Nazwa okna"), timeout=number("Ile sekund czekać na okno", 10, advanced=True))
 def choose_window(ctx, name, timeout):
-    if not str(name).strip():
+    wanted, name = name, desk.window_name(name)
+    if not name.strip():
         raise ValueError("give a part of the window's title")
-    _ask_for_hands(ctx, str(name))
+    _ask_for_hands(ctx, name)
     end = time.monotonic() + timeout
-    while (found := desk.find_window(str(name))) is None:
+    while (found := desk.find_window(wanted)) is None:
         if time.monotonic() >= end:
             there = "; ".join(w["title"] for w in desk.windows()) or "none"
             raise ValueError(f"there is no window {name!r}; open windows: {there}")
         ctx.sleep(0.4)
     ctx.shared.pop("menu", None)
     ctx.shared.pop("chain", None)
-    ctx.shared["window"] = {"name": str(name), "id": found["id"]}
+    ctx.shared["window"] = {"name": name, "id": found["id"], "title": found["title"]}
     desk.activate(found["id"])
     ctx.sleep(0.4)
     _finish(ctx)

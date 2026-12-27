@@ -140,7 +140,7 @@ function createMacroWindow(React, api) {
     [/^\{(.*?)\} has no field '(.*?)'; it has: (.*)/s, (a, b, c) => `{${a}} nie ma pola „${b}”. Ma: ${c}.`],
     [/^can't find the element: (.*)/s, (a) => `Nie widzę tego elementu${/shade/.test(a) ? ' w takim samym kolorze, może jest wyszarzony' : /ambiguous/.test(a) ? ', bo dwa miejsca wyglądają tak samo' : ''}. Kliknij go na obrazie, a makro ruszy dalej.`],
     [/^there is no window '(.*?)'; open windows: (.*)/s, (a, b) => `Nie ma okna „${a}”. Otwarte okna: ${b}.`],
-    [/^(\d+) windows match '(.*?)': (.*)\. Write more.*/s, (n, a, b) => `Do „${a}” pasuje ${n} okien: ${b}. Wpisz dłuższy kawałek tytułu.`],
+    [/^(\d+) windows match '(.*?)': (.*)\. Give the whole.*/s, (n, a, b) => `Nie wiem, które okno wybrać, bo do „${a}” pasuje kilka (${n}): ${b}. Wskaż je na liście w kroku „Okno”.`],
     [/^the window '(.*?)' is gone/s, (a) => `Okno „${a}” zostało zamknięte.`],
     [/^nothing was copied within (.*?) s.*/s, (a) => `Przez ${a} s nic nie trafiło do schowka.`],
     [/^not everything was pasted: (\d+) of (\d+).*/s, (a, b) => `Wkleiło się tylko ${a} z ${b} znaków.`],
@@ -468,7 +468,7 @@ function createMacroWindow(React, api) {
 
   function FieldInput({ field, value, onSave, args, hints, ctx, step }) {
     if (field.type === 'spot') return h(SpotField, { field, value, ctx, step, onPick: onSave });
-    if (field.type === 'window') return h(WindowField, { label: field.label, value: show(value), onPick: (v, typing) => typing || onSave(v) });
+    if (field.type === 'window') return h(WindowField, { label: field.label, value, onPick: (v, typing) => typing || onSave(v) });
     const required = field.required ? '' : ' (można pominąć)';
     if (field.type === 'choice') {
       return h('label', null, field.label, h('select', { value: value === undefined ? field.default || '' : value, onChange: (e) => onSave(e.target.value) },
@@ -522,7 +522,7 @@ function createMacroWindow(React, api) {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
         if (f.type === 'spot') return h(SpotField, { key: f.name, field: f, value: args[f.name], ctx, step: at, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) });
-        if (f.type === 'window') return h(WindowField, { key: f.name, label: f.label, value: now, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) });
+        if (f.type === 'window') return h(WindowField, { key: f.name, label: f.label, value: args[f.name] || '', onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) });
         if (f.type === 'flag') return h('label', { key: f.name, className: 'rpw-check' }, h('input', { type: 'checkbox', checked: isOn(args[f.name] === undefined ? f.default : args[f.name]), onChange: (e) => setArgs({ ...args, [f.name]: e.target.checked }) }), f.label);
         if (DB_FIELDS[f.type]) return h(DB_FIELDS[f.type], { key: f.name, field: f, args, value: args[f.name] === undefined ? '' : args[f.name], onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })), fields: fieldsOf(args.rows, hints) });
         if (f.type === 'database') return h(DatabaseField, { key: f.name, label: f.label + ' (puste = domyślna)', value: now, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) }, h('input', { value: now, onChange: set }));
@@ -576,13 +576,19 @@ function createMacroWindow(React, api) {
         value && !field.required && h(Btn, { onClick: () => onPick('') }, 'Usuń wskazanie'), shot && h(Btn, { onClick: () => setShot(null) }, 'Zamknij obraz')),
       error && h('p', { className: 'rpw-alert' }, error), shot && h(Look, { shot, label: 'Kliknij element na obrazie', onPoint: point }));
   }
+  const nameOf = (value) => (value && typeof value === 'object' && 'name' in value ? value.name : show(value));
+  const plain = (t) => t.replace(/[{}]/g, '$&$&');      // w ustawieniach {x} to odwołanie do wyniku
+  const picked = (w, name) => ({ name: name || plain(shortTitle(w.title)), id: w.id.replace(/[{}]/g, ''), title: plain(w.title) });
+  /* Z listy zapisujemy nazwę programu i samo okno: tytuł przeglądarki zmienia się z każdą kartą. */
   function WindowField({ label, value, onPick }) {
     const [list, setList] = useState([]);
-    const [text, setText] = useState(value);
-    useEffect(() => setText(value), [value]);
+    const saved = nameOf(value);
+    const [text, setText] = useState(saved);
+    useEffect(() => setText(saved), [saved]);
     const load = () => api.call('windows', {}).then((r) => setList(r.windows), () => {});
     useEffect(() => { load(); }, []);
-    return h('label', null, label, h(Suggest, { options: list.map((w) => w.title), value: text, onFocus: load, onChange: (e) => { setText(e.target.value); onPick(e.target.value, true); }, onBlur: () => text !== value && onPick(text) }));
+    return h('label', null, label, h(Suggest, { options: list.map((w) => w.title), value: text, onFocus: load, onChange: (e) => { const w = list.find((x) => x.title === e.target.value); setText(w ? nameOf(picked(w)) : e.target.value); onPick(w ? picked(w) : e.target.value, !w); }, onBlur: () => text !== saved && onPick(text) }),
+      value && value.id && h('span', { className: 'rpw-soft' }, `Wskazane okno: ${value.title.replace(/([{}])\1/g, '$1')}`));
   }
 
   /* Klikanie na podglądzie: każdy ruch dzieje się naprawdę i zapisuje się jako klocek. */
@@ -620,13 +626,13 @@ function createMacroWindow(React, api) {
       else if (tool === 'drag') { if (from) act('drag', { start: from, end: at }); else setFrom(at); }
       else act('click', { at, button: tool });
     };
-    const start = (w) => { const name = shortTitle(w.title); const same = windows.filter((x) => x.title.toLowerCase().includes(name.toLowerCase())).length > 1; act('window', { name: same ? w.title : name }); };
+    const start = (w) => act('window', { name: picked(w) });
     const choosing = windows !== null && !shot;
     return h('div', { className: 'rpw-box' },
       h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, 'Nagrywanie na podglądzie'),
         shot && h(Btn, { disabled: busy, onClick: () => { setShot(null); setError(''); list(); } }, 'Inne okno'), h(Btn, { onClick: onClose }, 'Zakończ')),
       h('p', { className: 'rpw-soft' }, choosing ? 'Wybierz okno programu. Wszystko, co klikniesz na jego obrazie, wydarzy się naprawdę i od razu zapisze się jako klocek.' : TOOL_HELP[tool]),
-      choosing && h('div', { className: 'rpw-row' }, windows.map((w) => h(Btn, { key: w.title, disabled: busy, onClick: () => start(w) }, w.title)), windows.length === 0 && !error && h('span', { className: 'rpw-soft' }, 'Nie ma innych otwartych okien.'), h(Btn, { onClick: list, disabled: busy }, 'Odśwież listę')),
+      choosing && h('div', { className: 'rpw-row' }, windows.map((w) => h(Btn, { key: w.id, disabled: busy, onClick: () => start(w) }, w.title)), windows.length === 0 && !error && h('span', { className: 'rpw-soft' }, 'Nie ma innych otwartych okien.'), h(Btn, { onClick: list, disabled: busy }, 'Odśwież listę')),
       shot && h('div', { className: 'rpw-row', role: 'group', 'aria-label': 'Co zrobić' }, TOOLS.map(([k, t]) => h(Btn, { key: k, className: 'rpw-tool', 'aria-pressed': tool === k, onClick: () => { setTool(k); setFrom(null); setMark(null); } }, t))),
       shot && tool === 'paste' && h('label', null, 'Tekst do wklejenia', h('textarea', { rows: 2, value: text, onChange: (e) => setText(e.target.value) })),
       shot && tool === 'copy' && h('div', null, h(Btn, { disabled: busy, onClick: () => act('copy', {}) }, 'Ctrl+C na zaznaczeniu')),
@@ -664,7 +670,7 @@ function createMacroWindow(React, api) {
     else if (step.block === 'scroll') text = `${label(block.fields.find((f) => f.name === 'direction'))} o ${show(a.amount === undefined ? 5 : a.amount)}`;
     else if (step.block === 'drag') text = '';
     else if (step.block === 'wait_for') text = `${label(block.fields.find((f) => f.name === 'until'))}, najwyżej ${show(a.timeout === undefined ? 60 : a.timeout)} s`;
-    else if (step.block === 'window') text = show(a.name);
+    else if (step.block === 'window') text = nameOf(a.name) + (a.name && a.name.title ? `, okno „${a.name.title.replace(/([{}])\1/g, '$1')}”` : '');
     else if (step.block === 'note') text = show(a.note) + (a.every > 1 ? `, co ${a.every} powtórzeń` : '');
     else if (step.block === 'analyze_folder') text = show(a.folder);
     else if (step.block === 'read_file') text = show(a.path) + (a.chapters ? `, rozdziały ${show(a.chapters)}` : '') + (a.lines ? `, linie ${show(a.lines)}` : '');
@@ -793,10 +799,11 @@ function createMacroWindow(React, api) {
       running: `Działa: krok ${(run && run.step) || '…'}. Esc zatrzymuje makro.`,
       failed: `Zatrzymane na kroku ${run && run.step}. ${run && polish(run.error || '')} Popraw go i wznów, wcześniejsze kroki się nie powtórzą.`,
       stopped: `Wstrzymane. Wznowienie ruszy od ${at}.`,
-      waiting: question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + question.question,
+      waiting: question && question.windows ? `Do „${question.window}” pasuje kilka okien. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + question.question,
       done: 'Skończone.',
     }[status];
     const spot = status === 'waiting' && question.spot;
+    const many = status === 'waiting' && question.windows;
     const asks = macro.request;
     const paused = ['failed', 'stopped', 'waiting'].includes(status);
     return h('div', { className: 'rpw-bar' }, asks && h('div', { className: 'rpw-status rpw-waiting', role: 'status', style: { marginBottom: 8 } },
@@ -806,10 +813,11 @@ function createMacroWindow(React, api) {
       h('span', null, text),
       ['idle', 'done'].includes(status) && macro.problems.length > 0 && h('div', { className: 'rpw-warn' }, h('strong', null, 'Zanim uruchomisz:'), macro.problems.map((p, i) => h('div', { key: i }, `krok ${p.n}: ${polish(p.text)}`))),
       spot && h(Look, { shot: question.shot, label: 'Kliknij szukany element na obrazie', onPoint: (at) => edit('change', { step: question.step, args: { [question.spot]: at } }).then((ok) => ok && edit('resume', {})) }),
+      many && h('div', { className: 'rpw-row' }, question.windows.map((w) => h(Btn, { key: w.id, onClick: () => edit('change', { step: question.step, args: { name: picked(w, plain(question.window)) } }).then((ok) => ok && edit('resume', {})) }, w.title))),
       status === 'waiting' && question.plan && question.plan.length > 0 && h(Plan, { plan: question.plan }),
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
         h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj')),
-      status === 'waiting' && !question.consent && !spot && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (answer.trim()) reply(answer); } },
+      status === 'waiting' && !question.consent && !spot && !many && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (answer.trim()) reply(answer); } },
         h('input', { className: 'rpw-grow', 'aria-label': 'Odpowiedź', placeholder: 'Odpowiedź', value: answer, onChange: (e) => setAnswer(e.target.value), style: { minWidth: 140 } }),
         h(Btn, { main: true, type: 'submit', disabled: !answer.trim() }, 'Odpowiedz'), h(Btn, { onClick: () => reply('tak') }, 'Tak'), h(Btn, { onClick: () => reply('nie') }, 'Nie')),
       h('div', { className: 'rpw-row' },

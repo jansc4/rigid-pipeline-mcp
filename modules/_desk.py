@@ -19,6 +19,7 @@ import secrets
 import subprocess
 import threading
 import time
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from jeepney import DBusAddress, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import unwrap_msg
 
+from engine.blocks import NeedsWindow
 from modules import _picture as pic
 from modules._escape import EscapeKey
 from modules._portal import PortalInput, state_dir
@@ -37,6 +39,7 @@ AROUND = 350            # menu i dymki wychodzą poza okno najwyżej o tyle
 IDLE = 20               # po tylu sekundach bez ruchu oddajemy mysz
 SHOT_ID = re.compile(r"[0-9a-f]{16}")
 ANCHOR = re.compile(r"[0-9a-f]{16}\.png")
+OWN_TITLE = "Makra (Rigid Pipeline)"        # <title> w engine/web/index.html
 
 
 # --- okna -----------------------------------------------------------------
@@ -50,11 +53,20 @@ def _kwin(path: str, interface: str, method: str, signature: str, body: tuple):
         raise ValueError(f"can't reach the KDE window manager: {e}") from None
 
 
+def clean(title: str) -> str:
+    """Tytuł bez niewidocznych znaków: nie widać ich na liście, a psują porównanie."""
+    return " ".join("".join(c for c in title if c.isspace() or unicodedata.category(c) not in ("Cf", "Cc")).split())
+
+
+def window_name(wanted: str | dict) -> str:
+    return str(wanted["name"] if isinstance(wanted, dict) else wanted)
+
+
 def window_info(uid: str) -> dict | None:
     info = {k: v[1] for k, v in _kwin("/KWin", "org.kde.KWin", "getWindowInfo", "s", (uid,))[0].items()}
     if not info:
         return None
-    return {"id": uid, "title": info["caption"], "app": info["resourceClass"], "normal": info["type"] == 0 and not info["skipTaskbar"],
+    return {"id": uid, "title": clean(info["caption"]), "app": info["resourceClass"], "normal": info["type"] == 0 and not info["skipTaskbar"],
             "rect": [round(info[k]) for k in ("x", "y", "width", "height")]}
 
 
@@ -64,13 +76,23 @@ def windows() -> list[dict]:
     return [w for uid in ids if (w := window_info(uid)) and w["normal"]]
 
 
-def find_window(name: str) -> dict | None:
-    wanted = name.strip().casefold()
+def find_window(wanted: str | dict) -> dict | None:
+    """Kawałek tytułu, nazwa programu albo okno wskazane przez człowieka: {name, id, title}. Id okna zostaje
+    po zmianie karty, a po ponownym uruchomieniu programu jest nowe; wtedy pomaga ostatni tytuł."""
+    chosen = wanted if isinstance(wanted, dict) else {}
+    name = window_name(wanted)
+    wanted = clean(name).casefold()
     listed = windows()
-    found = [w for w in listed if wanted == w["title"].casefold()] or \
+    if same := [w for w in listed if w["id"].strip("{}") == str(chosen.get("id")).strip("{}")]:
+        return same[0]
+    found = not chosen and [w for w in listed if wanted == w["title"].casefold()] or \
         [w for w in listed if wanted in w["title"].casefold() or wanted == w["app"].casefold()]
+    if len(found) > 1:              # okno makr otwarte w tej samej przeglądarce to prawie nigdy nie to
+        found = [w for w in found if not w["title"].startswith(OWN_TITLE)] or found
     if len(found) > 1:
-        raise ValueError(f"{len(found)} windows match {name!r}: {'; '.join(w['title'] for w in found)}. Write more of the title")
+        found = [w for w in found if w["title"] == chosen.get("title")] or found
+    if len(found) > 1:
+        raise NeedsWindow(name, found)
     return found[0] if found else None
 
 
@@ -85,7 +107,10 @@ def area(shared: dict, wide: bool = False) -> list[int] | None:
         return None
     info = window_info(chosen["id"])
     if info is None:
-        info = find_window(chosen["name"])      # program uruchomiony od nowa ma nowe okno
+        try:
+            info = find_window(chosen)      # program uruchomiony od nowa ma nowe okno
+        except NeedsWindow:
+            pass                            # wskazuje się je w kroku „Okno”, nie w środku pracy
         if info is None:
             raise ValueError(f"the window {chosen['name']!r} is gone")
         chosen["id"] = info["id"]

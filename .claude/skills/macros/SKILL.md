@@ -75,6 +75,10 @@ macro_do(macro="Kokoro", block="click", args={"at": 5})
 macro_do(macro="Kokoro", block="wait_for", args={"until": "enabled", "at": 7, "timeout": 3600})
 ```
 
+Two windows of one browser both fit `Opera`. Give the whole title of the right one. If the
+macro will run again, ask the user to pick the window in the macro window: titles change
+with every tab, a picked window stays.
+
 `copy` clicks a Copy button and waits for the clipboard; without `at` it presses
 Ctrl+C. For a picture: `click` with `"button": "right"`, then `copy` with `at` on
 the menu item. A greyed-out button: point at it while it is grey, `until` enabled.
