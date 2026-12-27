@@ -32,7 +32,7 @@ class Stopped(Exception):
 @dataclass(frozen=True)
 class Field:
     label: str
-    type: str = "text"              # text | number | choice | list
+    type: str = "text"              # text | number | choice | list | flag | folder
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -50,6 +50,14 @@ def items(label: str) -> Field:
     return Field(label, "list")
 
 
+def flag(label: str, default: bool = False) -> Field:
+    return Field(label, "flag", default, False)
+
+
+def folder(label: str) -> Field:
+    return Field(label, "folder")       # w oknie z przyciskiem wyboru
+
+
 def choice(label: str, choices: dict[str, str], default: str | None = None) -> Field:
     return Field(label, "choice", default, default is None, tuple(choices.items()))
 
@@ -62,7 +70,7 @@ class Block:
     fields: dict[str, Field]
     run: Callable[..., Any] | None      # None: klocek logiczny, wykonuje go silnik
     module: str
-    kind: str = "action"                # kolor i ikona w oknie: action | wait | logic | ask
+    kind: str = "action"                # kolor i ikona w oknie: action | wait | logic | ask | files
     branches: tuple[str, ...] = ()      # listy kroków w środku: steps, else
 
     def view(self) -> dict:

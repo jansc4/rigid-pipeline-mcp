@@ -720,4 +720,6 @@ def _message(e: Exception) -> str:
 
 def _short(value: Any, limit: int = 600) -> Any:
     text = _as_text(value)
-    return value if len(text) <= limit else text[:limit] + "…"
+    if len(text) <= limit:
+        return value
+    return (f"{len(value)} items: " if isinstance(value, list) else "") + text[:limit] + "…"

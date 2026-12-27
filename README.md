@@ -90,7 +90,7 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (rest
 - The engine listens on 127.0.0.1 only and requires a token kept in `engine.json` (readable by you only).
 
 **Adding blocks:** put a file with a `MODULE` in `modules/`; see the
-docstring of `engine/blocks.py`. So far there is only `logic`. The older
+docstring of `engine/blocks.py`. So far there are `logic` and `files` (with `find_files`). The older
 tools (`files_*`, `screen_*` and so on) are separate and will be moved
 into modules one at a time. After changing `engine/web/window.js`, run
 `uv run python dsh-plugin/build.py`.
@@ -195,7 +195,7 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness 
 - Silnik słucha tylko na 127.0.0.1 i wymaga tokenu z `engine.json` (czytasz go tylko Ty).
 
 **Nowe klocki:** dodaj do `modules/` plik z obiektem `MODULE`, przykład
-jest na początku `engine/blocks.py`. Na razie jest tylko `logic`.
+jest na początku `engine/blocks.py`. Na razie są `logic` i `files` (z `find_files`).
 Starsze narzędzia (`files_*`, `screen_*` i inne) działają osobno i będą
 przenoszone do modułów po jednym. Po zmianie `engine/web/window.js`
 uruchom `uv run python dsh-plugin/build.py`.

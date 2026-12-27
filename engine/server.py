@@ -130,6 +130,8 @@ class App:
         extra = {}
         if op == "blocks":
             return {"blocks": [b.view() for b in e.blocks.values()]}
+        if op == "folders":
+            return folders(str(args.get("path") or ""))
         if op == "list":
             with e.lock:
                 return {"macros": [e.brief(x) for x in e.macros.values()]}
@@ -159,6 +161,17 @@ class App:
     async def shutdown(self, request: Request):
         self.server.should_exit = True
         return JSONResponse({"ok": True})
+
+
+def folders(path: str) -> dict:
+    """Podfoldery do wyboru w oknie. Bez ukrytych; zły adres prowadzi do katalogu domowego."""
+    here = Path(path).expanduser() if path else Path.home()
+    here = here.resolve() if here.is_absolute() and here.is_dir() else Path.home()
+    try:
+        names = sorted((p.name for p in here.iterdir() if not p.name.startswith(".") and p.is_dir()), key=str.casefold)
+    except PermissionError:
+        raise MacroError(f"no access to {here}") from None
+    return {"path": str(here), "parent": str(here.parent) if here.parent != here else None, "folders": names}
 
 
 def as_text(view: dict) -> str:
