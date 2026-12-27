@@ -144,9 +144,9 @@ def test_wait_clipboard(run, desktop):
 def test_macro_file_with_params_in_pipeline(pipeline, desktop, tmp_path):
     path = tmp_path / "m.json"
     path.write_text(json.dumps([{"do": "type", "text": "Hi {who}"}, {"do": "scroll", "clicks": "{n}"}]))
-    ok, bad = pipeline(
+    bad, ok = pipeline(
+        {"block": "run_macro", "args": {"macro": str(path), "confirm": ""}, "on_error": "continue"},
         {"block": "run_macro", "args": {"macro": str(path), "confirm": "EXECUTE", "params": {"who": "Jan", "n": 3}}},
-        {"block": "run_macro", "args": {"macro": str(path), "confirm": ""}},
     )
     assert ok["ok"] and not bad["ok"]
     assert desktop.events[:2] == [("type", "Hi Jan"), ("scroll", 3)]
@@ -194,3 +194,22 @@ def test_once_and_wait_stable(run, desktop, monkeypatch):
     frames = iter(range(100))
     monkeypatch.setattr(screen, "_grab", lambda: np.full((50, 50, 3), next(frames) % 2 * 200, np.uint8))
     assert "stop changing" in run({"do": "wait_stable", "timeout": 0})["error"]
+
+
+def test_corrected_macro_in_a_run_continues_where_it_stopped(call, desktop, anchor, monkeypatch):
+    clicks = {"do": "click", "at": {"anchor": anchor, "timeout": 0}}
+    typed = {"do": "key", "keys": "a"}
+
+    def vanish_after_two(chord):
+        desktop.events.append(("key", chord))
+        if len([e for e in desktop.events if e[0] == "key"]) == 2:
+            desktop.places = []
+    desktop.key = vanish_after_two
+
+    def step(*steps):
+        return {"block": "run_macro", "args": {"macro": list(steps), "confirm": "EXECUTE", "repeat": 3, "pause": 0}}
+    run = call("run_pipeline", steps=[step(typed, clicks)])
+    assert run["status"] == "failed" and run["steps"][0]["continues_at"] == {"iteration": 1, "step": 1}
+    call("run_edit", run_id=run["run_id"], step=1, new=step(typed, {"do": "click", "at": {"x": 1, "y": 1}}))
+    assert call("run_resume", run_id=run["run_id"])["status"] == "done"
+    assert [e[0] for e in desktop.events if e[0] in ("key", "click")] == ["key", "click"] * 3

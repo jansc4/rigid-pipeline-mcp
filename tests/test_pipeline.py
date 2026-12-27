@@ -20,15 +20,12 @@ def test_find_metadata_insert(pipeline, call, tmp_path):
     assert call("db_query", db_path=db["db_path"], sql="SELECT sum(size) AS s FROM f")["rows"] == [{"s": 3}]
 
 
-def test_returned_error_marks_step_failed_and_rest_continues(pipeline, tmp_path):
-    results = pipeline(
-        {"block": "read_file", "args": {"path": str(tmp_path / "missing")}},
-        {"block": "write_file", "args": {"path": str(tmp_path / "a"), "content": "x", "confirm": "no"}},
-        {"block": "no_such_block"},
-        write(tmp_path / "b", "x"),
-    )
-    assert [r["ok"] for r in results] == [False, False, False, True]
+def test_failed_step_stops_unless_told_to_continue(pipeline, tmp_path):
+    missing = {"block": "read_file", "args": {"path": str(tmp_path / "missing")}}
+    results = pipeline({**missing, "on_error": "continue"}, missing, write(tmp_path / "b", "x"))
+    assert [r["status"] for r in results] == ["failed_continued", "failed", "pending"]
     assert "does not exist" in results[0]["error"]
+    assert not (tmp_path / "b").exists()
 
 
 def test_for_each_with_partial_failure(pipeline, tmp_path):

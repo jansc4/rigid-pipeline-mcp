@@ -8,7 +8,6 @@ to oficjalna droga: system raz pyta użytkownika o zgodę w swoim oknie,
 a zapamiętaną zgodę (restore token) trzymamy w pliku stanu.
 """
 
-import os
 import secrets
 import time
 from pathlib import Path
@@ -16,6 +15,8 @@ from pathlib import Path
 from jeepney import DBusAddress, MatchRule, message_bus, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import unwrap_msg
+
+from blocks.control import state_dir
 
 _BUS = "org.freedesktop.portal.Desktop"
 _PATH = "/org/freedesktop/portal/desktop"
@@ -59,8 +60,7 @@ def keysym(char: str) -> int:
 
 
 def _token_file() -> Path:
-    state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
-    return Path(state) / "rigid-pipeline-mcp" / "portal-token"
+    return state_dir() / "portal-token"
 
 
 class PortalInput:
@@ -146,7 +146,6 @@ class PortalInput:
         if not self._streams:
             raise PermissionError("no screen was shared, so the pointer cannot be positioned")
         if "restore_token" in started:
-            token_file.parent.mkdir(parents=True, exist_ok=True)
             token_file.touch(mode=0o600)
             token_file.write_text(started["restore_token"][1])
 

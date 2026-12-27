@@ -17,6 +17,17 @@ def call():
     return _call
 
 
+@pytest.fixture(autouse=True)
+def state_home(monkeypatch, tmp_path_factory):
+    """Stan uruchomień w katalogu tymczasowym, nie w domowym."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+
+
 @pytest.fixture
 def pipeline(call):
-    return lambda *steps: call("run_pipeline", steps=list(steps))["result"]
+    """Wynik całego uruchomienia: lista kroków z pełnymi wynikami."""
+    def _pipeline(*steps):
+        view = call("run_pipeline", steps=list(steps))
+        assert "steps" in view, view
+        return [{"output": None, **s, "ok": s["status"] == "done"} for s in view["steps"]]
+    return _pipeline

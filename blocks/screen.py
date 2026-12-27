@@ -12,11 +12,13 @@ Wszystkie współrzędne to piksele całego pulpitu (wszystkie monitory razem).
 Zrzuty robi Spectacle, sterowanie idzie przez blocks/portal.py.
 """
 
+import fcntl
 import hashlib
 import json
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +28,7 @@ from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
 from fastmcp.utilities.types import Image
 
+from blocks import control
 from blocks.portal import BUTTONS, PortalInput, parse_chord
 
 mcp = FastMCP("screen")
@@ -371,6 +374,17 @@ def _clipboard() -> str:
     return hashlib.sha1(proc.stdout).hexdigest()
 
 
+@contextmanager
+def _exclusive():
+    """Jedno makro naraz na całym komputerze: mysz jest jedna."""
+    with (control.state_dir() / "macro.lock").open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("another macro is using the mouse and keyboard right now") from None
+        yield
+
+
 class _Run:
     def __init__(self, device, run_dir: Path, clipboard: str | None, deadline: float):
         self.device = device
@@ -379,6 +393,7 @@ class _Run:
         self.deadline = deadline
 
     def sleep(self, seconds: float):
+        control.check_stop()
         if time.monotonic() + seconds > self.deadline:
             raise MacroStop("max_seconds exceeded")
         time.sleep(seconds)
@@ -510,7 +525,9 @@ def run_macro(macro: str | list[dict], confirm: str, params: dict | None = None,
     and ask the user there. Returns status 'done', 'paused' (look at
     screenshot, answer 'ask' yourself, then call again with the same
     arguments plus resume=<the returned resume>) or 'stopped' (the
-    screen didn't match; nothing more was clicked)."""
+    screen didn't match; nothing more was clicked; resume continues at
+    the failed step). For repeats, use it as a run_pipeline step instead:
+    that can be watched, stopped and corrected while it works."""
     try:
         steps = macro if isinstance(macro, list) else json.loads(Path(macro).expanduser().read_text("utf-8"))
         steps = _fill(steps, params or {})
@@ -527,6 +544,8 @@ def run_macro(macro: str | list[dict], confirm: str, params: dict | None = None,
     iteration, index = resume.get("iteration", 0), resume.get("step", 0)
     run_dir = Path(resume.get("run_dir") or tempfile.mkdtemp(prefix="rigid-macro-"))
     started = time.monotonic()
+    clipboard = resume.get("clipboard")
+    run = None
 
     def report(status: str, **extra) -> dict:
         return {"status": status, "iteration": iteration, "step": index,
@@ -540,12 +559,14 @@ def run_macro(macro: str | list[dict], confirm: str, params: dict | None = None,
 
     try:
         uses_clipboard = any(s["do"] == "wait_clipboard" for s in steps)
-        clipboard = resume.get("clipboard") or (_clipboard() if uses_clipboard else None)
-        with PortalInput() as device:
+        clipboard = clipboard or (_clipboard() if uses_clipboard else None)
+        with _exclusive(), PortalInput() as device:
             run = _Run(device, run_dir, clipboard, time.monotonic() + max_seconds)
             while iteration < repeat:
                 while index < len(steps):
                     step = steps[index]
+                    control.check_stop()
+                    control.progress(f"repetition {iteration + 1}/{repeat}, macro step {index}: {step['do']}")
                     if step.get("once") and iteration > 0:
                         pass
                     elif step["do"] == "checkpoint":
@@ -560,7 +581,11 @@ def run_macro(macro: str | list[dict], confirm: str, params: dict | None = None,
                     index += 1
                 iteration, index = iteration + 1, 0
     except Exception as e:
-        return report("stopped", error=str(e) or type(e).__name__,
+        here = {"iteration": iteration, "step": index, "run_dir": str(run_dir),
+                "clipboard": run.clipboard if run else clipboard}
+        if isinstance(e, control.Stopped):
+            raise control.Stopped(str(e), here) from None
+        return report("stopped", error=str(e) or type(e).__name__, resume=here,
                       failed_step=steps[index] if index < len(steps) else None, screenshot=picture())
     if record:
         target = Path(record).expanduser()
