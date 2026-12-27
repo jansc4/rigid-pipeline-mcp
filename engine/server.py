@@ -131,7 +131,7 @@ class App:
         if op == "blocks":
             return {"blocks": [b.view() for b in e.blocks.values()]}
         if op == "folders":
-            return folders(str(args.get("path") or ""))
+            return folders(str(args.get("path") or ""), bool(args.get("files")))
         if op == "list":
             with e.lock:
                 return {"macros": [e.brief(x) for x in e.macros.values()]}
@@ -163,15 +163,18 @@ class App:
         return JSONResponse({"ok": True})
 
 
-def folders(path: str) -> dict:
-    """Podfoldery do wyboru w oknie. Bez ukrytych; zły adres prowadzi do katalogu domowego."""
+def folders(path: str, files: bool = False) -> dict:
+    """Podfoldery (i pliki) do wyboru w oknie. Bez ukrytych; zły adres prowadzi do katalogu domowego."""
     here = Path(path).expanduser() if path else Path.home()
+    if here.is_file():
+        here = here.parent
     here = here.resolve() if here.is_absolute() and here.is_dir() else Path.home()
     try:
-        names = sorted((p.name for p in here.iterdir() if not p.name.startswith(".") and p.is_dir()), key=str.casefold)
+        shown = sorted((p for p in here.iterdir() if not p.name.startswith(".")), key=lambda p: p.name.casefold())
     except PermissionError:
         raise MacroError(f"no access to {here}") from None
-    return {"path": str(here), "parent": str(here.parent) if here.parent != here else None, "folders": names}
+    return {"path": str(here), "parent": str(here.parent) if here.parent != here else None, "folders": [p.name for p in shown if p.is_dir()],
+            "files": [p.name for p in shown if p.is_file()] if files else []}
 
 
 def as_text(view: dict) -> str:

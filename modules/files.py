@@ -1,8 +1,9 @@
 """modules/files.py — klocki do plików. Dochodzą po jednym, po przeglądzie starych z blocks/."""
 
+import re
 from pathlib import Path
 
-from engine.blocks import Module, flag, folder, text
+from engine.blocks import Module, file, flag, folder, number, text
 
 MODULE = Module("files", "Pliki")
 
@@ -21,3 +22,114 @@ def find_files(ctx, folder, pattern, recursive):
         if path.is_file():
             found.append(str(path))
     return sorted(found)
+
+
+@MODULE.block("read_file", "Czytaj plik", "Reads the text of a file: plain text, epub, pdf or docx. lines: empty for the "
+              "whole file, or a range such as 10-50. You see only the beginning, but save_as keeps the full text for "
+              "later steps.", kind="files",
+              path=file("Plik"), lines=text("Linie, np. 10-50 (puste = cały plik)", ""),
+              max_chars=number("Najwięcej znaków (0 = bez limitu)", 0, advanced=True))
+def read_file(ctx, path, lines, max_chars):
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise ValueError(f"there is no file {path}")
+    read = {".epub": _epub, ".pdf": _pdf, ".docx": _docx}.get(source.suffix.lower(), _plain)
+    content = read(ctx, source)
+    if str(lines).strip():
+        content = _pick_lines(content, str(lines))
+    return content[:int(max_chars)] if max_chars > 0 else content
+
+
+def _pick_lines(content: str, wanted: str) -> str:
+    match = re.fullmatch(r"\s*(\d+)\s*(?:([-–])\s*(\d*))?\s*", wanted)
+    first = int(match[1]) if match else 0
+    if not first:
+        raise ValueError(f"lines must look like 10-50, got {wanted!r}")
+    last = int(match[3]) if match[3] else None if match[2] else first
+    if last is not None and last < first:
+        raise ValueError(f"lines must look like 10-50, got {wanted!r}")
+    every = content.splitlines(keepends=True)
+    if first > len(every):
+        raise ValueError(f"the file has only {len(every)} lines")
+    return "".join(every[first - 1:last])
+
+
+def _plain(ctx, path: Path) -> str:
+    data = path.read_bytes()
+    encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    try:
+        content = data.decode(encoding)
+    except UnicodeDecodeError:
+        content = "\0"
+    if "\0" in content:
+        raise ValueError(f"{path.name} is not a text file (or not in UTF-8)")
+    return content.replace("\r\n", "\n")
+
+
+def _need_text(content: str, path: Path) -> str:
+    if not content.strip():
+        raise ValueError(f"there is no text in {path.name}; it may contain only pictures or scans")
+    return content
+
+
+def _epub(ctx, path: Path) -> str:
+    """Rozdziały w kolejności czytania, oddzielone pustą linią."""
+    from ebooklib import epub
+    book = epub.read_epub(str(path), options={"ignore_ncx": True})
+    chapters = []
+    for item_id, _ in book.spine:
+        ctx.check_stop()
+        item = book.get_item_with_id(item_id)
+        if item is not None and not isinstance(item, epub.EpubNav):
+            chapters.append(_html_text(item.get_content()))
+    return _need_text("\n\n".join(c for c in chapters if c), path)
+
+
+BLOCKS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "blockquote", "section", "article", "pre", "hr", "dt", "dd"}
+
+
+def _html_text(html: bytes) -> str:
+    """Tekst strony: każdy akapit w osobnej linii."""
+    from lxml import etree
+    root = etree.fromstring(html, etree.HTMLParser(encoding="utf-8"))
+    body = root.find(".//body") if root is not None else None
+    if body is None:
+        return ""
+    parts: list[str] = []
+
+    def walk(node) -> None:
+        skip = not isinstance(node.tag, str) or node.tag in ("script", "style")     # komentarz albo kod
+        line = not skip and node.tag in BLOCKS
+        if line:
+            parts.append("\n")
+        if not skip:
+            parts.append("\n" if node.tag == "br" else re.sub(r"\s+", " ", node.text or ""))
+            for child in node:
+                walk(child)
+        if line:
+            parts.append("\n")
+        parts.append(re.sub(r"\s+", " ", node.tail or ""))
+
+    walk(body)
+    return "\n".join(line.strip() for line in "".join(parts).split("\n") if line.strip())
+
+
+def _pdf(ctx, path: Path) -> str:
+    from pypdf import PdfReader
+    pages = []
+    for page in PdfReader(str(path)).pages:
+        ctx.check_stop()
+        pages.append(page.extract_text().strip())
+    return _need_text("\n\n".join(p for p in pages if p), path)
+
+
+def _docx(ctx, path: Path) -> str:
+    import docx
+    from docx.table import Table
+    lines = []
+    for part in docx.Document(str(path)).iter_inner_content():
+        if isinstance(part, Table):
+            lines += ["\t".join(cell.text for cell in row.cells) for row in part.rows]
+        else:
+            lines.append(part.text)
+    return _need_text("\n".join(lines), path)

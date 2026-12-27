@@ -167,7 +167,9 @@ class Engine:
         run = self.runs.get(macro["id"])
         if not run:
             return None
-        view = {k: run.get(k) for k in ("status", "at", "ask", "error", "log", "values", "started", "updated")}
+        view = {k: run.get(k) for k in ("status", "at", "ask", "error", "started", "updated")}
+        view["log"] = [{**line, "text": _short(line["text"])} for line in run["log"]]
+        view["values"] = {k: _short(v) for k, v in run["values"].items()}
         view["steps"] = {sid: {k: (_short(v) if k == "output" else v) for k, v in s.items()}
                          for sid, s in run["steps"].items()}
         view["frames"] = {sid: {"i": f["i"], "n": f["n"]} for sid, f in run["frames"].items() if "i" in f}
@@ -214,7 +216,7 @@ class Engine:
         if run.get("image"):
             out["image"] = run["image"]
         if run["log"]:
-            out["log"] = [line["text"] for line in run["log"][-10:]]
+            out["log"] = [_short(line["text"], 300) for line in run["log"][-10:]]
         return out
 
     def check_fresh(self, ref: str) -> None:
@@ -492,7 +494,7 @@ class Engine:
                     "values": names, "ask": None, "error": None, "started": time.time()})
                 run["values"][new["save_as"]] = output
                 self._save_run(run)
-        return {"ok": True, "output": output, "image": ctx.image, "macro": x}
+        return {"ok": True, "output": _short(output), "image": ctx.image, "macro": x}
 
     # --- wykonanie --------------------------------------------------------
 
@@ -722,4 +724,6 @@ def _short(value: Any, limit: int = 600) -> Any:
     text = _as_text(value)
     if len(text) <= limit:
         return value
-    return (f"{len(value)} items: " if isinstance(value, list) else "") + text[:limit] + "…"
+    if isinstance(value, list):
+        return f"{len(value)} items: {text[:limit]}…"
+    return f"{text[:limit]}… (the beginning only; {len(text)} characters, {text.count(chr(10)) + 1} lines in total)"

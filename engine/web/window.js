@@ -108,6 +108,11 @@ function createMacroWindow(React, api) {
     [/^nothing is saved as \{(.+?)\} \(known: (.*?)\).*/s, (a, b) => `Nic nie jest zapamiętane jako {${a}}. Dostępne: ${b === 'none yet' ? 'na razie nic' : b}. Zwykły nawias klamrowy zapisz jako {{.`],
     [/^there is no '(.+?)' in (.*)/s, (a, b) => `Nie ma pola „${a}” w: ${b}`],
     [/^(\w+) must be a number, got (.*)/s, (a, b) => `Tu potrzebna jest liczba, a jest ${b}.`],
+    [/^there is no file (.*)/s, (a) => `Nie ma pliku ${a}`],
+    [/^(.*) is not a text file.*/s, (a) => `${a} nie jest plikiem tekstowym albo nie jest zapisany w UTF-8.`],
+    [/^there is no text in (.*?);.*/s, (a) => `W pliku ${a} nie ma tekstu. Może zawierać same obrazy albo skany.`],
+    [/^the file has only (\d+) lines/, (a) => `Ten plik ma tylko tyle linii: ${a}.`],
+    [/^lines must look like.*/s, () => 'Linie podaj jako zakres, na przykład 10-50.'],
     [/^there is no folder (.*)/s, (a) => `Nie ma folderu ${a}`],
     [/^no access to (.*)/s, (a) => `Brak dostępu do ${a}`],
     [/^(\w+) must be true or false.*/s, () => 'Tu potrzebna jest wartość true albo false.'],
@@ -146,6 +151,7 @@ function createMacroWindow(React, api) {
     if (Array.isArray(value) && value.every((x) => typeof x !== 'object')) return value.join('\n');
     return typeof value === 'object' ? JSON.stringify(value) : String(value);
   };
+  const shorted = (text) => text.replace(/… \(the beginning only; (\d+) characters, (\d+) lines in total\)$/, '… (to tylko początek; całość: $1 znaków, linie: $2)').replace(/^(\d+) items: /, 'Pozycji: $1. ');
   const each = (steps, fn, parent) => (steps || []).forEach((s) => { fn(s, parent); each(s.steps, fn, s); each(s.else, fn, s); });
 
   /* Pole, które zapisuje się po wyjściu z niego. Zmiana z zewnątrz (od modelu)
@@ -167,26 +173,27 @@ function createMacroWindow(React, api) {
   }
 
   /* Lista folderów z komputera, na którym działa silnik. */
-  function FolderPicker({ start, onPick, onClose }) {
+  function FolderPicker({ files, start, onPick, onClose }) {
     const [at, setAt] = useState(null);
     const [error, setError] = useState('');
-    const go = (path) => api.call('folders', { path }).then((r) => { setAt(r); setError(''); }, (e) => setError(polish(e.message)));
+    const go = (path) => api.call('folders', { path, files }).then((r) => { setAt(r); setError(''); }, (e) => setError(polish(e.message)));
     useEffect(() => { go(/[{}]/.test(start) ? '' : start); }, []);
-    return h('div', { className: 'rpw-box', role: 'group', 'aria-label': 'Wybór folderu' },
+    return h('div', { className: 'rpw-box', role: 'group', 'aria-label': files ? 'Wybór pliku' : 'Wybór folderu' },
       error && h('p', { className: 'rpw-alert' }, error),
       at && h(React.Fragment, null, h('strong', { style: { overflowWrap: 'anywhere' } }, at.path),
         h('div', { className: 'rpw-folders' },
           at.parent && h('button', { type: 'button', onClick: () => go(at.parent) }, h(Icon, { d: 'M8 13V3M4 7l4-4 4 4' }), 'Folder wyżej'),
           at.folders.map((n) => h('button', { key: n, type: 'button', onClick: () => go((at.path === '/' ? '' : at.path) + '/' + n) }, h(Icon, { d: ICONS.files }), n)),
-          at.folders.length === 0 && h('p', { className: 'rpw-soft' }, 'Nie ma tu podfolderów.'))),
-      h('div', { className: 'rpw-row' }, h(Btn, { main: true, disabled: !at, onClick: () => { onPick(at.path); onClose(); } }, 'Wybierz ten folder'), h(Btn, { onClick: onClose }, 'Anuluj')));
+          at.files.map((n) => h('button', { key: 'f' + n, type: 'button', onClick: () => { onPick((at.path === '/' ? '' : at.path) + '/' + n); onClose(); } }, h(Icon, { d: ICONS.log }), n)),
+          at.folders.length + at.files.length === 0 && h('p', { className: 'rpw-soft' }, files ? 'Ten folder jest pusty.' : 'Nie ma tu podfolderów.'))),
+      h('div', { className: 'rpw-row' }, !files && h(Btn, { main: true, disabled: !at, onClick: () => { onPick(at.path); onClose(); } }, 'Wybierz ten folder'), h(Btn, { onClick: onClose }, 'Anuluj')));
   }
-  function FolderField({ label, value, onPick, children }) {
+  function FolderField({ files, label, value, onPick, children }) {
     const [open, setOpen] = useState(false);
     return h('div', { className: 'rpw-wide', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
       h('div', { className: 'rpw-row', style: { alignItems: 'flex-end', flexWrap: 'nowrap' } }, h('label', { className: 'rpw-grow' }, label, children),
         h(Btn, { onClick: () => setOpen(!open) }, 'Wybierz…')),
-      open && h(FolderPicker, { start: value, onPick, onClose: () => setOpen(false) }));
+      open && h(FolderPicker, { files, start: value, onPick, onClose: () => setOpen(false) }));
   }
   const isOn = (value) => value === true || /^(true|yes|tak|1)$/i.test(String(value));
 
@@ -199,8 +206,8 @@ function createMacroWindow(React, api) {
     if (field.type === 'flag' && !/\{/.test(String(value))) {
       return h('label', { className: 'rpw-check' }, h('input', { type: 'checkbox', checked: isOn(value === undefined ? field.default : value), onChange: (e) => onSave(e.target.checked) }), field.label);
     }
-    if (field.type === 'folder') {
-      return h(FolderField, { label: field.label, value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
+    if (field.type === 'folder' || field.type === 'file') {
+      return h(FolderField, { files: field.type === 'file', label: field.label, value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
     }
     return h('label', null, field.label + required, h(Draft, { value: show(value === undefined ? field.default : value), onSave,
       multiline: field.type !== 'number', rows: field.type === 'list' ? 4 : undefined,
@@ -228,16 +235,16 @@ function createMacroWindow(React, api) {
     };
     return h('form', { className: 'rpw-box', onSubmit: submit },
       h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, block.title)),
-      h('div', { className: 'rpw-fields' }, block.fields.map((f, i) => {
+      h('div', { className: 'rpw-fields' }, block.fields.filter((f) => !f.advanced).map((f, i) => {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
         if (f.type === 'flag') return h('label', { key: f.name, className: 'rpw-check' }, h('input', { type: 'checkbox', checked: isOn(args[f.name] === undefined ? f.default : args[f.name]), onChange: (e) => setArgs({ ...args, [f.name]: e.target.checked }) }), f.label);
-        if (f.type === 'folder') return h(FolderField, { key: f.name, label: f.label, value: now, onPick: (v) => setArgs({ ...args, [f.name]: v }) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
+        if (f.type === 'folder' || f.type === 'file') return h(FolderField, { files: f.type === 'file', key: f.name, label: f.label, value: now, onPick: (v) => setArgs({ ...args, [f.name]: v }) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
         return h('label', { key: f.name }, f.label, f.type === 'choice'
           ? h('select', { value: now, onChange: set }, f.choices.map((c) => h('option', { key: c.value, value: c.value }, c.label)))
           : f.type === 'list' ? h('textarea', { rows: 4, value: now, onChange: set, autoFocus: i === 0, placeholder: 'Jedna pozycja w wierszu' })
             : h('input', { value: now, onChange: set, autoFocus: i === 0 }));
-      }), (block.name === 'set' || block.module !== 'logic') && h('label', null, block.name === 'set' ? 'Pod nazwą' : 'Zapamiętaj wynik jako', h('input', { placeholder: block.name === 'set' ? undefined : 'np. pliki', value: saveAs, onChange: (e) => setSaveAs(e.target.value) }))),
+      }), (block.name === 'set' || block.module !== 'logic') && h('label', null, block.name === 'set' ? 'Pod nazwą' : 'Zapamiętaj wynik jako', h('input', { placeholder: block.name === 'set' ? undefined : 'np. wynik', value: saveAs, onChange: (e) => setSaveAs(e.target.value) }))),
       h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: missing }, 'Dodaj'), h(Btn, { onClick: () => setBlock(null) }, 'Wróć')));
   }
 
@@ -257,6 +264,7 @@ function createMacroWindow(React, api) {
     const label = (f) => { const v = a[f.name] === undefined ? f.default : a[f.name]; const c = f.choices.find((x) => x.value === v); return f.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : c ? c.label : show(v).replace(/\n/g, ', '); };
     let text;
     if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
+    else if (step.block === 'read_file') text = show(a.path) + (a.lines ? `, linie ${show(a.lines)}` : '');
     else if (step.block === 'if') {
       const [left, how, right] = block.fields.map(label);
       text = /empty/.test(a.is || '') ? `${left} ${how}` : `${left} ${how} ${right || '(puste)'}`;
@@ -297,6 +305,7 @@ function createMacroWindow(React, api) {
     const label = state.state === 'inside' && frame ? `${frame.i} z ${frame.n}` : state.state === 'running' && state.progress ? state.progress : word;
     const title = step.title || (block ? block.title : step.block);
     const save = (args) => ctx.edit('change', { step: step.id, args });
+    const input = (f) => h(FieldInput, { key: f.name, field: f, value: step.args[f.name], onSave: (v) => save({ [f.name]: v }) });
     const hint = [...ctx.names, ...(loops ? ['i'] : []), ...(loops === 'each' ? ['item'] : [])];
     const cls = ['rpw-step', open && 'is-open', state.state && 'is-' + state.state, over && 'is-over'].filter(Boolean).join(' ');
     return h('div', null,
@@ -316,17 +325,18 @@ function createMacroWindow(React, api) {
         locked ? h('p', { className: 'rpw-soft' }, 'Ten krok właśnie działa, więc jest zablokowany dla Ciebie i dla modelu. Pozostałe możesz zmieniać.')
           : h(React.Fragment, null,
             h('div', { className: 'rpw-fields' },
-              block && block.fields.map((f) => h(FieldInput, { key: f.name, field: f, value: step.args[f.name], onSave: (v) => save({ [f.name]: v }) })),
+              block && block.fields.filter((f) => !f.advanced).map(input),
               h('label', null, 'Własna nazwa kroku', h(Draft, { value: step.title || '', placeholder: block && block.title, onSave: (v) => ctx.edit('change', { step: step.id, title: v }) })),
               block && !block.branches.length && !['break', 'log', 'wait'].includes(step.block) && h('label', null, 'Zapamiętaj wynik jako',
                 h(Draft, { value: step.save_as || '', placeholder: 'np. wynik', onSave: (v) => ctx.edit('change', { step: step.id, save_as: v }) }))),
+            block && block.fields.some((f) => f.advanced) && h('details', null, h('summary', null, 'Zaawansowane'), h('div', { className: 'rpw-fields', style: { marginTop: 8 } }, block.fields.filter((f) => f.advanced).map(input))),
             block && block.fields.length > 0 && hint.length > 0 && h('p', { className: 'rpw-soft' }, 'W polach możesz użyć: ' + hint.map((n) => `{${n}}`).join(' ')),
             h('div', { className: 'rpw-row' },
               h(Btn, { square: true, 'aria-label': 'Przesuń wyżej', title: 'Przesuń wyżej', disabled: !prev, onClick: () => ctx.edit('move', { step: step.id, before: prev.id }) }, h(Icon, { d: 'M8 13V3M4 7l4-4 4 4' })),
               h(Btn, { square: true, 'aria-label': 'Przesuń niżej', title: 'Przesuń niżej', disabled: !next, onClick: () => ctx.edit('move', { step: step.id, after: next.id }) }, h(Icon, { d: 'M8 3v10M4 9l4 4 4-4' })),
               h(Btn, { onClick: () => setAdding(!adding) }, 'Dodaj następny'),
               h(Btn, { danger: true, onClick: () => ctx.edit('remove', { step: step.id }) }, 'Usuń'))),
-        state.output !== undefined && state.output !== null && h('div', { className: 'rpw-out' }, show(state.output)),
+        state.output !== undefined && state.output !== null && h('div', { className: 'rpw-out' }, shorted(show(state.output))),
         state.image && h(StepImage, { macro: ctx.macro, step: step.id, stamp: state.image + state.seconds }))),
       adding && h('div', { style: { marginTop: 7 } }, h(AddBox, { blocks: ctx.blocks, where: 'Nowy klocek trafi zaraz za tym.',
         onAdd: (s) => ctx.edit('add', { step: s, after: step.id }), onClose: () => setAdding(false) })),
@@ -411,7 +421,7 @@ function createMacroWindow(React, api) {
       marks > 1 && h(Btn, { onClick: () => edit('accept', {}) }, 'Zostaw wszystkie zmiany modelu')),
       tab === 'model' ? h('pre', { className: 'rpw-out rpw-model' }, data.text) : h(Steps, { steps: macro.steps, ctx }),
       run && run.log.length > 0 && h('details', { open: true }, h('summary', null, 'Dziennik'),
-        h('div', { className: 'rpw-out', style: { marginTop: 6 } }, run.log.map((l) => l.text).join('\n'))),
+        h('div', { className: 'rpw-out', style: { marginTop: 6 } }, run.log.map((l) => shorted(l.text)).join('\n'))),
       h('div', { className: 'rpw-row' }, sure
         ? h(React.Fragment, null, h('span', null, 'Usunąć całe makro?'), h(Btn, { danger: true, onClick: remove }, 'Usuń'), h(Btn, { onClick: () => setSure(false) }, 'Zostaw'))
         : h(Btn, { danger: true, onClick: () => setSure(true) }, 'Usuń makro')));

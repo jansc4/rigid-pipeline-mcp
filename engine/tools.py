@@ -86,7 +86,7 @@ async def do(macro: str, block: str, args: dict[str, Any] | None = None, save_as
     out = await _ask("do", macro=macro, step=step, after=after)
     did = out["did"]
     if did["ok"]:
-        text = f"worked, saved as a step. result: {str(did['output'])[:2000]}\n{as_text(out['text'])}"
+        text = f"worked, saved as a step. result: {did['output']}\n{as_text(out['text'])}"
     else:
         text = f"did not work, so nothing was saved: {did['error']}"
     return _reply(text, did["image"])

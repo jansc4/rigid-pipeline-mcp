@@ -32,18 +32,19 @@ class Stopped(Exception):
 @dataclass(frozen=True)
 class Field:
     label: str
-    type: str = "text"              # text | number | choice | list | flag | folder
+    type: str = "text"              # text | number | choice | list | flag | folder | file
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
+    advanced: bool = False          # w oknie schowane pod „Zaawansowane”
 
 
 def text(label: str, default: str | None = None) -> Field:
     return Field(label, "text", default, default is None)
 
 
-def number(label: str, default: float | None = None) -> Field:
-    return Field(label, "number", default, default is None)
+def number(label: str, default: float | None = None, advanced: bool = False) -> Field:
+    return Field(label, "number", default, default is None, advanced=advanced)
 
 
 def items(label: str) -> Field:
@@ -56,6 +57,10 @@ def flag(label: str, default: bool = False) -> Field:
 
 def folder(label: str) -> Field:
     return Field(label, "folder")       # w oknie z przyciskiem wyboru
+
+
+def file(label: str) -> Field:
+    return Field(label, "file")
 
 
 def choice(label: str, choices: dict[str, str], default: str | None = None) -> Field:
@@ -77,7 +82,7 @@ class Block:
         return {
             "name": self.name, "title": self.title, "desc": self.desc, "module": self.module,
             "kind": self.kind, "branches": list(self.branches),
-            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required,
+            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced,
                         "choices": [{"value": v, "label": t} for v, t in f.choices]}
                        for n, f in self.fields.items()],
         }
