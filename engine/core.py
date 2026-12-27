@@ -536,6 +536,41 @@ class Engine:
                 self._save_run(run)
         return {"ok": True, "output": _short(output), "text": ctx.model_text, "saved": save, "image": ctx.image, "macro": x}
 
+    def try_step(self, ref: str, step) -> dict:
+        """Próba jednego kroku na pierwszym elemencie, bez zapisu i bez uruchamiania makra.
+        Wcześniejsze kroki, które tylko czytają, wykonuje po drodze; wyniki pozostałych
+        bierze z ostatniego uruchomienia."""
+        with self.lock:
+            x = copy.deepcopy(self._macro(ref))
+            sid = m.step_id(x, step)
+            if not self.blocks[m.find(x, sid)["block"]].can_try:
+                raise MacroError("this block can't be tried on its own; run the macro")
+            last = self.runs.get(x["id"]) or {"values": {}}
+            names = {**last["values"], **{p["name"]: p["value"] for p in x["params"]}}
+
+        def do(s: dict) -> tuple[Any, Context]:
+            block, ctx = self.blocks[s["block"]], Context()
+            return _plain(block.run(ctx, **self._arguments(block, s, names))), ctx
+
+        for target in [*reversed(m.ancestors(x, sid)), sid]:
+            steps, i, _ = m.locate(x["steps"], target)
+            for before in steps[:i]:
+                block = self.blocks.get(before["block"])
+                if before.get("save_as") and block and (block.can_try or block.name == "set"):
+                    names[before["save_as"]] = do(before)[0]
+            if target == sid:
+                break
+            loop = m.find(x, target)
+            if loop["block"] == "each":
+                items = self._arguments(self.blocks["each"], loop, names)["list"]
+                if not items:
+                    raise MacroError("the list is empty, so there is nothing to try")
+                names["item"] = items[0]
+            if loop["block"] in ("each", "repeat"):
+                names["i"] = 1
+        output, ctx = do(m.find(x, sid))
+        return {"output": _short(output, 3000), "view": ctx.window_text}
+
     # --- wykonanie --------------------------------------------------------
 
     def _launch(self, x: dict, run: dict) -> None:
@@ -762,7 +797,14 @@ def _as_text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
 
 
+_WORDS = {"yes": "yes", "tak": "yes", "true": "yes", "no": "no", "nie": "no", "false": "no"}
+
+
 def _same(a: Any, b: Any) -> bool:
+    """Bez względu na wielkość liter; tak, yes i true znaczą to samo."""
+    p, q = (_WORDS.get(_as_text(v).strip().casefold()) for v in (a, b))
+    if p and q:
+        return p == q
     x, y = _number(a), _number(b)
     return x == y if x is not None and y is not None else _as_text(a).strip().casefold() == _as_text(b).strip().casefold()
 

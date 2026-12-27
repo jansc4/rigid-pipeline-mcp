@@ -40,10 +40,11 @@ class NeedsConsent(Exception):
 @dataclass(frozen=True)
 class Field:
     label: str
-    type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters
+    type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
+    when: dict[str, list[str]] | None = None    # w oknie widoczne tylko przy tych wartościach innego pola
     advanced: bool = False          # w oknie schowane pod „Zaawansowane”
 
 
@@ -59,8 +60,12 @@ def number(label: str, default: float | None = None, advanced: bool = False) -> 
     return Field(label, "number", default, default is None, advanced=advanced)
 
 
-def items(label: str) -> Field:
-    return Field(label, "list")
+def items(label: str, optional: bool = False, when: dict[str, list[str]] | None = None) -> Field:
+    return Field(label, "list", [] if optional else None, not optional, when=when)
+
+
+def model(label: str) -> Field:
+    return Field(label, "model", "", False)     # w oknie lista modeli z LM Studio
 
 
 def flag(label: str, default: bool = False, advanced: bool = False) -> Field:
@@ -99,16 +104,17 @@ class Block:
     fields: dict[str, Field]
     run: Callable[..., Any] | None      # None: klocek logiczny, wykonuje go silnik
     module: str
-    kind: str = "action"                # kolor i ikona w oknie: action | wait | logic | ask | files
+    kind: str = "action"                # kolor i ikona w oknie: action | wait | logic | ask | files | model
     branches: tuple[str, ...] = ()      # listy kroków w środku: steps, else
+    can_try: bool = False               # tylko czyta, więc okno może go wypróbować bez uruchamiania makra
     group: str = ""                     # nagłówek na liście klocków
     outputs: dict[str, str] = field(default_factory=dict)   # pola wyniku do kliknięcia w oknie: nazwa -> etykieta
 
     def view(self) -> dict:
         return {
             "name": self.name, "title": self.title, "desc": self.desc, "module": self.module,
-            "kind": self.kind, "group": self.group, "outputs": self.outputs, "branches": list(self.branches),
-            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced,
+            "kind": self.kind, "can_try": self.can_try, "group": self.group, "outputs": self.outputs, "branches": list(self.branches),
+            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced, "when": f.when,
                         "choices": [{"value": v, "label": t} for v, t in f.choices]}
                        for n, f in self.fields.items()],
         }
@@ -121,14 +127,14 @@ class Module:
     blocks: list[Block] = field(default_factory=list)
 
     def add(self, name: str, title: str, desc: str, /, run=None, kind="action", branches=(), outputs=None,
-            **fields: Field) -> None:
+            can_try=False, **fields: Field) -> None:
         self.blocks.append(Block(name, title, desc, fields, run, self.name, kind, tuple(branches),
-                                 self.title, dict(outputs or {})))
+                                 can_try, self.title, dict(outputs or {})))
 
     def block(self, name: str, title: str, desc: str, /, kind: str = "action", outputs: dict[str, str] | None = None,
-              **fields: Field):
+              can_try: bool = False, **fields: Field):
         def register(fn):
-            self.add(name, title, desc, fn, kind, outputs=outputs, **fields)
+            self.add(name, title, desc, fn, kind, outputs=outputs, can_try=can_try, **fields)
             return fn
         return register
 

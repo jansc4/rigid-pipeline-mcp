@@ -133,6 +133,17 @@ class App:
             return {"blocks": [b.view() for b in e.blocks.values()]}
         if op == "folders":
             return folders(str(args.get("path") or ""), bool(args.get("files")))
+        if op == "try":
+            try:
+                return e.try_step(args.get("macro"), args.get("step"))
+            except Exception as problem:
+                raise MacroError(str(problem) or type(problem).__name__) from None
+        if op == "models":
+            from modules.llm import URL, Server
+            try:
+                return {"models": Server(Context(), args.get("url") or URL, 10).models()}
+            except ValueError as problem:
+                raise MacroError(str(problem)) from None
         if op == "chapters":
             return chapters(str(args.get("path") or ""))
         if op == "list":

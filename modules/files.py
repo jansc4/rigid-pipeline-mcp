@@ -16,7 +16,7 @@ MODULE = Module("files", "Pliki")
 
 
 @MODULE.block("find_files", "Znajdź pliki", "Finds files in a folder. Returns a list of full paths: give save_as, "
-              "then use it as the list of an each block. pattern: for example *.epub.", kind="files",
+              "then use it as the list of an each block. pattern: for example *.epub.", kind="files", can_try=True,
               folder=folder("Folder"), pattern=text("Wzorzec nazwy", "*"), recursive=flag("Szukaj też w podfolderach", True))
 def find_files(ctx, folder, pattern, recursive):
     root = Path(folder).expanduser()
@@ -33,7 +33,7 @@ def find_files(ctx, folder, pattern, recursive):
 
 @MODULE.block("read_file", "Czytaj plik", "Reads the text of a file: plain text, epub, pdf or docx. lines: empty for the "
               "whole file, or a range such as 10-50. You see only the beginning, but save_as keeps the full text for "
-              "later steps. chapters: only for an epub, numbers such as 1,3-5 from get_metadata.", kind="files",
+              "later steps. chapters: only for an epub, numbers such as 1,3-5 from get_metadata.", kind="files", can_try=True,
               path=file("Plik"), chapters=chapters("Rozdziały epuba, np. 1,3-5 (puste = wszystkie)"),
               lines=text("Linie, np. 10-50 (puste = cały plik)", ""),
               max_chars=number("Najwięcej znaków (0 = bez limitu)", 0, advanced=True))
@@ -127,7 +127,7 @@ def _unfinished_line(path: Path) -> bool:
 
 
 @MODULE.block("file_hash", "Suma kontrolna", "SHA1 of a file's contents. The same hash means the same contents, whatever "
-              "the name.", kind="files", path=file("Plik"))
+              "the name.", kind="files", can_try=True, path=file("Plik"))
 def file_hash(ctx, path):
     source = Path(path).expanduser()
     if not source.is_file():
@@ -306,7 +306,7 @@ BORING = {"node_modules", "bower_components", "venv", "Pods"}   # i wszystkie fo
 
 @MODULE.block("analyze_folder", "Przejrzyj folder", "A short summary of a folder: number of files, size and the most common "
               "types. The user sees the folder tree in the window. tree=true shows it to you too (with macro_do; "
-              "use save=false when you only want to look).", kind="files",
+              "use save=false when you only want to look).", kind="files", can_try=True,
               folder=folder("Folder"), tree=flag("Pokaż drzewo także modelowi"),
               depth=number("Głębokość drzewa", 3, advanced=True), per_folder=number("Najwięcej pozycji z jednego folderu", 25, advanced=True),
               skip=flag("Pomiń ukryte foldery i biblioteki programistów", True, advanced=True),
@@ -365,7 +365,7 @@ FIELDS = {"title": "tytuł", "author": "autor", "series": "seria", "year": "rok"
 @MODULE.block("get_metadata", "Dane pliku", "Title, author, series, year and more from an epub, audio, pdf or docx. The "
               "fields have the same names for every type and are empty when unknown, so with save_as=m a name can be "
               "built as {m.author} - {m.title}{m.ext}. For an epub also the numbered list of chapters for read_file.",
-              kind="files", path=file("Plik"), outputs=FIELDS)
+              kind="files", can_try=True, path=file("Plik"), outputs=FIELDS)
 def get_metadata(ctx, path):
     source = Path(path).expanduser()
     if not source.is_file():
