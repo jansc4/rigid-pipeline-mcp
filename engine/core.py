@@ -680,7 +680,7 @@ class Engine:
                 self._touch()
             return {"ok": False, "macro": x, "shot": None, "image": None,
                     "error": f"{e}. A question with a button is now in the macro window (macro_window gives its address). "
-                             "Tell the user, then call this again with the same arguments"}
+                             "Tell the user, call macro_show with wait_seconds=60, and once it is allowed repeat this call with the same arguments"}
         except Exception as e:
             error = _message(e)
         with self.lock:

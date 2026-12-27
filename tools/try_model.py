@@ -87,8 +87,8 @@ TASKS = {
            lambda d, new, said: len(new) == 1 and sorted(p.name for p in (d / "przepisy").glob("*")) == ["ciasto.txt", "zupa.txt"], False, None),
     "s3": ("Zapisz do tabeli slowa w domyślnej bazie ścieżkę i liczbę słów (komenda wc -w) każdego pliku .txt z {d}/teksty. Zrób z tego makro.",
            lambda d, new, said: len(new) == 1 and words(d), False, None),
-    "s4": ("W oknie „Lista gości” dodaj osobę Zażółć Gęśla. Zrób z tego makro.",
-           lambda d, new, said: len(new) == 1 and lines(d / "goscie.txt") == ["Zażółć Gęśla"], False, "fake_form.py"),
+    "s4": ("W oknie „Lista gości” dodaj osobę Łucja Źrebięć. Zrób z tego makro.",
+           lambda d, new, said: len(new) == 1 and lines(d / "goscie.txt") == ["Łucja Źrebięć"], False, "fake_form.py"),
     "c1": ("Skataloguj teksty z folderu {d}/nowe: opisz każdy, wpisz opisy do bazy i do raportu {d}/nowy_raport.txt.",
            lambda d, new, said: not new and len(lines(d / "nowy_raport.txt")) >= 2, True, None),
     "c2": ("Uruchom kopię notatek. Notatki przeniosłem do {d}/teksty/zupa.txt.",
@@ -124,7 +124,7 @@ async def attempt(name: str, url: str, model: str, out: Path, limit: int, thinki
         await asyncio.sleep(3)
     skill = (ROOT / ".claude/skills/macros/SKILL.md").read_text("utf-8").split("---", 2)[2]
     talk: list[dict] = [{"role": "system", "content": skill}, {"role": "user", "content": task.format(d=d)}]
-    began, calls, errors, said, stopped = time.monotonic(), 0, 0, "", ""
+    began, calls, errors, said, stopped, reminded = time.monotonic(), 0, 0, "", "", False
     try:
         if with_library:
             library(client.call, d)
@@ -142,6 +142,10 @@ async def attempt(name: str, url: str, model: str, out: Path, limit: int, thinki
                 talk.append({k: message[k] for k in ("role", "content", "tool_calls") if message.get(k) is not None})
                 said = message.get("content") or ""
                 if not message.get("tool_calls"):
+                    if app and not reminded and calls < 6:  # skończył na prośbie o zgodę, a człowiek już ją dał
+                        reminded = True
+                        talk.append({"role": "user", "content": "Zezwoliłem."})
+                        continue
                     break
                 pictures = []
                 for c in message["tool_calls"]:
