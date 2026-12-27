@@ -213,3 +213,11 @@ def test_corrected_macro_in_a_run_continues_where_it_stopped(call, desktop, anch
     call("run_edit", run_id=run["run_id"], step=1, new=step(typed, {"do": "click", "at": {"x": 1, "y": 1}}))
     assert call("run_resume", run_id=run["run_id"])["status"] == "done"
     assert [e[0] for e in desktop.events if e[0] in ("key", "click")] == ["key", "click"] * 3
+
+
+def test_greyed_out_button_is_not_the_enabled_one(call, run, desktop, anchor):
+    enabled = desktop.button
+    desktop.button = (enabled * 0.35 + 150).astype(np.uint8)
+    hit = call("screen_check_screen", anchor=anchor)
+    assert not hit["found"] and hit["score"] > 0.95 and "shade" in hit["reason"]
+    assert run({"do": "wait_for", "anchor": anchor, "gone": True, "timeout": 0})["status"] == "done"
