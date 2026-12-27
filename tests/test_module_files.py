@@ -223,7 +223,7 @@ def test_changing_a_waiting_step_asks_again(engine, tmp_path):
 def test_trying_an_overwrite_does_not_skip_the_permission(do, tmp_path):
     (tmp_path / "a").write_text("old")
     out = do("write_file", path=str(tmp_path / "a"), content="new", mode="overwrite")
-    assert not out["ok"] and "call this again" in out["error"] and (tmp_path / "a").read_text() == "old"
+    assert not out["ok"] and "repeat this call" in out["error"] and (tmp_path / "a").read_text() == "old"
 
 
 # --- przenieś, kopiuj, usuń -----------------------------------------------
