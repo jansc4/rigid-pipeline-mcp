@@ -77,6 +77,20 @@ macro_do(macro="Kokoro", block="wait_for", args={"until": "enabled", "at": 7, "t
 
 A photo that is different every time: `"at": {"place": [50, 50]}` clicks a fixed place, in percent of the window.
 
+Stop a loop over tabs when the author changes: `pattern` before the loop remembers how the
+name looks, `recognize` inside it answers yes, no or not_visible, and `if` with `break` ends
+the loop. `at` is a frame tightly around the name, `beside` a button that looks the same on
+every page. Keep a limit in `repeat`: after the last tab the browser goes back to the first.
+
+```python
+macro_do(macro="Photos", block="pattern", args={"at": {"x": 120, "y": 246, "w": 90, "h": 18}, "beside": 7}, save_as="author")
+macro_add(macro="Photos", block="repeat", args={"times": 50})
+macro_add(macro="Photos", inside=3, block="recognize", args={"pattern": "{author}"}, save_as="same")
+macro_add(macro="Photos", inside=3, block="if", args={"left": "{same}", "is": "not_equals", "right": "yes"})
+macro_add(macro="Photos", inside=5, block="break")
+macro_add(macro="Photos", inside=3, block="key", args={"keys": "ctrl+pagedown"})
+```
+
 Two windows of one browser both fit `Opera`. Give the whole title of the right one. If the
 macro will run again, ask the user to pick the window in the macro window: titles change
 with every tab, a picked window stays.

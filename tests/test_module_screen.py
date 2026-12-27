@@ -11,6 +11,7 @@ from engine.blocks import Context
 from engine.core import Engine
 from engine.macros import MacroError
 from modules import _desk as desk
+from modules import _picture as pic
 from modules import llm, screen
 
 
@@ -437,3 +438,93 @@ def test_click_at_a_fixed_place(engine, do, pc):
     assert "can recognise" in do("wait_for", at={"place": [50, 50]})["error"]
     engine.op_add("user", "w", {"block": "click", "args": {"at": {"shot": shot, "x": 60, "y": 52}}})
     assert engine.macros["w"]["steps"][-1]["args"]["at"]["was"] == [15.0, 17.3]
+
+
+# --- wzorzec i rozpoznawanie ---
+
+def label(text, scale=0.6):
+    """Napis na gładkim tle z sąsiednimi słowami po obu stronach."""
+    image = np.full((40, 420, 3), 30, np.uint8)
+    cv2.putText(image, text, (120, 26), cv2.FONT_HERSHEY_SIMPLEX, scale, (220, 220, 220), 1, cv2.LINE_AA)
+    return image
+
+
+@pytest.mark.parametrize("name, other", [("anna", "anna_k"), ("anna_k", "anna"), ("anna", "hanna"), ("fox_88", "fox_86"), ("kira", "klra"),
+                                         ("rn_fox", "m_fox"), ("silverwolf", "silverwo1f"), ("artist0", "artist8")])
+def test_similar_names_are_told_apart(name, other):
+    (x, y, w, h), margin = pic.whole_word(label(name), [122, 12, 20, 16])       # ramka nie musi objąć całego napisu
+    wanted = label(name)[y:y + h, x:x + w]
+    blue = (30 + (label(name) - 30.0) / 190 * np.float32([170, 90, 10])).round().astype(np.uint8)       # odwiedzony link
+    assert pic.same_look(label(name), wanted, margin) >= 95 and pic.same_look(blue, wanted, margin) >= pic.SAME_LOOK
+    assert pic.same_look(label(other), wanted, margin) < pic.SAME_LOOK
+
+
+@pytest.fixture
+def tabs(pc):
+    """Karty z autorem obok stałego przycisku „a”; Ctrl+Page Down zmienia kartę, kółko przesuwa stronę."""
+    pc.names, pc.tab, pc.down, pc.hidden = ["anna", "anna", "anna_k", "anna"], 0, 0, 0
+    plain = pc.grab
+
+    def grab():
+        image = plain()
+        if pc.down >= pc.hidden:
+            cv2.putText(image, pc.names[pc.tab], (140, 78), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 20, 20), 1, cv2.LINE_AA)
+        else:
+            image[60:84, 60:120] = 240
+        image[200:260, 100:104 + 8 * pc.down] = 90      # widać, że strona się przesuwa
+        return image
+
+    def scroll(clicks):
+        pc.events.append(("scroll", clicks))
+        pc.down = max(0, min(6, pc.down + clicks))
+    pc.scroll = scroll
+    pc.on["ctrl+pagedown"] = lambda: setattr(pc, "tab", (pc.tab + 1) % len(pc.names))
+    return grab
+
+
+def frame(shot):
+    return {"shot": shot, "x": 118, "y": 40, "w": 30, "h": 22}      # na „anna”, bez końca słowa
+
+
+@pytest.mark.parametrize("beside", [True, False])
+def test_loop_over_tabs_ends_with_the_author(engine, do, pc, tabs, monkeypatch, beside):
+    monkeypatch.setattr(pic, "grab", tabs)
+    shot = do("window", name="opera")["shot"]
+    extra = {"beside": {"shot": shot, "x": 60, "y": 52}} if beside else {}
+    assert do("pattern", at=frame(shot), **extra)["output"]["pattern"].endswith(".png")
+    engine.op_add("user", "w", {"block": "repeat", "args": {"times": 9}, "steps": [
+        {"block": "recognize", "args": {"pattern": "{wzorzec}", "timeout": 0.3}, "save_as": "same"},
+        {"block": "if", "args": {"left": "{same}", "is": "not_equals", "right": "yes"}, "steps": [{"block": "break"}]},
+        {"block": "log", "args": {"text": "karta {i}"}}, {"block": "key", "args": {"keys": "ctrl+pagedown"}}]})
+    out = run(engine, 40)
+    assert not out["error"]
+    assert out["status"] == "done" and [line["text"] for line in out["log"]] == ["karta 1", "karta 2"] and pc.tab == 2
+    assert out["values"]["same"] == "no"
+
+
+def test_name_below_the_fold_is_scrolled_to_and_back(engine, do, pc, tabs, monkeypatch):
+    monkeypatch.setattr(pic, "grab", tabs)
+    shot = do("window", name="opera")["shot"]
+    do("pattern", at=frame(shot), beside={"shot": shot, "x": 60, "y": 52})
+    pc.hidden = 2
+    look = {"pattern": "{wzorzec}", "timeout": 0.2}
+    assert do("recognize", **look)["output"] == "not_visible"
+    assert do("recognize", **look, scroll=4)["output"] == "yes" and pc.down == 0
+    pc.tab = 2
+    assert do("recognize", **look, scroll=4)["output"] == "no" and pc.down == 0
+    pc.hidden = 99
+    assert do("recognize", **look, scroll=9)["output"] == "not_visible" and pc.down == 0
+
+
+def test_marked_pattern_and_wrong_settings(engine, do, pc, tabs, monkeypatch):
+    monkeypatch.setattr(pic, "grab", tabs)
+    shot = do("window", name="opera")["shot"]
+    pc.tab = 2                              # wzorzec z ramki, a nie z tego, co jest teraz
+    do("pattern", at=frame(shot), source="marked")
+    assert do("recognize", pattern="{wzorzec}", timeout=0.2)["output"] == "no"
+    pc.tab = 0
+    assert do("recognize", pattern="{wzorzec}", timeout=0.2)["output"] == "yes"
+    with pytest.raises(MacroError, match="nothing in this frame"):
+        do("pattern", at={"shot": shot, "x": 300, "y": 220, "w": 40, "h": 20})
+    with pytest.raises(MacroError, match="result of a pattern block"):
+        do("recognize", pattern="anna")

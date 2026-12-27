@@ -267,6 +267,51 @@ def pin(home: str, given, last: str | None) -> dict:
     return {k: v for k, v in out.items() if v}
 
 
+def pin_patch(home: str, given, last: str | None) -> dict:
+    """Ramka na zrzucie -> wycinek do wzorca razem z całym oknem, żeby było wiadomo, gdzie leżał."""
+    if isinstance(given, dict) and "anchor" in given:
+        for name in (given["anchor"], given["page"]):
+            anchor_file(home, name)
+        return {k: given[k] for k in ("anchor", "page", "box")}
+    framed = isinstance(given, dict) and {"x", "y", "w", "h"} <= set(given)
+    number = int(given) if str(given).strip().isdigit() else None
+    if number is None and not framed:
+        raise ValueError(f"give a red number from the last picture or a frame {{x, y, w, h}} in it, got {str(given)[:60]!r}")
+    shot = given.get("shot", last) if framed else last
+    if not shot:
+        raise ValueError("there is no picture yet; macro_do the window block first, it returns one with numbers")
+    source = shot_file(home, shot)
+    image, info = pic.load(str(source)), json.loads(source.with_suffix(".json").read_text())
+    if framed:
+        scale = 1 if given.get("shot") else _scale(image.shape[1])
+        x, y, w, h = (round(float(given[k]) * scale) for k in "xywh")
+        x0, y0 = max(0, x), max(0, y)
+        box = [x0, y0, min(image.shape[1], x + w) - x0, min(image.shape[0], y + h) - y0]
+    elif 1 <= number <= len(info["elements"]):
+        box = info["elements"][number - 1]
+    else:
+        raise ValueError(f"no element {number}; the last picture has {len(info['elements'])}")
+    if min(box[2:]) < 6:
+        raise ValueError("this frame is too small; draw it around the whole text")
+    wx, wy, ww, wh = info["window"]         # przy otwartym menu zrzut jest szerszy niż okno
+    left, top = wx - info["region"][0], wy - info["region"][1]
+    page, box = pic.crop(image, [left, top, ww, wh])[0], [box[0] - left, box[1] - top, box[2], box[3]]
+    if box[0] < 0 or box[1] < 0 or box[0] + box[2] > ww or box[1] + box[3] > wh:
+        raise ValueError("the frame must be inside the window")
+    if (word := pic.whole_word(page, box)) is None:
+        raise ValueError("there is nothing in this frame")
+    return {"anchor": keep(home, pic.crop(page, word[0])[0]), "page": keep(home, page), "box": box}
+
+
+def keep(home: str, piece) -> str:
+    """Zapisuje obraz obok kotwic i zwraca jego nazwę."""
+    folder = Path(home) / "anchors"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    name = f"{hashlib.sha256(piece.tobytes() + str(piece.shape).encode()).hexdigest()[:16]}.png"
+    pic.save(piece, folder / name)
+    return name
+
+
 def _beside(home: str, image, field: list[int], small: list[list[int]]) -> tuple[str, dict] | None:
     """Treść pola się zmienia, więc kotwicą jest najbliższy element obok, a pole wyznacza odległość od niego."""
     x, y, w, h = field

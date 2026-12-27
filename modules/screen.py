@@ -13,7 +13,7 @@ from pathlib import Path
 
 import cv2
 
-from engine.blocks import (Gives, Module, NeedsSpot, NeedsWindow, choice, flag, items, long_text, model, new_file, number, spot, text,
+from engine.blocks import (Gives, Module, NeedsSpot, NeedsWindow, choice, flag, items, long_text, model, new_file, number, patch, pattern, spot, text,
                            window)
 from modules import _desk as desk
 from modules import _picture as pic
@@ -251,6 +251,95 @@ def wait_for(ctx, until, at, timeout):
     _finish(ctx, settle=False)
 
 
+@MODULE.block("pattern", "Wzorzec", "Remembers how a place looks, e.g. the author's name, for recognize blocks later. at: a frame "
+              "{x, y, w, h} on the last picture (or a red number) tightly around the text. source=now: takes what is there when "
+              "the macro gets here, so it works for any author; marked: always the text you framed. beside: an element that looks "
+              "the same on every page, such as a button near the name; the place is then found by it. Before a loop the "
+              "pattern stays the same, inside it is new every round.",
+              gives=Gives("wzorzec", "pattern", "wygląd nazwy autora"), kind="screen",
+              at=patch("Co zapamiętać"),
+              source=choice("Skąd", {"now": "z ekranu, w trakcie makra", "marked": "z ramki, zawsze to samo"}, "now"),
+              beside=spot("Stały element obok, taki sam na każdej stronie", optional=True),
+              timeout=number(WAIT, 5, advanced=True))
+def make_pattern(ctx, at, source, beside, timeout):
+    home = ctx.settings["home"]
+    page, box = pic.load(str(desk.anchor_file(home, at["page"]))), at["box"]
+    if beside and "place" in beside:
+        raise ValueError("beside needs an element it can recognise, not a fixed place")
+    away = None
+    if beside:
+        there = pic.locate(page, str(desk.anchor_file(home, beside["anchor"])))
+        if not there["found"]:
+            raise ValueError("the element beside is not on the picture with the frame; mark both on the same view")
+        away = [box[0] - there["box"][0], box[1] - there["box"][1]]
+    if source == "now":
+        _ask_for_hands(ctx)
+        _to_front(ctx)
+        _calm(ctx)
+        if beside:
+            _find(ctx, "beside", beside, timeout)
+        image = pic.grab()
+        wx, wy, ww, wh = desk.clip(desk.area(ctx.shared), image)
+        page = pic.crop(image, [wx, wy, ww, wh])[0]
+        if beside:
+            hit = desk.look(home, ctx.shared, beside, image)
+            if not hit["found"]:
+                raise ValueError("the element beside is no longer visible")
+            box = [hit["box"][0] - wx + away[0], hit["box"][1] - wy + away[1], *box[2:]]
+        if box[0] < 0 or box[1] < 0 or box[0] + box[2] > ww or box[1] + box[3] > wh:
+            raise ValueError("the place to remember is outside the window; scroll first")
+    word = pic.whole_word(page, box)
+    if word is None:
+        raise ValueError("there is nothing to remember in this place")
+    (x, y, w, h), margin = word
+    name = desk.keep(home, page[y:y + h, x:x + w])
+    _finish(ctx, park=False)
+    return {"pattern": name, "margin": margin, "beside": beside or None,
+            "away": [away[0] + x - box[0], away[1] + y - box[1]] if beside else None}
+
+
+@MODULE.block("recognize", "Rozpoznaj", "Checks whether the window shows the same thing as a pattern, without a model. Returns yes, "
+              "no, or not_visible when the pattern has beside and that element is not on the screen. Without beside it looks in "
+              "the whole window and can't tell another author from a name that is not visible. Never stops the macro: use "
+              "if with it, e.g. not_equals yes and break inside.",
+              gives=Gives("rozpoznane", "text", "yes"), kind="screen",
+              pattern=pattern("Wzorzec, np. {wzorzec}"),
+              scroll=number("Ile razy najwyżej przewinąć w dół, gdy nie widać (potem wraca)", 0),
+              timeout=number("Ile sekund czekać, aż się pojawi", 3, advanced=True),
+              similarity=number("Od ilu procent uznać za to samo", pic.SAME_LOOK, advanced=True))
+def recognize(ctx, pattern, scroll, timeout, similarity):
+    home, beside = ctx.settings["home"], pattern.get("beside")
+    wanted = pic.load(str(desk.anchor_file(home, pattern["pattern"])))
+    _ask_for_hands(ctx)
+    _to_front(ctx)
+    _park(ctx)
+    scrolled, best = 0, 0
+    while True:
+        _calm(ctx)                          # zaraz po zmianie karty widać jeszcze poprzednią
+        started, answer = time.monotonic(), None
+        while True:
+            image = pic.grab()
+            region = desk.clip(desk.area(ctx.shared), image)
+            if beside:
+                region = _near(home, ctx.shared, pattern, wanted, region, image)
+            alike = pic.same_look(pic.crop(image, region)[0], wanted, pattern["margin"]) if region else 0
+            best = max(best, alike)
+            answer = "yes" if alike >= similarity else "no" if region else "not_visible"
+            if answer == "yes" or time.monotonic() - started >= (min(timeout, 1) if beside and region else timeout):
+                break
+            ctx.sleep(0.3)
+        if answer == "yes" or beside and region or scrolled >= scroll or not _wheel(ctx, 1):
+            break
+        scrolled += 1
+    if scrolled:
+        _wheel(ctx, -scrolled)
+    ctx.show({"yes": "To samo", "no": "Co innego", "not_visible": "Nie widać elementu obok"}[answer] +
+             ("." if answer == "not_visible" else f", podobieństwo {best}%."))
+    ctx.tell(f"similarity {best}%")
+    _finish(ctx, park=False)
+    return answer
+
+
 @MODULE.block("ask_image", "Zapytaj o obraz", "The local model looks at the window and answers a question about it. Good for "
               "checking a result inside a macro. answer works like in local_model.",
               gives=Gives("odpowiedz", "text", "yes"),
@@ -267,6 +356,49 @@ def ask_image(ctx, prompt, answer, options, model, thinking, timeout, url):
     ctx.shot = desk.take(ctx.settings["home"], ctx.shared)
     picture = _small(pic.load(str(desk.shot_file(ctx.settings["home"], ctx.shot))))
     return question(ctx, prompt, answer, options, model, thinking, timeout, url, [picture])
+
+
+# --- wzorce ---------------------------------------------------------------
+
+def _near(home: str, shared: dict, pattern: dict, wanted, window: list[int], image) -> list[int] | None:
+    """Miejsce obok stałego elementu, w którym ma być wzorzec. None: nie widać go w całości."""
+    hit = desk.look(home, shared, pattern["beside"], image)
+    if not hit["found"]:
+        return None
+    x, y = hit["box"][0] + pattern["away"][0], hit["box"][1] + pattern["away"][1]
+    h, w = wanted.shape[:2]
+    wx, wy, ww, wh = window
+    if y < wy or y + h > wy + wh or x < wx or x + w > wx + ww:
+        return None
+    x0, y0 = max(wx, x - 40), max(wy, y - 6)
+    return [x0, y0, min(wx + ww, x + w + 40) - x0, min(wy + wh, y + h + 6) - y0]
+
+
+def _calm(ctx, longest: float = 3) -> None:
+    """Czeka, aż obraz okna się uspokoi, najwyżej kilka sekund."""
+    before, end = None, time.monotonic() + longest
+    ctx.sleep(0.3)
+    while time.monotonic() < end:
+        image = pic.grab()
+        now = pic.crop(image, desk.clip(desk.area(ctx.shared), image))[0]
+        if before is not None and before.shape == now.shape and (cv2.absdiff(before, now).max(axis=2) > 12).mean() < 0.002:
+            return
+        before = now
+        ctx.sleep(0.2)
+
+
+def _wheel(ctx, turns: int) -> bool:
+    """Kółko nad środkiem okna. Zwraca, czy coś się przesunęło."""
+    image = pic.grab()
+    x, y, w, h = region = desk.clip(desk.area(ctx.shared), image)
+    with _hands(ctx) as device:
+        device.move(x + w // 2, y + h // 2)
+        ctx.sleep(0.05)
+        device.scroll(turns)
+    _calm(ctx)
+    _park(ctx)
+    now = pic.grab()
+    return bool((cv2.absdiff(pic.crop(image, region)[0], pic.crop(now, region)[0]).max(axis=2) > 12).mean() > 0.002)
 
 
 # --- wspólne --------------------------------------------------------------

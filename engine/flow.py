@@ -13,17 +13,17 @@ from engine.blocks import Block
 
 # rodzaj wyniku -> nazwa dla modelu; polskie nazwy ma okno
 KINDS = {"text": "text", "number": "a number", "file": "a path", "files": "a list of paths", "list": "a list",
-         "rows": "a list of records", "record": "a record", "any": "anything"}
+         "rows": "a list of records", "record": "a record", "pattern": "a pattern", "any": "anything"}
 # typ pola -> rodzaje, które przyjmie jako całe {nazwa}; pola spoza listy to tekst i przyjmą wszystko
 FITS = {"number": ("number", "text"), "list": ("list", "files", "rows", "text", "file", "record"), "files": ("files", "file", "list", "text"),
         "folder": ("file", "text"), "file": ("file", "text"), "new_file": ("file", "text"), "flag": ("text",), "choice": ("text",),
         "chapters": ("text", "number"), "database": ("file", "text"), "table": ("text",), "new_table": ("text",), "model": ("text",),
-        "window": ("text",)}
+        "window": ("text",), "pattern": ("pattern",)}
 # które z nich pokazać w oknie na górze
 BEST = {"number": ("number",), "list": ("files", "list", "rows"), "files": ("files", "file"), "folder": ("file",), "file": ("file",),
-        "new_file": ("file",), "text": ("text", "number"), "long": ("text",), "database": ("file",)}
+        "new_file": ("file",), "text": ("text", "number"), "long": ("text",), "database": ("file",), "pattern": ("pattern",)}
 NEEDS = {"number": "a number", "list": "a list", "files": "a list of paths", "folder": "a path", "file": "a path", "new_file": "a path",
-         "database": "a path", "chapters": "chapter numbers"}
+         "database": "a path", "chapters": "chapter numbers", "pattern": "a pattern"}
 
 
 @dataclass(frozen=True)

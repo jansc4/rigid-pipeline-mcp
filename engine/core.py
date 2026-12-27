@@ -196,10 +196,10 @@ class Engine:
         if isinstance(step.get("args"), dict):
             out["args"] = dict(step["args"])
             for name, value in step["args"].items():
-                if name in block.fields and block.fields[name].type == "spot" and value not in (None, ""):
-                    from modules._desk import pin
+                if name in block.fields and block.fields[name].type in ("spot", "patch") and value not in (None, ""):
+                    from modules._desk import pin, pin_patch
                     try:
-                        out["args"][name] = pin(str(self.folder), value, self.last_shot)
+                        out["args"][name] = (pin if block.fields[name].type == "spot" else pin_patch)(str(self.folder), value, self.last_shot)
                     except ValueError as e:
                         raise MacroError(f"{name}: {e}") from None
         for branch in ("steps", "else"):

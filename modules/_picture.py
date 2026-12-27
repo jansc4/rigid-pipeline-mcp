@@ -104,6 +104,86 @@ def locate(screen: np.ndarray, anchor: str | list[str], region=None,
     return best
 
 
+# --- porównywanie krótkich napisów ----------------------------------------
+# Dwa nicki tą samą czcionką pasują do siebie w ponad 90%, więc liczy się najgorsze
+# miejsce, a nie średnia, a obok napisu nie może być dalszego ciągu słowa.
+
+SAME_LOOK = 84          # od tylu procent wygląd jest ten sam; litery różniące się kreską mają do 81
+
+
+def _ink(image: np.ndarray) -> np.ndarray:
+    """Jak bardzo piksel różni się od tła (najczęstszego koloru)."""
+    back = np.median(image[::2, ::2].reshape(-1, 3), axis=0)
+    return np.abs(image.astype(np.float32) - back.astype(np.float32)).max(axis=2)
+
+
+def _level(image: np.ndarray) -> np.ndarray:
+    """Tusz od 0 do 1, więc odwiedzony link w innym kolorze to nadal ten sam napis."""
+    ink = _ink(image)
+    return ink / max(float(np.percentile(ink, 99.5)), 30)
+
+
+def _soft(image: np.ndarray) -> np.ndarray:
+    """Zaciera ułamki piksela w poziomie, od których zależy wygładzanie liter."""
+    return cv2.filter2D(image, -1, np.float32([[1, 2, 1]]) / 4, borderType=cv2.BORDER_REPLICATE)
+
+
+def whole_word(image: np.ndarray, box: list[int]) -> tuple[list[int], int] | None:
+    """Ramka dociągnięta do całego napisu i szerokość pustego marginesu wokół niego.
+    Zdjęcie albo ikona zostaje w swojej ramce (margines 0). None: nic tu nie ma."""
+    height, width = image.shape[:2]
+    x, y, w, h = box
+    ink = _ink(image[y:y + h, max(0, x - 12 * h):x + w + 12 * h])
+    left = x - max(0, x - 12 * h)
+    inside = ink[:, left:left + w]
+    if inside.max() < 30:
+        return None
+    dark = ink > inside.max() * 0.25
+    if dark[:, left:left + w].mean() > 0.5:
+        return list(box), 0
+    rows = np.flatnonzero(dark[:, left:left + w].any(axis=1))
+    tall = int(rows[-1] - rows[0] + 1)
+    gap = max(3, round(tall * 0.3))         # mniej niż spacja, więcej niż odstęp między literami
+    columns = dark.any(axis=0)
+    hit = np.flatnonzero(columns[left:left + w]) + left
+    first, last = int(hit[0]), int(hit[-1])
+    while len(more := np.flatnonzero(columns[max(0, first - gap):first])):
+        first = max(0, first - gap) + int(more[0])
+    while len(more := np.flatnonzero(columns[last + 1:last + 1 + gap])):
+        last += 1 + int(more[-1])
+    if first == 0 or last == len(columns) - 1:
+        return list(box), 0                 # nie ma końca, więc to nie napis na gładkim tle
+    first, last, around = first + x - left, last + x - left, max(4, round(tall * 0.4))
+    x0, y0 = max(0, first - gap), max(0, y + int(rows[0]) - around)
+    return [x0, y0, min(width, last + 1 + gap) - x0, min(height, y + int(rows[-1]) + 1 + around) - y0], gap
+
+
+def same_look(area: np.ndarray, wanted: np.ndarray, margin: int = 0) -> int:
+    """Na ile procent najlepsze miejsce w area wygląda jak wanted."""
+    h, w = wanted.shape[:2]
+    area = cv2.copyMakeBorder(area, 3, 3, 3, 3, cv2.BORDER_REPLICATE)
+    if area.shape[0] < h or area.shape[1] < w:
+        return 0
+    level = _level(wanted)
+    scores = np.nan_to_num(cv2.matchTemplate(_ink(area), level, cv2.TM_CCOEFF_NORMED))
+    level, best = _soft(level), 0.0
+    for _ in range(4):
+        _, near, _, (px, py) = cv2.minMaxLoc(scores)
+        if near < 0.5:
+            break
+        scores[max(0, py - 3):py + 4, max(0, px - 3):px + 4] = -1
+        now = _level(area[py:py + h, px:px + w])
+        if margin and max(now[:, :margin - 1].max(), now[:, w - margin + 1:].max()) > 0.3:
+            continue                        # słowo ciągnie się dalej: „anna” w „anna_k”
+        now = _soft(now)
+        for shift in np.arange(-0.8, 0.81, 0.2):
+            move = np.float32([[1, 0, shift], [0, 1, 0]])
+            for a, b in ((now, level), (level, now)):
+                moved = cv2.warpAffine(a, move, (w, h), borderMode=cv2.BORDER_REPLICATE)
+                best = max(best, 1 - float(cv2.blur(np.abs(moved - b), (3, 3)).max()))
+    return round(100 * best)
+
+
 def elements(image: np.ndarray) -> list[list[int]]:
     """Kandydaci na kotwice (ikony, napisy, przyciski) jako [x, y, w, h],
     od góry do dołu. Sama geometria: krawędzie sklejone w plamy."""

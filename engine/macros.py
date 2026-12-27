@@ -279,6 +279,10 @@ def convert(name: str, field, value: Any) -> Any:
         return known[str(value).strip().lower()]
     if field.type == "spot" and value not in (None, "") and not (isinstance(value, dict) and {"anchor", "place"} & set(value)):
         raise MacroError(f"{name} must point at an element of the last picture, got {str(value)[:60]!r}")
+    if field.type == "patch" and not (isinstance(value, dict) and "anchor" in value):
+        raise MacroError(f"{name} must be a frame on the last picture, got {str(value)[:60]!r}")
+    if field.type == "pattern" and not (isinstance(value, dict) and "pattern" in value):
+        raise MacroError(f"{name} must be the result of a pattern block, such as {{wzorzec}}, got {str(value)[:60]!r}")
     if field.type == "window" and not (isinstance(value, str) or isinstance(value, dict) and isinstance(value.get("name"), str)):
         raise MacroError(f"{name} must be a part of the window's title, got {str(value)[:60]!r}")
     if field.type in LINES and isinstance(value, str):

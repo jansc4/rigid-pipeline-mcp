@@ -110,6 +110,7 @@ function createMacroWindow(React, api) {
 .rpw-look[disabled] { cursor: progress; opacity: .55; }
 .rpw .rpw-look img { width: 100%; border-radius: 6px; }
 .rpw-look i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid var(--red); pointer-events: none; }
+.rpw-frame { position: absolute; border: 2px solid var(--red); pointer-events: none; }
 .rpw .rpw-anchor { max-height: 46px; max-width: 220px; width: auto; border-radius: 6px; }
 .rpw-io { font-size: 13px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; overflow-wrap: anywhere; }
 .rpw-io dt { color: var(--soft); } .rpw-io dd { margin: 0; }
@@ -139,6 +140,13 @@ function createMacroWindow(React, api) {
     [/^\{(.*?)\} is (.*?); use an each block.*/s, (a, b) => `{${a}} to ${kindPl(b)}. Użyj klocka „Dla każdego”, a w nim {item}.`],
     [/^\{(.*?)\} has no field '(.*?)'; it has: (.*)/s, (a, b, c) => `{${a}} nie ma pola „${b}”. Ma: ${c}.`],
     [/^can't find the element: (.*)/s, (a) => `Nie widzę tego elementu${/shade/.test(a) ? ' w takim samym kolorze, może jest wyszarzony' : /ambiguous/.test(a) ? ', bo dwa miejsca wyglądają tak samo' : ''}. Kliknij go na obrazie, a makro ruszy dalej.`],
+    [/^beside needs an element.*/, () => 'Element obok musi być obrazem, a nie stałym miejscem.'],
+    [/^the element beside is not on the picture.*/, () => 'Na obrazie z ramką nie ma elementu obok. Zaznacz oba na tym samym widoku strony.'],
+    [/^the place to remember is outside.*/, () => 'Miejsce do zapamiętania jest poza oknem. Najpierw przewiń stronę.'],
+    [/^there is nothing (in this frame|to remember).*/, () => 'W tym miejscu nic nie ma. Zaznacz ramką napis.'],
+    [/^this frame is too small.*/, () => 'Ramka jest za mała. Przeciągnij ją wokół całego napisu.'],
+    [/^the frame must be inside.*/, () => 'Ramka musi być wewnątrz okna.'],
+    [/^\w+ must be the result of a pattern.*/, () => 'Wpisz tu wynik klocka „Wzorzec”, na przykład {wzorzec}.'],
     [/^wait_for needs an element.*/, () => 'Ten krok musi mieć element, który rozpozna, a nie stałe miejsce.'],
     [/^a fixed place must be inside.*/, () => 'Stałe miejsce musi być wewnątrz okna. Dla pozycji menu wskaż element.'],
     [/^there is no app window under the mouse/, () => 'Pod myszą nie ma okna programu.'],
@@ -248,10 +256,10 @@ function createMacroWindow(React, api) {
 
   // Zgody, o które może poprosić klocek (ctx.need_consent).
   // Rodzaje wyników i pól: klocek „daje”, pole „przyjmuje” (engine/flow.py).
-  const KINDS = { text: 'tekst', number: 'liczba', file: 'ścieżka', files: 'lista ścieżek', list: 'lista', rows: 'lista wierszy', record: 'dane z polami', any: 'cokolwiek' };
+  const KINDS = { text: 'tekst', number: 'liczba', file: 'ścieżka', files: 'lista ścieżek', list: 'lista', rows: 'lista wierszy', record: 'dane z polami', pattern: 'wzorzec wyglądu', any: 'cokolwiek' };
   const TAKES = { number: 'liczba', list: 'lista', files: 'lista ścieżek', folder: 'folder', file: 'plik', new_file: 'plik', choice: 'wybór', flag: 'tak/nie', chapters: 'numery rozdziałów', model: 'model',
-    database: 'plik bazy', table: 'tabela', new_table: 'tabela', filter: 'warunki', mapping: 'pary kolumna = pole', sql: 'SQL', bash: 'komenda', spot: 'miejsce na obrazie', window: 'tytuł okna' };
-  const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record' };
+    database: 'plik bazy', table: 'tabela', new_table: 'tabela', filter: 'warunki', mapping: 'pary kolumna = pole', sql: 'SQL', bash: 'komenda', spot: 'miejsce na obrazie', patch: 'ramka na obrazie', pattern: 'wzorzec wyglądu', window: 'tytuł okna' };
+  const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
   const CONSENTS = { screen: (name) => `Oddać makru mysz i klawiaturę${name ? ` do pracy w oknie „${name}”` : ''}? Będzie też robić zrzuty tego okna. Zatrzymasz je przyciskiem „Zatrzymaj”.`,
     browser: () => 'Oddać makru przeglądarkę Chrome, której używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
@@ -450,7 +458,7 @@ function createMacroWindow(React, api) {
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.setSelectionRange(at[0] + text.length, at[0] + text.length);
     };
-    const chip = (text, label) => h('button', { key: text, type: 'button', className: 'rpw-chip', title: 'Wstaw ' + text, disabled: now && ['spot', 'choice', 'window'].includes(now.type), onMouseDown: (e) => e.preventDefault(), onClick: () => insert(text) }, label);
+    const chip = (text, label) => h('button', { key: text, type: 'button', className: 'rpw-chip', title: 'Wstaw ' + text, disabled: now && ['spot', 'patch', 'choice', 'window'].includes(now.type), onMouseDown: (e) => e.preventDefault(), onClick: () => insert(text) }, label);
     return h('div', { className: 'rpw-soft', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, now && good.length ? `Kliknij, żeby wstawić w pole „${now.label}” (★ pasuje najlepiej):` : 'Kliknij, żeby wstawić w pole:',
       h('div', { className: 'rpw-row', style: { gap: 5 } }, [...hints].sort((a, b) => good.includes(b.kind) - good.includes(a.kind)).map((x) => chip(`{${x.name}}`, h(React.Fragment, null, good.includes(x.kind) ? '★ ' : '', `{${x.name}}`, typed(x.kind))))),
       hints.filter((x) => x.outputs.length).map((x) => h('details', { key: x.name }, h('summary', null, `Pola z {${x.name}}`),
@@ -473,7 +481,7 @@ function createMacroWindow(React, api) {
   const isOn = (value) => value === true || /^(true|yes|tak|1)$/i.test(String(value));
 
   function FieldInput({ field, value, onSave, args, hints, ctx, step }) {
-    if (field.type === 'spot') return h(SpotField, { field, value, ctx, step, onPick: onSave });
+    if (field.type === 'spot' || field.type === 'patch') return h(SpotField, { field, value, ctx, step, onPick: onSave });
     if (field.type === 'window') return h(WindowField, { label: field.label, value, onPick: (v, typing) => typing || onSave(v) });
     const required = field.required ? '' : ' (można pominąć)';
     if (field.type === 'choice') {
@@ -527,7 +535,7 @@ function createMacroWindow(React, api) {
       h('div', { className: 'rpw-fields' }, block.fields.filter((f) => !f.advanced && visible(f, args, block.fields)).map((f, i) => h(Field, { key: f.name, name: f.name }, ((() => {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
-        if (f.type === 'spot') return h(SpotField, { key: f.name, field: f, value: args[f.name], ctx, step: at, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) });
+        if (f.type === 'spot' || f.type === 'patch') return h(SpotField, { key: f.name, field: f, value: args[f.name], ctx, step: at, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) });
         if (f.type === 'window') return h(WindowField, { key: f.name, label: f.label, value: args[f.name] || '', onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) });
         if (f.type === 'flag') return h('label', { key: f.name, className: 'rpw-check' }, h('input', { type: 'checkbox', checked: isOn(args[f.name] === undefined ? f.default : args[f.name]), onChange: (e) => setArgs({ ...args, [f.name]: e.target.checked }) }), f.label);
         if (DB_FIELDS[f.type]) return h(DB_FIELDS[f.type], { key: f.name, field: f, args, value: args[f.name] === undefined ? '' : args[f.name], onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })), fields: fieldsOf(args.rows, hints) });
@@ -567,6 +575,20 @@ function createMacroWindow(React, api) {
     return h('button', { type: 'button', className: 'rpw-look', disabled: busy, 'aria-label': label, onClick: click }, h(EngineImage, { query: { shot }, alt: '' }),
       mark && h('i', { style: { left: mark.x * 100 + '%', top: mark.y * 100 + '%' } }));
   }
+  /* Zrzut, na którym przeciągasz ramkę. */
+  function Frame({ shot, label, onPoint }) {
+    const [box, setBox] = useState(null);
+    const from = useRef(null);
+    const at = (e) => { const r = e.currentTarget.querySelector('img').getBoundingClientRect(); const cut = (v) => Math.min(1, Math.max(0, v)); return { x: cut((e.clientX - r.left) / r.width), y: cut((e.clientY - r.top) / r.height) }; };
+    const span = (e) => { const a = from.current; const b = at(e); return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) }; };
+    const percent = (v) => v * 100 + '%';
+    return h('div', { className: 'rpw-look', role: 'group', 'aria-label': label, style: { touchAction: 'none', userSelect: 'none' },
+      onPointerDown: (e) => { if (e.button || !e.currentTarget.querySelector('img')) return; from.current = at(e); e.currentTarget.setPointerCapture(e.pointerId); setBox(null); },
+      onPointerMove: (e) => from.current && setBox(span(e)),
+      onPointerUp: (e) => { if (!from.current) return; const b = span(e); const img = e.currentTarget.querySelector('img'); from.current = null; onPoint({ shot, x: Math.round(b.x * img.naturalWidth), y: Math.round(b.y * img.naturalHeight), w: Math.round(b.w * img.naturalWidth), h: Math.round(b.h * img.naturalHeight) }); } },
+      h(EngineImage, { query: { shot }, alt: '' }),
+      box && h('b', { className: 'rpw-frame', style: { left: percent(box.x), top: percent(box.y), width: percent(box.w), height: percent(box.h) } }));
+  }
   const title = () => document.title;
   /* Pole „element”: miniatura wycinka i wskazywanie na świeżym zrzucie. */
   function SpotField({ field, value, ctx, step, onPick }) {
@@ -575,7 +597,7 @@ function createMacroWindow(React, api) {
     const [error, setError] = useState('');
     const look = () => { setBusy(true); setError(''); api.call('look', { macro: ctx.macro, step, back: title() }).then((r) => { setShot(r.shot); setBusy(false); }, (e) => { setError(polish(e.message)); setBusy(false); }); };
     const place = value && value.place;
-    const canPlace = !field.when;            // „Czekaj na element” musi mieć co rozpoznać
+    const frame = field.type === 'patch'; const canPlace = !field.when && !frame && field.name !== 'beside';            // „Czekaj na element” musi mieć co rozpoznać
     const point = (at) => Promise.resolve(onPick(place ? { ...at, fixed: true } : at)).then((ok) => { if (ok !== false) setShot(null); });
     return h('div', { className: 'rpw-wide', style: { display: 'flex', flexDirection: 'column', gap: 6 }, role: 'group', 'aria-label': field.label },
       h('span', { className: 'rpw-soft' }, field.label + (field.required ? '' : ' (można pominąć)')),
@@ -586,7 +608,7 @@ function createMacroWindow(React, api) {
       h('div', { className: 'rpw-row' }, place && h(PlaceField, { value, onPick }), value && value.near && h('span', { className: 'rpw-soft' }, 'Pole obok:'), value && value.anchor ? h(EngineImage, { query: { anchor: value.anchor }, className: 'rpw-anchor', alt: 'Wskazany element' }) : value && !place ? h('span', null, 'Wskazany') : null,
         h(Btn, { onClick: look, disabled: busy }, busy ? 'Robię zrzut…' : value && !place ? 'Wskaż inny' : 'Wskaż na obrazie'),
         value && !field.required && h(Btn, { onClick: () => onPick('') }, 'Usuń wskazanie'), shot && h(Btn, { onClick: () => setShot(null) }, 'Zamknij obraz')),
-      error && h('p', { className: 'rpw-alert' }, error), shot && h(Look, { shot, label: 'Kliknij element na obrazie', onPoint: point }));
+      error && h('p', { className: 'rpw-alert' }, error), shot && frame && h('p', { className: 'rpw-soft' }, 'Przeciągnij myszą ramkę wokół napisu. Nie musi być dokładna, ale bez sąsiednich słów.'), shot && h(frame ? Frame : Look, { shot, label: frame ? 'Zaznacz ramką na obrazie' : 'Kliknij element na obrazie', onPoint: point }));
   }
   /* Zdjęcie na każdej karcie jest inne, więc zamiast obrazu można zapamiętać miejsce w oknie. */
   function PlaceField({ value, onPick }) {
@@ -693,7 +715,7 @@ function createMacroWindow(React, api) {
   function subtitle(step, block) {
     if (!block) return 'Tego klocka nie ma już w modułach';
     const a = step.args;
-    const label = (f) => { const v = a[f.name] === undefined ? f.default : a[f.name]; const c = f.choices.find((x) => x.value === v); return f.type === 'spot' ? '' : f.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : c ? c.label : show(v).replace(/\n/g, ', '); };
+    const label = (f) => { const v = a[f.name] === undefined ? f.default : a[f.name]; const c = f.choices.find((x) => x.value === v); return f.type === 'spot' || f.type === 'patch' ? '' : f.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : c ? c.label : show(v).replace(/\n/g, ', '); };
     let text;
     if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
     else if (step.block === 'bash') text = show(a.command);
@@ -705,6 +727,8 @@ function createMacroWindow(React, api) {
     else if (step.block === 'key') text = show(a.keys) + (a.times > 1 ? `, ${a.times} razy` : '');
     else if (step.block === 'scroll') text = `${label(block.fields.find((f) => f.name === 'direction'))} o ${show(a.amount === undefined ? 5 : a.amount)}`;
     else if (step.block === 'drag') text = '';
+    else if (step.block === 'pattern') text = label(block.fields.find((f) => f.name === 'source'));
+    else if (step.block === 'recognize') text = show(a.pattern) + (a.scroll > 0 ? `, przewiń najwyżej ${a.scroll} razy` : '');
     else if (step.block === 'wait_for') text = `${label(block.fields.find((f) => f.name === 'until'))}, najwyżej ${show(a.timeout === undefined ? 60 : a.timeout)} s`;
     else if (step.block === 'window') text = nameOf(a.name) + (a.name && a.name.title ? `, okno „${a.name.title.replace(/([{}])\1/g, '$1')}”` : '');
     else if (step.block === 'note') text = show(a.note) + (a.every > 1 ? `, co ${a.every} powtórzeń` : '');
@@ -756,7 +780,7 @@ function createMacroWindow(React, api) {
     const last = useLast();
     const wrong = ctx.problems.filter((p) => p.step === step.id);
     const places = block ? block.fields.filter((f) => f.type === 'spot' && step.args[f.name] && step.args[f.name].place) : [];
-    const spots = block ? block.fields.filter((f) => f.type === 'spot' && step.args[f.name] && step.args[f.name].anchor) : [];
+    const spots = block ? block.fields.filter((f) => ['spot', 'patch'].includes(f.type) && step.args[f.name] && step.args[f.name].anchor) : [];
     const picked = ctx.picked.includes(step.id);
     const branch = block && block.branches[0];
     // górna połowa: przed klockiem, dolna: za nim, a w pętli i warunku do środka
@@ -799,7 +823,7 @@ function createMacroWindow(React, api) {
               h(Btn, { onClick: () => setAdding(!adding) }, 'Dodaj następny'),
               h(Btn, { danger: true, onClick: () => ctx.edit('remove', { step: step.id }) }, 'Usuń'))),
         block && block.can_try && !locked && h(TryStep, { macro: ctx.macro, step: step.id }),
-        state.view ? h('pre', { className: 'rpw-out', style: { maxHeight: 320 } }, state.view) : state.output !== undefined && state.output !== null && h('div', { className: 'rpw-out' }, shorted(show(state.output))),
+        state.view ? h('pre', { className: 'rpw-out', style: { maxHeight: 320 } }, state.view) : state.output && state.output.pattern ? h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-soft' }, 'Zapamiętane:'), h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' })) : state.output !== undefined && state.output !== null && h('div', { className: 'rpw-out' }, shorted(show(state.output))),
         state.shot && h(EngineImage, { query: { shot: state.shot }, alt: 'Zrzut z tego kroku' }),
         state.image && h(StepImage, { macro: ctx.macro, step: step.id, stamp: state.image + state.seconds }))),
       adding && h('div', { style: { marginTop: 7 } }, h(AddBox, { ctx, at: next && next.id, blocks: ctx.blocks, hints: ctx.hintsIn(ctx.parents[step.id]), where: 'Nowy klocek trafi zaraz za tym.',

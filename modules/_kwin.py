@@ -10,7 +10,6 @@ import json
 import secrets
 import tempfile
 import threading
-from pathlib import Path
 
 from jeepney import DBusAddress, HeaderFields, MessageType, new_method_call, new_method_return
 from jeepney.io.blocking import open_dbus_connection

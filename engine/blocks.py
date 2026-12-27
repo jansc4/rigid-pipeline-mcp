@@ -59,7 +59,7 @@ class NeedsWindow(ValueError):
 class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
-                                    # | database | table | new_table | filter | mapping | sql | bash | spot | window
+                                    # | database | table | new_table | filter | mapping | sql | bash | spot | patch | pattern | window
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -109,6 +109,14 @@ def bash_command(label: str) -> Field:
 
 def spot(label: str, optional: bool = False, when: dict[str, list[str]] | None = None) -> Field:
     return Field(label, "spot", "" if optional else None, not optional, when=when)  # {"anchor", "dx", "dy"}, wskazywane na zrzucie
+
+
+def patch(label: str) -> Field:
+    return Field(label, "patch")                # ramka na zrzucie: {"anchor", "page", "box"}
+
+
+def pattern(label: str) -> Field:
+    return Field(label, "pattern")              # wynik klocka „Wzorzec”
 
 
 def window(label: str) -> Field:
