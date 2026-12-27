@@ -15,6 +15,7 @@ Zrzuty robi Spectacle, sterowanie idzie przez blocks/portal.py.
 import fcntl
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 import time
@@ -587,6 +588,7 @@ def run_macro(macro: str | list[dict], confirm: str, params: dict | None = None,
             raise control.Stopped(str(e), here) from None
         return report("stopped", error=str(e) or type(e).__name__, resume=here,
                       failed_step=steps[index] if index < len(steps) else None, screenshot=picture())
+    shutil.rmtree(run_dir, ignore_errors=True)  # kotwice z capture i zrzuty już niepotrzebne
     if record:
         target = Path(record).expanduser()
         known = json.loads(target.read_text("utf-8")) if target.exists() else []

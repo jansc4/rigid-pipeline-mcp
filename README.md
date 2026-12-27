@@ -23,7 +23,7 @@ into one call via `run_pipeline`.
 | llm | local-model queries via LM Studio (OpenAI-compatible) | `llm_*` |
 | sql | SQLite schema/query/execute | `db_*` |
 | screen | screenshots, image anchors, mouse/keyboard macros for desktop apps | `screen_*` |
-| orchestrator | `run_pipeline` — compose any of the above in one call | — |
+| orchestrator | `run_pipeline` — compose any of the above; runs persist: check, stop, edit one step, resume | `run_*` |
 
 ### Running it
 
@@ -49,6 +49,13 @@ them, and map a block over a list:
 
 See `.claude/skills/rigid-pipeline/SKILL.md` for the full tool catalog
 and pipeline mechanics (`save_as`/`for_each`/`item_arg`/`@refs`).
+
+### Persistent runs
+
+A run keeps its state in `~/.local/state/rigid-pipeline-mcp/runs`
+(for 14 days; it includes step results). A failed step stops the run;
+`run_edit` fixes that step and `run_resume` continues without repeating
+finished work. A `checkpoint` step pauses with a question to the model.
 
 ### Screen macros
 
@@ -95,7 +102,7 @@ procesie:
 | llm | zapytania do lokalnego modelu przez LM Studio (OpenAI-compatible) | `llm_*` |
 | sql | schema/query/execute na SQLite | `db_*` |
 | screen | zrzuty ekranu, kotwice obrazowe, makra myszy i klawiatury dla aplikacji okienkowych | `screen_*` |
-| orchestrator | `run_pipeline` — składa dowolne z powyższych w jednym wywołaniu | — |
+| orchestrator | `run_pipeline` — składa dowolne z powyższych; uruchomienia są trwałe: stan, stop, poprawka jednego kroku, wznowienie | `run_*` |
 
 ### Uruchomienie
 
@@ -121,6 +128,13 @@ między nimi, i zmapować klocek po liście:
 
 Pełny katalog narzędzi i mechanika pipeline'u (`save_as`/`for_each`/
 `item_arg`/`@refs`) — w `.claude/skills/rigid-pipeline/SKILL.md`.
+
+### Trwałe uruchomienia
+
+Uruchomienie trzyma stan w `~/.local/state/rigid-pipeline-mcp/runs`
+(przez 14 dni, razem z wynikami kroków). Błąd kroku zatrzymuje całość;
+`run_edit` poprawia ten krok, a `run_resume` rusza dalej bez powtarzania
+zrobionej pracy. Krok `checkpoint` robi pauzę z pytaniem do modelu.
 
 ### Makra ekranowe
 

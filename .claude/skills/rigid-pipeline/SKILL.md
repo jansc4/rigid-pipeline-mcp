@@ -57,9 +57,40 @@ Each step: `{"block": "<name from the table above>", "args": {...}, "save_as": "
 - A `for_each` step's result is always a list of dicts pairing each
   input with its output — never assume plain list order lines up with
   your input list on its own.
-- One step failing (`ok=False`, `error` set) doesn't stop the rest, and
-  its output can still be referenced. A `for_each` step is `ok=False`
-  if any item failed: check `error` on the individual items.
+- A failed step stops the run; steps after it stay `pending`. Set
+  `on_error: "continue"` on steps whose failure doesn't matter. A
+  `for_each` step still goes through all items and fails if any failed.
+
+## Runs are persistent — correct them, don't restart them
+
+`run_pipeline` starts a run and returns `run_id`, the `goal`, every
+step's status and `next` (what to do now). If it isn't finished within
+`wait` seconds it keeps working in the background.
+
+| Tool | Use |
+|---|---|
+| `run_status` | `run_id` (+ `wait`, max 50): state. `step=n`: full output of one step. No arguments: recent runs, when you've lost track |
+| `run_edit` | Replace, insert or delete one step. Runs nothing by itself |
+| `run_resume` | Go on from the first unfinished step; `answer=` for a checkpoint, `skip=True` to leave out a failed step |
+| `run_stop` | Stop before the next step, item or macro step |
+
+When a step fails: read its `error`, `run_edit` that one step,
+`run_resume`. Finished steps and finished `for_each` items are not
+repeated. Don't send a corrected copy of the whole plan as a new run.
+
+**Work in small operations.** Start with a few steps, look at the
+result, append the next ones with `run_edit(action="insert")`. Try a
+`for_each` on one or two items before the whole list.
+
+**Leave prompts to yourself.** Always set `goal` to one sentence on what
+the user wants; every status repeats it. Between stages add
+`{"block": "checkpoint", "args": {"ask": "..."}, "save_as": "decision"}`.
+The run pauses, you get the question together with the results so far,
+and your answer is stored for later steps (`"@decision"`). Write `ask`
+so it makes sense without the rest of the conversation: what to check,
+what counts as fine, what to do if it isn't. Good places: after a step
+whose result decides what comes next, every so often in long work, and
+before anything irreversible (there, ask the user).
 
 ## Safety convention
 
@@ -86,7 +117,9 @@ and keyboard, so tell the user and get a yes before the first run.
    step and `record="<macro>.json"`. Only steps that worked get saved.
    On `stopped`, read `error` and `screenshot`, fix that one step.
    Steps that use `$name` need their `capture` in the same call.
-5. Replay the file with `repeat`.
+5. Replay the file with `repeat`, as a `run_macro` step in
+   `run_pipeline`: then you can watch it, stop it and correct it. A
+   corrected macro continues where it stopped, not from the beginning.
 
 Prefer conditions (`wait_for`, `wait_stable`, `wait_clipboard`) to
 `wait`. Use `capture` to follow scrolling content: cut out the line
