@@ -1,4 +1,4 @@
-"""modules/files.py — klocki do plików. Dochodzą po jednym, po przeglądzie starych z blocks/."""
+"""modules/files.py — klocki do plików."""
 
 import hashlib
 import json

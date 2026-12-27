@@ -1,7 +1,7 @@
 [project]
 name = "rigid-pipeline-mcp"
 version = "0.1.0"
-description = "MCP server: wielokrotnego użytku klocki (metadata, hash, bezpieczne operacje na plikach, SQL) dla agentów — kod portowany z rigid-pipeline i cleaning-tool."
+description = "MCP server: makra z klocków (pliki, lokalny model, SQLite, bash, ekran), które człowiek i model budują razem w jednym oknie."
 requires-python = ">=3.11"
 
 dependencies = [

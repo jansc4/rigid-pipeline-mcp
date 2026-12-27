@@ -1,13 +1,13 @@
 """
-blocks/portal.py — sterowanie myszą i klawiaturą na Waylandzie przez
-xdg-desktop-portal (RemoteDesktop + ScreenCast). To nie jest klocek MCP,
-tylko warstwa, z której korzysta blocks/screen.py.
+modules/_portal.py — sterowanie myszą i klawiaturą na Waylandzie przez
+xdg-desktop-portal (RemoteDesktop + ScreenCast).
 
 Wayland nie pozwala aplikacjom wprost ruszać cudzym kursorem. Portal
 to oficjalna droga: system raz pyta użytkownika o zgodę w swoim oknie,
 a zapamiętaną zgodę (restore token) trzymamy w pliku stanu.
 """
 
+import os
 import secrets
 import time
 from pathlib import Path
@@ -15,8 +15,6 @@ from pathlib import Path
 from jeepney import DBusAddress, MatchRule, message_bus, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import unwrap_msg
-
-from blocks.control import state_dir
 
 _BUS = "org.freedesktop.portal.Desktop"
 _PATH = "/org/freedesktop/portal/desktop"
@@ -57,6 +55,13 @@ def keysym(char: str) -> int:
         return 0xFF09
     code = ord(char)
     return code if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF else 0x01000000 + code
+
+
+def state_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state"
+    path = Path(base) / "rigid-pipeline-mcp"
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
 
 
 def _token_file() -> Path:

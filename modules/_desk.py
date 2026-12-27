@@ -2,9 +2,9 @@
 modules/_desk.py — pulpit dla klocków ekranowych: okna (KWin), zrzuty,
 kotwice, mysz z klawiaturą i schowek.
 
-Szukanie obrazu i sterowanie pochodzą ze starego bloku (blocks/screen.py,
-blocks/portal.py). Nowe jest to, co trzyma się między krokami: wybrane okno
-siedzi w ctx.shared, a jedna sesja sterowania służy wielu krokom.
+Szukanie obrazu jest w _picture.py, a sterowanie w _portal.py. Tutaj jest to,
+co trzyma się między krokami: wybrane okno siedzi w ctx.shared, a jedna
+sesja sterowania służy wielu krokom.
 
 Zrzut (shot): shots/<id>.png z opisem w <id>.json. Kotwica: anchors/<skrót>.png,
 w makrze zapisana jako {"anchor": "<skrót>.png", "dx": 0, "dy": 0}
@@ -28,9 +28,8 @@ from jeepney import DBusAddress, new_method_call
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import unwrap_msg
 
-from blocks import control
-from blocks import screen as old
-from blocks.portal import PortalInput
+from modules import _picture as pic
+from modules._portal import PortalInput, state_dir
 
 KEEP_SHOTS = 60
 AROUND = 350            # menu i dymki wychodzą poza okno najwyżej o tyle
@@ -110,12 +109,12 @@ def take(home: str, shared: dict, image=None) -> str:
     """Zapisuje obraz wybranego okna i zwraca id zrzutu."""
     folder = Path(home) / "shots"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    image = old._grab() if image is None else image
+    image = pic.grab() if image is None else image
     window = clip(area(shared), image)
     region = clip(area(shared, wide=True), image) if shared.get("menu") else window
-    piece = old._crop(image, region)[0]
+    piece = pic.crop(image, region)[0]
     shot = f"{time.time_ns():016x}"[-16:]
-    old._save(piece, folder / f"{shot}.png")
+    pic.save(piece, folder / f"{shot}.png")
     (folder / f"{shot}.json").write_text(json.dumps({"region": region, "window": window, **elements(piece)}))
     for stale in sorted(folder.glob("*.json"))[:-KEEP_SHOTS]:
         for name in (stale, stale.with_suffix(".png"), folder / f"{stale.stem}-marks.png"):
@@ -131,7 +130,7 @@ def shot_file(home: str, shot: str) -> Path:
 
 
 def _scale(width: int) -> float:
-    return max(1.0, width / old.VIEW_MAX_WIDTH)
+    return max(1.0, width / pic.VIEW_MAX_WIDTH)
 
 
 def marked(home: str, shot: str) -> Path:
@@ -139,18 +138,18 @@ def marked(home: str, shot: str) -> Path:
     source = shot_file(home, shot)
     path = source.with_name(f"{shot}-marks.png")
     if not path.is_file():
-        image = old._load(str(source))
+        image = pic.load(str(source))
         scale = _scale(image.shape[1])
-        image = old._draw_marks(image, json.loads(source.with_suffix(".json").read_text())["elements"], scale)
+        image = pic.draw_marks(image, json.loads(source.with_suffix(".json").read_text())["elements"], scale)
         if scale > 1:
             image = cv2.resize(image, None, fx=1 / scale, fy=1 / scale, interpolation=cv2.INTER_AREA)
-        old._save(image, path)
+        pic.save(image, path)
     return path
 
 
 def elements(image) -> dict:
     """Ikony, napisy i przyciski, a za nimi pola: duże albo puste prostokąty, często ledwo odcięte od tła."""
-    small = old._elements(image)
+    small = pic.elements(image)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     edges = cv2.dilate(cv2.Canny(gray, 6, 14), np.ones((3, 3), np.uint8))
     height, width = gray.shape
@@ -187,7 +186,7 @@ def pin(home: str, given, last: str | None) -> dict:
     if not shot:
         raise ValueError("there is no picture yet; macro_do the window block first, it returns one with numbers")
     source = shot_file(home, shot)
-    image, info = old._load(str(source)), json.loads(source.with_suffix(".json").read_text())
+    image, info = pic.load(str(source)), json.loads(source.with_suffix(".json").read_text())
     if point:
         scale = 1 if given.get("shot") else _scale(image.shape[1])
         px, py = round(float(given["x"]) * scale), round(float(given["y"]) * scale)
@@ -239,9 +238,9 @@ def _cut(home: str, image, box: list[int], margins=(0, 10, 25, 50, 90, 150, 240)
         name = f"{hashlib.sha256(piece.tobytes() + str(piece.shape).encode()).hexdigest()[:16]}.png"
         path = folder / name
         existed = path.is_file()
-        old._save(piece, path)
+        pic.save(piece, path)
         try:
-            hit = old._locate(image, str(path))
+            hit = pic.locate(image, str(path))
             if hit["found"]:
                 return name, hit
         except ValueError:          # jednolity kolor
@@ -253,10 +252,10 @@ def _cut(home: str, image, box: list[int], margins=(0, 10, 25, 50, 90, 150, 240)
 
 def look(home: str, shared: dict, spot: dict, image=None) -> dict:
     """Szuka elementu na pulpicie; współrzędne w wyniku to punkt do kliknięcia."""
-    image = old._grab() if image is None else image
+    image = pic.grab() if image is None else image
     region = clip(area(shared, wide=bool(spot.get("outside"))), image)
     names = [spot["anchor"], *shared.get("variants", {}).get(spot["anchor"], [])]
-    hit = old._locate(image, [str(anchor_file(home, n)) for n in names], region)
+    hit = pic.locate(image, [str(anchor_file(home, n)) for n in names], region)
     if "x" in hit:
         hit["x"] += spot.get("dx", 0)
         hit["y"] += spot.get("dy", 0)
@@ -294,7 +293,7 @@ class _Hands:
             self.timer.start()
 
     def _open(self) -> None:
-        handle = (control.state_dir() / "macro.lock").open("w")     # ten sam zamek co stary run_macro
+        handle = (state_dir() / "macro.lock").open("w")     # mysz jest jedna na całym komputerze
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.device = PortalInput().__enter__()

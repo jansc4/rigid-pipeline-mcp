@@ -14,7 +14,7 @@ tools/virtual-desktop/run.sh bash -c '
   Polecenie startuje w `$N`, więc ścieżki podawaj bezwzględne.
 - Start trwa ok. 7 s. Szum usług jest w `$N/services.log`, kod wyjścia
   polecenia wraca na zewnątrz.
-- Kod używający `blocks/` uruchamiaj przez `.venv/bin/python`, a atrapy
+- Kod silnika uruchamiaj przez `.venv/bin/python`, a atrapy
   przez `/usr/bin/python3` (systemowe PyQt6).
 - Zgoda portalu jest wpisana tylko do magazynu tego pulpitu. Prawdziwej
   nie wpisujemy: klika ją użytkownik.
@@ -35,8 +35,8 @@ startuje. `XDG_RUNTIME_DIR` musi być krótki.
   się cały tekst.
 - `fake_form.py WYNIK.txt`: pole „Imię”, „Dodaj”, „Wyczyść”, lista.
 
-Działające makro dla Kokoro: klik „Wybierz”, klik „Kopiuj”,
-`wait_clipboard`, klik w pole, `ctrl+a`, `ctrl+v`, `wait_stable`, klik
-GENERATE, odsunięcie myszy, `wait_for` GENERATE `gone`, potem `wait_for`
-GENERATE z długim `timeout`. Odsunięcie myszy jest ważne: podświetlony
-przycisk wygląda inaczej niż kotwica.
+Makro dla Kokoro w nowych klockach: `window` „Test”, `click` „Wybierz”,
+`copy` „Kopiuj”, `paste` w pole tekstowe (`replace`), `click` GENERATE,
+`wait_for` GENERATE `enabled` z długim `timeout`.
+
+`tools/try_model.py --only s4` uruchamia model na `fake_form.py`.

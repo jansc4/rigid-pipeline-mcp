@@ -6,25 +6,19 @@
 
 ## English
 
-A local MCP server exposing reusable, single-item "blocks" for file
-operations, document metadata, folder analysis, local-LLM queries, and
-SQLite CRUD — callable individually as normal MCP tools, or composed
-into one call via `run_pipeline`.
+A local MCP server for repetitive work: files and documents, a local
+model, SQLite, bash commands and clicking in desktop apps. You and the
+model build **macros**, lists of blocks that you both see and edit in one
+window. A saved macro then runs without the model.
 
 ### Architecture
 
-`gateway.py` mounts eight independent `FastMCP` sub-servers into one process:
-
-| Sub-server | Tools | Namespace |
-|---|---|---|
-| file-ops | find/read/write/hash files, preview/execute delete & move | `files_*` |
-| metadata | epub / audio+m4b / PDF / DOCX metadata | `meta_*` |
-| analysis | folder extension breakdown + tree | `fs_*` |
-| llm | local-model queries via LM Studio (OpenAI-compatible) | `llm_*` |
-| sql | SQLite schema/query/execute | `db_*` |
-| screen | screenshots, image anchors, mouse/keyboard macros for desktop apps | `screen_*` |
-| macros | build, run and fix saved macros in the shared engine (see below) | `macro_*` |
-| orchestrator | `run_pipeline` — compose any of the above; runs persist: check, stop, edit one step, resume | `run_*` |
+| Part | What it does |
+|---|---|
+| `gateway.py` | the MCP server; gives the model only the `macro_*` tools |
+| `engine/` | a separate process with the library, the runs and the window |
+| `modules/` | the blocks, one file per category |
+| `dsh-plugin/` | the same window as a tab in DeepSeek Harness |
 
 ### Running it
 
@@ -34,41 +28,15 @@ uv run fastmcp dev inspector gateway.py   # interactive testing
 uv run pytest                             # automated tests
 ```
 
-Point any MCP client at `gateway.py` over stdio for real use.
+Point any MCP client at `gateway.py` over stdio for real use. How the
+model should use the tools, with examples, is in
+`.claude/skills/macros/SKILL.md`. The older tools (`files_*`, `screen_*`,
+`run_pipeline` and so on) are gone; their code is in the git history
+before this change.
 
-### Composing pipelines
-
-A single `run_pipeline` call can chain steps, pass results between
-them, and map a block over a list:
-
-```json
-[
-  {"block": "find_files", "args": {"folder": "/path", "pattern": "*.epub"}, "save_as": "found"},
-  {"block": "file_hash", "for_each": "@found.paths", "item_arg": "path"}
-]
-```
-
-See `.claude/skills/rigid-pipeline/SKILL.md` for the full tool catalog
-and pipeline mechanics (`save_as`/`for_each`/`item_arg`/`@refs`).
-
-### Persistent runs
-
-A run keeps its state in `~/.local/state/rigid-pipeline-mcp/runs`
-(for 14 days; it includes step results). A failed step stops the run;
-`run_edit` fixes that step and `run_resume` continues without repeating
-finished work. A `checkpoint` step pauses with a question to the model.
-
-### Screen macros
-
-For repetitive work in apps without an API: the model plans once, then
-`screen_run_macro` replays the steps on its own and returns to the model
-only at checkpoints. Clicks go where a small image fragment (an anchor)
-is found, not to fixed coordinates; if it is missing or ambiguous, the
-macro stops.
-
-Requires KDE Plasma on Wayland (`spectacle`, `wl-clipboard`,
-`xdg-desktop-portal-kde`), display scale 100%. The first run shows a
-system permission dialog.
+The screen blocks need KDE Plasma on Wayland (`spectacle`,
+`wl-clipboard`, `xdg-desktop-portal-kde`) and display scale 100%. The
+first run shows a system permission dialog.
 
 ### Macro window
 
@@ -96,16 +64,14 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (rest
 - The engine listens on 127.0.0.1 only and requires a token kept in `engine.json` (readable by you only).
 
 **Adding blocks:** put a file with a `MODULE` in `modules/`; see the
-docstring of `engine/blocks.py`. So far there are `screen` (windows, clicks, clipboard, waiting; KDE Wayland only), `system` (computer data, a bash command), `db` (SQLite tables), `llm` (one question to a local model: llama.cpp, LM Studio or Ollama, found by itself or set in the window), `logic` and `files` (find, read, write, hash, move, copy, delete, folder summary, metadata). The older
-tools (`files_*`, `screen_*` and so on) are separate and will be moved
-into modules one at a time. After changing `engine/web/window.js`, run
+docstring of `engine/blocks.py`. So far there are `screen` (windows, clicks, clipboard, waiting; KDE Wayland only), `system` (computer data, a bash command), `db` (SQLite tables), `llm` (one question to a local model: llama.cpp, LM Studio or Ollama, found by itself or set in the window), `logic` and `files` (find, read, write, hash, move, copy, delete, folder summary, metadata). After changing `engine/web/window.js`, run
 `uv run python dsh-plugin/build.py`.
 
 ### Safety
 
-Anything that writes or deletes (`write_file`, `execute_op`,
-`db_execute`) requires `confirm="EXECUTE"` and logs what it did.
-Nothing runs destructively by default.
+Moving, deleting and overwriting files, database changes, bash commands
+and taking the mouse need your permission in the window. The model can't
+give it.
 
 ### Status
 
@@ -116,26 +82,19 @@ outside personal/reference purposes.
 
 ## Polski
 
-Lokalny serwer MCP z wielokrotnego użytku "klockami" do operacji na
-plikach, metadanych dokumentów, analizy folderów, zapytań do lokalnego
-modelu i CRUD na SQLite — wołanymi pojedynczo jako zwykłe narzędzia
-MCP, albo składanymi w jedno wywołanie przez `run_pipeline`.
+Lokalny serwer MCP do powtarzalnej pracy: pliki i dokumenty, lokalny
+model, SQLite, komendy bash i klikanie w aplikacjach. Ty i model
+budujecie **makra**, czyli listy klocków, które oboje widzicie i
+zmieniacie w jednym oknie. Zapisane makro działa potem bez modelu.
 
 ### Architektura
 
-`gateway.py` montuje osiem niezależnych sub-serwerów `FastMCP` w jednym
-procesie:
-
-| Sub-serwer | Narzędzia | Namespace |
-|---|---|---|
-| file-ops | find/read/write/hash plików, preview/execute delete i move | `files_*` |
-| metadata | metadane epub / audio+m4b / PDF / DOCX | `meta_*` |
-| analysis | skład folderu wg rozszerzeń + drzewo | `fs_*` |
-| llm | zapytania do lokalnego modelu przez LM Studio (OpenAI-compatible) | `llm_*` |
-| sql | schema/query/execute na SQLite | `db_*` |
-| screen | zrzuty ekranu, kotwice obrazowe, makra myszy i klawiatury dla aplikacji okienkowych | `screen_*` |
-| macros | budowanie, uruchamianie i poprawianie makr we wspólnym silniku (niżej) | `macro_*` |
-| orchestrator | `run_pipeline` — składa dowolne z powyższych; uruchomienia są trwałe: stan, stop, poprawka jednego kroku, wznowienie | `run_*` |
+| Część | Co robi |
+|---|---|
+| `gateway.py` | serwer MCP; daje modelowi tylko narzędzia `macro_*` |
+| `engine/` | osobny proces z biblioteką, uruchomieniami i oknem |
+| `modules/` | klocki, jeden plik na kategorię |
+| `dsh-plugin/` | to samo okno jako zakładka w DeepSeek Harness |
 
 ### Uruchomienie
 
@@ -145,41 +104,14 @@ uv run fastmcp dev inspector gateway.py   # test interaktywny
 uv run pytest                             # testy automatyczne
 ```
 
-Podłącz dowolnego klienta MCP do `gateway.py` przez stdio do realnego użytku.
+Podłącz dowolnego klienta MCP do `gateway.py` przez stdio. Jak model ma
+używać narzędzi, z przykładami, opisuje `.claude/skills/macros/SKILL.md`.
+Starych narzędzi (`files_*`, `screen_*`, `run_pipeline` i innych) już nie
+ma; ich kod został w historii gita sprzed tej zmiany.
 
-### Składanie pipeline'ów
-
-Jedno wywołanie `run_pipeline` może połączyć kroki, przekazać wyniki
-między nimi, i zmapować klocek po liście:
-
-```json
-[
-  {"block": "find_files", "args": {"folder": "/sciezka", "pattern": "*.epub"}, "save_as": "found"},
-  {"block": "file_hash", "for_each": "@found.paths", "item_arg": "path"}
-]
-```
-
-Pełny katalog narzędzi i mechanika pipeline'u (`save_as`/`for_each`/
-`item_arg`/`@refs`) — w `.claude/skills/rigid-pipeline/SKILL.md`.
-
-### Trwałe uruchomienia
-
-Uruchomienie trzyma stan w `~/.local/state/rigid-pipeline-mcp/runs`
-(przez 14 dni, razem z wynikami kroków). Błąd kroku zatrzymuje całość;
-`run_edit` poprawia ten krok, a `run_resume` rusza dalej bez powtarzania
-zrobionej pracy. Krok `checkpoint` robi pauzę z pytaniem do modelu.
-
-### Makra ekranowe
-
-Do powtarzalnej pracy w aplikacjach bez API: model planuje raz, potem
-`screen_run_macro` sam odtwarza kroki i wraca do modelu tylko w punktach
-kontrolnych. Klika tam, gdzie znajdzie mały wycinek obrazu (kotwicę), a
-nie w stałe współrzędne; gdy kotwicy brak albo jest niejednoznaczna,
-makro się zatrzymuje.
-
-Wymaga KDE Plasma na Waylandzie (`spectacle`, `wl-clipboard`,
-`xdg-desktop-portal-kde`) i skali ekranu 100%. Przy pierwszym
-uruchomieniu system pyta o zgodę.
+Klocki ekranowe wymagają KDE Plasma na Waylandzie (`spectacle`,
+`wl-clipboard`, `xdg-desktop-portal-kde`) i skali ekranu 100%. Przy
+pierwszym uruchomieniu system pyta o zgodę.
 
 ### Okno makr
 
@@ -208,15 +140,14 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness 
 
 **Nowe klocki:** dodaj do `modules/` plik z obiektem `MODULE`, przykład
 jest na początku `engine/blocks.py`. Na razie są `screen` (okna, klikanie, schowek, czekanie; tylko KDE na Waylandzie), `system` (dane komputera, komenda bash), `db` (tabele SQLite), `llm` (jedno pytanie do lokalnego modelu: llama.cpp, LM Studio albo Ollama, znajdowany sam albo ustawiony w oknie), `logic` i `files` (szukanie, czytanie, zapis, suma kontrolna, przenoszenie, kopiowanie, usuwanie, przegląd folderu, dane pliku).
-Starsze narzędzia (`files_*`, `screen_*` i inne) działają osobno i będą
-przenoszone do modułów po jednym. Po zmianie `engine/web/window.js`
+Po zmianie `engine/web/window.js`
 uruchom `uv run python dsh-plugin/build.py`.
 
 ### Bezpieczeństwo
 
-Wszystko co zapisuje albo usuwa (`write_file`, `execute_op`,
-`db_execute`) wymaga `confirm="EXECUTE"` i loguje co zrobiło. Nic nie
-działa destrukcyjnie domyślnie.
+Przenoszenie, usuwanie i nadpisywanie plików, zmiany w bazie, komendy
+bash i przejęcie myszy wymagają Twojej zgody w oknie. Model nie może jej
+udzielić.
 
 ### Status
 

@@ -13,11 +13,11 @@ from pathlib import Path
 
 import cv2
 
-from blocks import screen as old
-from blocks.portal import parse_chord
 from engine.blocks import (Gives, Module, NeedsSpot, choice, flag, items, long_text, model, new_file, number, spot, text,
                            window)
 from modules import _desk as desk
+from modules import _picture as pic
+from modules._portal import parse_chord
 from modules.llm import ANSWERS, connect, question
 
 MODULE = Module("screen", "Ekran")
@@ -187,7 +187,7 @@ def scroll(ctx, direction, amount, at, timeout):
     else:
         _ask_for_hands(ctx)
         _to_front(ctx)
-        rx, ry, rw, rh = desk.clip(desk.area(ctx.shared), old._grab())
+        rx, ry, rw, rh = desk.clip(desk.area(ctx.shared), pic.grab())
         x, y = rx + rw // 2, ry + rh // 2
     with _hands(ctx) as device:
         device.move(x, y)
@@ -222,9 +222,9 @@ def wait_for(ctx, until, at, timeout):
         _to_front(ctx)
     started, parked, before, calm, hit = time.monotonic(), False, None, 0, {}
     while True:
-        image = old._grab()
+        image = pic.grab()
         if until == "still":
-            now = old._crop(image, desk.clip(desk.area(ctx.shared), image))[0]
+            now = pic.crop(image, desk.clip(desk.area(ctx.shared), image))[0]
             same = before is not None and before.shape == now.shape and (cv2.absdiff(before, now).max(axis=2) > 12).mean() < 0.002
             calm, before = calm + 1 if same else 0, now
             done = calm >= 2
@@ -261,7 +261,7 @@ def ask_image(ctx, prompt, answer, options, model, thinking, timeout, url):
     if ctx.single:
         _to_front(ctx)
     ctx.shot = desk.take(ctx.settings["home"], ctx.shared)
-    picture = _small(old._load(str(desk.shot_file(ctx.settings["home"], ctx.shot))))
+    picture = _small(pic.load(str(desk.shot_file(ctx.settings["home"], ctx.shot))))
     return question(ctx, prompt, answer, options, model, thinking, timeout, url, [picture])
 
 
@@ -300,7 +300,7 @@ def _park(ctx) -> None:
     if ctx.shared.get("menu") or not ctx.allowed("screen"):
         return
     try:
-        x, y, w, h = desk.clip(desk.area(ctx.shared), old._grab())
+        x, y, w, h = desk.clip(desk.area(ctx.shared), pic.grab())
         with _hands(ctx) as device:
             device.move(x + w - 4, y + h - 4)
     except ValueError:
@@ -320,13 +320,13 @@ def _finish(ctx, park: bool = True, settle: bool = True) -> None:
         _park(ctx)
     if not ctx.single:
         return
-    image = old._grab()
+    image = pic.grab()
     end = time.monotonic() + (2.5 if settle else 0)
     while time.monotonic() < end:           # obraz po kroku ma pokazywać skutek, nie środek animacji
         ctx.sleep(0.2)
-        now = old._grab()
+        now = pic.grab()
         region = desk.clip(desk.area(ctx.shared), now)
-        moved = (cv2.absdiff(old._crop(image, region)[0], old._crop(now, region)[0]).max(axis=2) > 12).mean()
+        moved = (cv2.absdiff(pic.crop(image, region)[0], pic.crop(now, region)[0]).max(axis=2) > 12).mean()
         image = now
         if moved < 0.002:
             break
@@ -341,7 +341,7 @@ def _find(ctx, field: str, at: dict, timeout: float) -> tuple[float, float]:
     recording = ctx.single and ctx.by == "user"
     started, parked, raised, replayed = time.monotonic(), False, False, False
     while True:
-        image = old._grab()
+        image = pic.grab()
         hit = desk.look(home, ctx.shared, at, image)
         if hit["found"]:
             break
@@ -400,7 +400,7 @@ def _guess(ctx, at: dict, image) -> tuple[float, float] | None:
         if server.sees(name) is False:
             return None
         shot = desk.take(home, ctx.shared, image)
-        wanted = old._load(str(desk.anchor_file(home, at["anchor"])))
+        wanted = pic.load(str(desk.anchor_file(home, at["anchor"])))
         said = server.ask(name, "The first picture is a small part of an app window from an earlier day. The second picture is the "
                           "window now, with red numbers on its elements. Which number marks the same button, field or text? "
                           "Answer with the number only, or 0 if it is not there or you are not sure.", False,
@@ -410,7 +410,7 @@ def _guess(ctx, at: dict, image) -> tuple[float, float] | None:
         if not 1 <= number <= len(info["elements"]):
             return None
         x, y, w, h = info["elements"][number - 1]
-        piece = old._load(str(desk.shot_file(home, shot)))[max(0, y - 10):y + h + 10, max(0, x - 10):x + w + 10]
+        piece = pic.load(str(desk.shot_file(home, shot)))[max(0, y - 10):y + h + 10, max(0, x - 10):x + w + 10]
         if question(ctx, "Do both pictures show the same control of an app: the same text or icon, with the same purpose? A different "
                     "color or size is fine. If you are not sure, answer no.", "yes_no", [], name, False, 60, server.url,
                     [_small(wanted), _small(piece)]) != "yes":

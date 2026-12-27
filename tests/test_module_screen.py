@@ -67,7 +67,7 @@ class Desktop:
 def pc(monkeypatch, tmp_path):
     fake = Desktop()
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr(desk.old, "_grab", fake.grab)
+    monkeypatch.setattr(desk.pic, "grab", fake.grab)
     monkeypatch.setattr(desk, "windows", lambda: [fake.info(w["id"]) for w in fake.open])
     monkeypatch.setattr(desk, "window_info", fake.info)
     monkeypatch.setattr(desk, "activate", lambda uid: fake.events.append(("front", uid)))
