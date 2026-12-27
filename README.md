@@ -86,12 +86,13 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (rest
 - Steps can be changed while a macro runs; only the working step is locked.
 - A failed step stops the macro. Fix that step and continue; finished steps are not repeated.
 - Later steps use results as `{name}`: parameters, `save_as` names, `{i}` and `{item}` in loops, `{answer}`.
-- Overwriting a file needs your permission in the window, once per run. The model cannot give it.
+- Moving, deleting and overwriting files need your permission in the window; the model cannot give it. You see the whole list with sizes and allow it once.
+- Deleted and replaced files go to the system trash (except when `write_file` overwrites). Every change is logged in `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.
 - Macros are JSON files in `~/.local/share/rigid-pipeline-mcp/macros`; deleted ones go to `trash/` next to it.
 - The engine listens on 127.0.0.1 only and requires a token kept in `engine.json` (readable by you only).
 
 **Adding blocks:** put a file with a `MODULE` in `modules/`; see the
-docstring of `engine/blocks.py`. So far there are `logic` and `files` (`find_files`, `read_file`, `write_file`). The older
+docstring of `engine/blocks.py`. So far there are `logic` and `files` (find, read, write, hash, move, copy, delete). The older
 tools (`files_*`, `screen_*` and so on) are separate and will be moved
 into modules one at a time. After changing `engine/web/window.js`, run
 `uv run python dsh-plugin/build.py`.
@@ -192,12 +193,13 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness 
 - Kroki można zmieniać, gdy makro działa; zablokowany jest tylko ten, który właśnie pracuje.
 - Błąd zatrzymuje makro. Popraw ten krok i wznów, zrobione kroki się nie powtórzą.
 - Dalsze kroki używają wyników jako `{nazwa}`: parametry, nazwy z `save_as`, w pętlach `{i}` i `{item}`, po pytaniu `{answer}`.
-- Nadpisanie pliku wymaga Twojej zgody w oknie, raz na uruchomienie. Model nie może jej udzielić.
+- Przenoszenie, usuwanie i nadpisywanie plików wymaga Twojej zgody w oknie; model nie może jej udzielić. Widzisz całą listę z rozmiarami i zatwierdzasz ją raz.
+- Usunięte i zastąpione pliki trafiają do kosza systemowego (oprócz nadpisania przez `write_file`). Każda zmiana jest zapisana w `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.
 - Makra to pliki JSON w `~/.local/share/rigid-pipeline-mcp/macros`, a usunięte trafiają do `trash/` obok.
 - Silnik słucha tylko na 127.0.0.1 i wymaga tokenu z `engine.json` (czytasz go tylko Ty).
 
 **Nowe klocki:** dodaj do `modules/` plik z obiektem `MODULE`, przykład
-jest na początku `engine/blocks.py`. Na razie są `logic` i `files` (`find_files`, `read_file`, `write_file`).
+jest na początku `engine/blocks.py`. Na razie są `logic` i `files` (szukanie, czytanie, zapis, suma kontrolna, przenoszenie, kopiowanie, usuwanie).
 Starsze narzędzia (`files_*`, `screen_*` i inne) działają osobno i będą
 przenoszone do modułów po jednym. Po zmianie `engine/web/window.js`
 uruchom `uv run python dsh-plugin/build.py`.

@@ -135,7 +135,7 @@ def convert(name: str, field, value: Any) -> Any:
         if str(value).strip().lower() not in known:
             raise MacroError(f"{name} must be true or false, got {str(value)[:60]!r}")
         return known[str(value).strip().lower()]
-    if field.type == "list" and not isinstance(value, list):
+    if field.type in ("list", "files") and not isinstance(value, list):
         if isinstance(value, str):
             try:
                 parsed = json.loads(value)

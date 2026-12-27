@@ -91,6 +91,8 @@ function createMacroWindow(React, api) {
 .rpw-folders { max-height: 220px; overflow: auto; display: flex; flex-direction: column; }
 .rpw-folders button { border: 0; background: none; text-align: left; padding: 7px 8px; border-radius: 7px; display: flex; gap: 8px; align-items: center; }
 .rpw-folders button:hover { background: var(--hover); }
+.rpw-plan { max-height: 260px; overflow: auto; margin-top: 6px; padding: 4px 10px; border-radius: 9px; background: var(--card); font-size: 13px; }
+.rpw-plan > div { padding: 5px 0; display: flex; flex-direction: column; }
 .rpw-tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--hover); }
 .rpw-tabs button { border: 0; border-radius: 8px; padding: 5px 12px; background: none; }
 .rpw-tabs button[aria-pressed=true] { background: var(--card); font-weight: 500; }
@@ -117,6 +119,15 @@ function createMacroWindow(React, api) {
     [/^path must be a full path.*/s, () => 'Podaj pełną ścieżkę, na przykład /home/… albo ~/…'],
     [/^(.*) is a folder, not a file/s, (a) => `${a} to folder, a nie plik.`],
     [/^the user did not allow this/, () => 'Brak Twojej zgody, więc krok nic nie zrobił.'],
+    [/^already in (.*?): (.*?)(\. Nothing was changed.*)?$/s, (a, b) => `W folderze ${a} już jest: ${b.replace(/ and (\d+) more/, ' i jeszcze $1')}. Wybierz „dopisz numer” albo „nadpisz”.`],
+    [/^two of the files are called (.*?);.*/s, (a) => `Dwa pliki mają tę samą nazwę ${a}. Wybierz „dopisz numer”.`],
+    [/^new_name works only.*/s, () => 'Nowa nazwa działa tylko dla jednego pliku.'],
+    [/^new_name is only a name.*/s, () => 'Podaj samą nazwę, bez folderu.'],
+    [/^(.*) is already in this folder/s, (a) => `${a} już jest w tym folderze.`],
+    [/^the folder (.*) can't go into itself/s, (a) => `Folderu ${a} nie można włożyć do niego samego.`],
+    [/^(.*) can't replace itself/s, (a) => `${a} nie może zastąpić samego siebie.`],
+    [/^(.*) holds your home folder.*/s, (a) => `W ${a} jest Twój katalog domowy, więc nie można tego usunąć.`],
+    [/^could not move (.*) to the trash.*?: (.*)/s, (a, b) => `Nie udało się przenieść ${a} do kosza, więc zostało na miejscu: ${b}`],
     [/^there is no file (.*)/s, (a) => `Nie ma pliku ${a}`],
     [/^(.*) is not a text file.*/s, (a) => `${a} nie jest plikiem tekstowym albo nie jest zapisany w UTF-8.`],
     [/^there is no text in (.*?);.*/s, (a) => `W pliku ${a} nie ma tekstu. Może zawierać same obrazy albo skany.`],
@@ -149,7 +160,14 @@ function createMacroWindow(React, api) {
   };
 
   // Zgody, o które może poprosić klocek (ctx.need_consent).
-  const CONSENTS = { overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.` };
+  const CONSENTS = { overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.`,
+    move: () => 'Przenieść te pliki?', copy: () => 'Skopiować te pliki? Część zastąpi istniejące, a stare trafią do kosza.', delete: () => 'Przenieść do kosza systemowego?' };
+  const size = (n) => { let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return `${n.toLocaleString('pl', { maximumFractionDigits: i ? 1 : 0 })} ${['B', 'kB', 'MB', 'GB', 'TB'][i]}`; };
+  const Plan = ({ plan }) => h('div', null,
+    h('strong', null, `Pozycji: ${plan.length}, razem ${size(plan.reduce((sum, x) => sum + x.size, 0))}`),
+    h('div', { className: 'rpw-plan', tabIndex: 0, role: 'group', 'aria-label': 'Lista plików' }, plan.map((x) => h('div', { key: x.path },
+      h('span', null, x.path, x.folder ? ' (cały folder)' : '', h('span', { className: 'rpw-soft' }, ' ' + size(x.size))),
+      x.to && h('span', { className: 'rpw-soft' }, 'do: ' + x.to), x.replaces && h('strong', null, 'zastąpi istniejący, stary trafi do kosza')))));
 
   const Icon = ({ d }) => h('svg', { 'aria-hidden': true, width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor',
     strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }, h('path', { d }));
@@ -185,7 +203,7 @@ function createMacroWindow(React, api) {
   }
 
   /* Lista folderów z komputera, na którym działa silnik. */
-  function FolderPicker({ files, saving, start, onPick, onClose }) {
+  function FolderPicker({ files, saving, many, start, onPick, onClose }) {
     const [at, setAt] = useState(null);
     const [error, setError] = useState('');
     const go = (path) => api.call('folders', { path, files }).then((r) => { setAt(r); setError(''); }, (e) => setError(polish(e.message)));
@@ -198,14 +216,14 @@ function createMacroWindow(React, api) {
           at.folders.map((n) => h('button', { key: n, type: 'button', onClick: () => go((at.path === '/' ? '' : at.path) + '/' + n) }, h(Icon, { d: ICONS.files }), n)),
           at.files.map((n) => h('button', { key: 'f' + n, type: 'button', onClick: () => { onPick((at.path === '/' ? '' : at.path) + '/' + n); onClose(); } }, h(Icon, { d: ICONS.log }), n)),
           at.folders.length + at.files.length === 0 && h('p', { className: 'rpw-soft' }, files ? 'Ten folder jest pusty.' : 'Nie ma tu podfolderów.'))),
-      h('div', { className: 'rpw-row' }, (!files || saving) && h(Btn, { main: true, disabled: !at, onClick: () => { onPick(saving ? `${at.path === '/' ? '' : at.path}/${/[^/]+$/.test(start) ? start.split('/').pop() : 'nowy.txt'}` : at.path); onClose(); } }, 'Wybierz ten folder'), h(Btn, { onClick: onClose }, 'Anuluj')));
+      h('div', { className: 'rpw-row' }, (!files || saving || many) && h(Btn, { main: true, disabled: !at, onClick: () => { onPick(saving ? `${at.path === '/' ? '' : at.path}/${/[^/]+$/.test(start) ? start.split('/').pop() : 'nowy.txt'}` : at.path); onClose(); } }, 'Wybierz ten folder'), h(Btn, { onClick: onClose }, 'Anuluj')));
   }
-  function FolderField({ files, saving, label, value, onPick, children }) {
+  function FolderField({ files, saving, many, label, value, onPick, children }) {
     const [open, setOpen] = useState(false);
     return h('div', { className: 'rpw-wide', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
       h('div', { className: 'rpw-row', style: { alignItems: 'flex-end', flexWrap: 'nowrap' } }, h('label', { className: 'rpw-grow' }, label, children),
         h(Btn, { onClick: () => setOpen(!open) }, 'Wybierz…')),
-      open && h(FolderPicker, { files, saving, start: value, onPick, onClose: () => setOpen(false) }));
+      open && h(FolderPicker, { files, saving, many, start: value, onPick, onClose: () => setOpen(false) }));
   }
   const isOn = (value) => value === true || /^(true|yes|tak|1)$/i.test(String(value));
 
@@ -217,6 +235,10 @@ function createMacroWindow(React, api) {
     }
     if (field.type === 'flag' && !/\{/.test(String(value))) {
       return h('label', { className: 'rpw-check' }, h('input', { type: 'checkbox', checked: isOn(value === undefined ? field.default : value), onChange: (e) => onSave(e.target.checked) }), field.label);
+    }
+    if (field.type === 'files') {
+      return h(FolderField, { files: true, many: true, label: field.label, value: '', onPick: (v) => onSave([show(value), v].filter(Boolean).join('\n')) },
+        h(Draft, { value: show(value), onSave, multiline: true, rows: 3, placeholder: 'Jedna ścieżka w wierszu albo {pliki}' }));
     }
     if (['folder', 'file', 'new_file'].includes(field.type)) {
       return h(FolderField, { files: field.type !== 'folder', saving: field.type === 'new_file', label: field.label, value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
@@ -251,6 +273,8 @@ function createMacroWindow(React, api) {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
         if (f.type === 'flag') return h('label', { key: f.name, className: 'rpw-check' }, h('input', { type: 'checkbox', checked: isOn(args[f.name] === undefined ? f.default : args[f.name]), onChange: (e) => setArgs({ ...args, [f.name]: e.target.checked }) }), f.label);
+        if (f.type === 'files') return h(FolderField, { key: f.name, files: true, many: true, label: f.label, value: '', onPick: (v) => setArgs({ ...args, [f.name]: [now, v].filter(Boolean).join('\n') }) },
+          h('textarea', { rows: 3, value: now, onChange: set, autoFocus: i === 0, placeholder: 'Jedna ścieżka w wierszu albo {pliki}' }));
         if (['folder', 'file', 'new_file'].includes(f.type)) return h(FolderField, { files: f.type !== 'folder', saving: f.type === 'new_file', key: f.name, label: f.label, value: now, onPick: (v) => setArgs({ ...args, [f.name]: v }) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
         return h('label', { key: f.name }, f.label, f.type === 'choice'
           ? h('select', { value: now, onChange: set }, f.choices.map((c) => h('option', { key: c.value, value: c.value }, c.label)))
@@ -278,6 +302,7 @@ function createMacroWindow(React, api) {
     if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
     else if (step.block === 'read_file') text = show(a.path) + (a.lines ? `, linie ${show(a.lines)}` : '');
     else if (step.block === 'write_file') text = `${label(block.fields.find((f) => f.name === 'mode'))}: ${show(a.path)}`;
+    else if (step.block === 'move_files' || step.block === 'copy_files') text = `${show(a.files).replace(/\n/g, ', ')} do ${show(a.to)}`;
     else if (step.block === 'if') {
       const [left, how, right] = block.fields.map(label);
       text = /empty/.test(a.is || '') ? `${left} ${how}` : `${left} ${how} ${right || '(puste)'}`;
@@ -392,6 +417,7 @@ function createMacroWindow(React, api) {
     const paused = ['failed', 'stopped', 'waiting'].includes(status);
     return h('div', { className: 'rpw-bar' }, h('div', { className: 'rpw-status rpw-' + status, role: 'status' },
       h('span', null, text),
+      status === 'waiting' && question.plan && question.plan.length > 0 && h(Plan, { plan: question.plan }),
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
         h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj')),
       status === 'waiting' && !question.consent && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (answer.trim()) reply(answer); } },

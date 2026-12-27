@@ -86,6 +86,14 @@ class Engine:
         m.write_json(self.folder / "runs" / f"{run['macro']}.json", run)
         self._touch()
 
+    def _journal(self, macro: str):
+        """Dziennik tego, co makra zmieniły na dysku; zostaje po usunięciu makra."""
+        def write(action: str, path: str, to: str | None = None) -> None:
+            line = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "macro": macro, "action": action, "path": path}
+            with self.lock, open(self.folder / "journal.jsonl", "a", encoding="utf-8", opener=_private) as f:
+                f.write(json.dumps({**line, "to": to} if to else line, ensure_ascii=False) + "\n")
+        return write
+
     # --- pomocnicze -------------------------------------------------------
 
     def _macro(self, ref: str) -> dict:
@@ -321,6 +329,7 @@ class Engine:
         run = self.runs.get(x["id"])
         if run and run["status"] != "running":
             run["steps"].pop(sid, None)
+            run.get("memory", {}).pop(sid, None)
             if run["status"] == "waiting" and run["at"] == sid:     # pytanie dotyczyło starej wersji kroku
                 run.update(status="stopped", ask=None)
             self._save_run(run)
@@ -453,6 +462,7 @@ class Engine:
             self._advance(x, run)
         elif skip and run["at"]:
             run["steps"][run["at"]] = {"state": "skipped"}
+            run.get("memory", {}).pop(run["at"], None)
             run["frames"].pop(run["at"], None)
             self._advance(x, run)
         self._launch(x, run)
@@ -467,7 +477,7 @@ class Engine:
         if not run or run["status"] != "waiting" or not run["ask"].get("consent"):
             raise MacroError("nothing waits for permission")
         if yes:
-            run.setdefault("consents", []).append(run["ask"]["consent"])
+            run.setdefault("consents", []).append(run["ask"]["key"])
             self._launch(x, run)
         else:
             error = "the user did not allow this"
@@ -506,7 +516,7 @@ class Engine:
             last = self.runs.get(x["id"])
             names = {**{p["name"]: p["value"] for p in x["params"]}, **(last["values"] if last else {})}
             args = self._arguments(block, new, names)
-        ctx = Context()
+        ctx = Context(journal=self._journal(x["name"]))
         try:
             output = _plain(block.run(ctx, **args))
         except NeedsConsent as e:
@@ -676,7 +686,8 @@ class Engine:
                 state["progress"] = str(text)[:200]
                 self._touch()
 
-            ctx = Context(lambda: mid in self.stopping, progress, tuple(run.get("consents", ())))
+            ctx = Context(lambda: mid in self.stopping, progress, tuple(run.get("consents", ())),
+                          run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]))
             started = time.monotonic()
             output, error, stopped, consent = None, None, False, None
             try:
@@ -698,7 +709,8 @@ class Engine:
                 if consent:
                     run["steps"][sid] = {"state": "waiting"}
                     run["ask"] = {"step": sid, "question": str(consent), "who": "user",
-                                  "consent": consent.what, "subject": consent.subject}
+                                  "consent": consent.what, "subject": consent.subject,
+                                  "key": consent.key, "plan": consent.plan}
                     return self._finish(run, "waiting")
                 if error:
                     run["steps"][sid] = {**result, "error": error}
@@ -706,6 +718,7 @@ class Engine:
                 if output is not None:
                     result["output"] = output
                 run["steps"][sid] = result
+                run["memory"].pop(sid, None)
                 if step.get("save_as"):
                     run["values"][step["save_as"]] = output
                 if step["block"] == "log":
@@ -713,6 +726,10 @@ class Engine:
                     del run["log"][:-LOG_LINES]
                 self._advance(x, run)
                 self._save_run(run)
+
+
+def _private(path: str, flags: int) -> int:
+    return os.open(path, flags, 0o600)
 
 
 def compare(left: Any, how: str, right: Any) -> bool:

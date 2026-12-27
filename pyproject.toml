@@ -16,6 +16,7 @@ dependencies = [
     "starlette>=1.6.0",
     "uvicorn>=0.53.0",
     "anyio>=4.15.1",
+    "send2trash>=2.2.0",
 ]
 
 [tool.pytest.ini_options]

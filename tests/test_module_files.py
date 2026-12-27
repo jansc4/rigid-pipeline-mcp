@@ -1,5 +1,11 @@
 """Klocki modułu Pliki, uruchamiane przez silnik tak jak w makrze."""
 
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+
 import docx
 import pytest
 from ebooklib import epub
@@ -217,3 +223,148 @@ def test_trying_an_overwrite_does_not_skip_the_permission(do, tmp_path):
     (tmp_path / "a").write_text("old")
     out = do("write_file", path=str(tmp_path / "a"), content="new", mode="overwrite")
     assert not out["ok"] and "macro_run" in out["error"] and (tmp_path / "a").read_text() == "old"
+
+
+# --- przenieś, kopiuj, usuń -----------------------------------------------
+
+@pytest.fixture
+def trash(monkeypatch, tmp_path):
+    """Kosz w folderze testu, żeby nie zaśmiecać prawdziwego."""
+    folder = tmp_path / "kosz"
+    folder.mkdir()
+
+    def fake(path):
+        os.rename(path, folder / os.path.basename(path))
+    monkeypatch.setattr("send2trash.send2trash", fake)
+    return folder
+
+
+@pytest.fixture
+def stuff(tmp_path):
+    root = tmp_path / "stuff"
+    (root / "dir").mkdir(parents=True)
+    for name in ("a.txt", "b.txt", "dir/c.txt"):
+        (root / name).write_text(name)
+    (root / "out").mkdir()
+    return root
+
+
+def names(folder):
+    return sorted(str(p.relative_to(folder)) for p in folder.rglob("*") if p.is_file())
+
+
+def block(name, files, **args):
+    return {"block": name, "args": {"files": [str(f) for f in files], **{k: str(v) for k, v in args.items()}}, "save_as": "out"}
+
+
+def allow(engine):
+    engine.op_allow("user", "w")
+    engine.wait("w", 5)
+    return engine.runs["w"]
+
+
+def test_move_shows_the_whole_list_and_asks_once(engine, stuff):
+    run = finish(engine, block("move_files", [stuff / "a.txt", stuff / "b.txt", stuff / "dir"], to=stuff / "out"))
+    assert run["status"] == "waiting" and names(stuff / "out") == []
+    assert [(p["path"], p["size"], p["folder"]) for p in run["ask"]["plan"]] == [
+        (str(stuff / "a.txt"), 5, False), (str(stuff / "b.txt"), 5, False), (str(stuff / "dir"), 9, True)]
+    assert "3 files" in engine.text(engine._macro("w"))["question"]
+    run = allow(engine)
+    assert run["status"] == "done", run
+    assert names(stuff) == ["out/a.txt", "out/b.txt", "out/dir/c.txt"]
+    assert run["values"]["out"][0] == str(stuff / "out" / "a.txt")
+    journal = [json.loads(line) for line in (engine.folder / "journal.jsonl").read_text().splitlines()]
+    assert [(j["action"], j["macro"]) for j in journal] == [("move", "w")] * 3 and journal[0]["to"].endswith("out/a.txt")
+
+
+def test_existing_targets_stop_everything(engine, stuff):
+    (stuff / "out" / "b.txt").write_text("old")
+    run = finish(engine, block("move_files", [stuff / "a.txt", stuff / "b.txt"], to=stuff / "out"))
+    assert run["status"] == "failed" and "b.txt. Nothing was changed" in run["error"]
+    engine.op_change("user", "w", 1, {"if_exists": "number"})
+    engine.op_resume("user", "w")
+    engine.wait("w", 5)
+    allow(engine)
+    assert names(stuff / "out") == ["a.txt", "b (2).txt", "b.txt"]
+    assert (stuff / "out" / "b.txt").read_text() == "old"
+
+
+def test_replaced_file_goes_to_trash(engine, stuff, trash):
+    (stuff / "out" / "a.txt").write_text("old")
+    run = finish(engine, block("copy_files", [stuff / "a.txt", stuff / "b.txt"], to=stuff / "out", if_exists="overwrite"))
+    assert [p["replaces"] for p in run["ask"]["plan"]] == [True, False]
+    assert allow(engine)["status"] == "done"
+    assert (stuff / "out" / "a.txt").read_text() == "a.txt" and (trash / "a.txt").read_text() == "old"
+    assert (stuff / "a.txt").exists()
+
+
+def test_copy_does_not_ask_and_renames_one(engine, stuff):
+    run = finish(engine, block("copy_files", [stuff / "a.txt"], to=stuff / "nowy", new_name="x.txt"),
+                 block("copy_files", [stuff / "dir", stuff / "dir/c.txt"], to=stuff / "nowy"))
+    assert run["status"] == "done", run
+    assert names(stuff / "nowy") == ["dir/c.txt", "x.txt"]
+
+
+def test_delete_goes_to_trash_after_permission(engine, stuff, trash):
+    run = finish(engine, block("delete_files", [stuff / "a.txt", stuff / "dir", stuff / "a.txt"]))
+    assert run["status"] == "waiting" and len(run["ask"]["plan"]) == 2 and (stuff / "a.txt").exists()
+    engine.op_allow("user", "w", yes=False)
+    assert names(trash) == [] and (stuff / "a.txt").exists()
+    engine.op_resume("user", "w")
+    engine.wait("w", 5)
+    assert allow(engine)["status"] == "done"
+    assert names(trash) == ["a.txt", "dir/c.txt"] and names(stuff) == ["b.txt"]
+
+
+def test_permission_covers_only_the_list_that_was_shown(engine, stuff, trash):
+    listed = {"block": "set", "args": {"value": f"{stuff}/a.txt"}, "save_as": "lista"}
+    run = finish(engine, listed, {"block": "delete_files", "args": {"files": "{lista}"}})
+    engine.op_add("model", "w", {"block": "set", "args": {"value": f"{stuff}/b.txt"}, "save_as": "lista"}, before=2)
+    run["values"]["lista"] = f"{stuff}/b.txt"       # lista zmieniona już po pokazaniu
+    run = allow(engine)
+    assert run["status"] == "waiting" and run["ask"]["plan"][0]["path"] == f"{stuff}/b.txt" and names(trash) == []
+
+
+def test_half_done_list_is_finished_without_repeating(engine, stuff, monkeypatch):
+    real, broken = shutil.move, [True]
+
+    def move(source, target):
+        if source.endswith("b.txt") and broken:
+            broken.pop()
+            raise OSError("disk problem")
+        return real(source, target)
+    monkeypatch.setattr("modules.files.shutil.move", move)
+    finish(engine, block("move_files", [stuff / "a.txt", stuff / "b.txt"], to=stuff / "out"))
+    assert allow(engine)["error"] == "disk problem" and names(stuff / "out") == ["a.txt"]
+    engine.op_resume("model", "w")                  # ten sam zatwierdzony plan: bez drugiego pytania
+    engine.wait("w", 5)
+    run = engine.runs["w"]
+    assert run["status"] == "done" and names(stuff / "out") == ["a.txt", "b.txt"]
+    assert len(run["values"]["out"]) == 2 and run["memory"] == {}
+
+
+@pytest.mark.parametrize("name, files, args, message", [
+    ("move_files", ["a.txt", "brak"], {"to": "out"}, "there is no file"),
+    ("move_files", ["a.txt"], {"to": ""}, "already in this folder"),
+    ("move_files", ["dir"], {"to": "dir/x"}, "into itself"),
+    ("move_files", ["a.txt", "b.txt"], {"to": "out", "new_name": "x"}, "single file"),
+    ("copy_files", ["a.txt"], {"to": "out", "new_name": "../x"}, "without a folder"),
+    ("copy_files", ["a.txt"], {"to": "b.txt"}, "is a file"),
+    ("copy_files", ["a.txt"], {"to": "", "if_exists": "overwrite"}, "replace itself"),
+])
+def test_bad_lists_change_nothing(engine, stuff, name, files, args, message):
+    before = names(stuff)
+    args = {**args, "to": stuff / args["to"]}
+    run = finish(engine, block(name, [stuff / f for f in files], **args))
+    assert run["status"] == "failed" and message in run["error"], run["error"]
+    assert names(stuff) == before
+
+
+def test_home_folder_can_not_be_deleted(engine):
+    assert "home folder" in finish(engine, block("delete_files", [Path.home()]))["error"]
+
+
+def test_file_hash(do, stuff):
+    (stuff / "copy").write_text("a.txt")
+    one, two = (do("file_hash", path=str(stuff / n))["output"] for n in ("a.txt", "copy"))
+    assert one == two == hashlib.sha1(b"a.txt").hexdigest()
