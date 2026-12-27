@@ -1,9 +1,9 @@
 """
-modules/llm.py — szybkie pytania do lokalnego modelu w LM Studio.
+modules/llm.py — szybkie pytania do lokalnego modelu (llama.cpp, LM Studio, Ollama).
 
-Używa natywnego API (/api/v1), bo tylko ono pozwala wyłączyć myślenie i mówi,
-który model jest załadowany. Gdy go nie ma (starsze LM Studio albo inny
-serwer zgodny z OpenAI), przechodzi na /v1/chat/completions.
+Pusty adres = serwer domyślny z okna, a bez niego pierwszy, który odpowiada.
+W LM Studio używa natywnego API (/api/v1), bo tylko ono mówi, który model
+jest załadowany. Inne serwery pyta przez /v1/chat/completions.
 """
 
 import base64
@@ -11,13 +11,15 @@ import json
 import os
 import re
 import threading
+from pathlib import Path
 
 import httpx
 
 from engine.blocks import Gives, Module, choice, flag, items, long_text, model, number, text
 
 MODULE = Module("llm", "Lokalny model")
-URL = os.environ.get("LM_STUDIO_URL", "http://localhost:1234")
+# LM Studio, llama-server (8081 i domyślny 8080), Ollama
+SERVERS = [f"http://127.0.0.1:{port}" for port in (1234, 8081, 8080, 11434)]
 YES = {"yes", "tak", "true"}
 NO = {"no", "nie", "false"}
 
@@ -34,10 +36,10 @@ ANSWERS = {"text": "tekst", "yes_no": "tak albo nie", "one_of": "jedna z listy",
               prompt=long_text("Pytanie"),
               answer=choice("Rodzaj odpowiedzi", ANSWERS, "text"),
               options=items("Możliwe odpowiedzi albo nazwy pól", optional=True, when={"answer": ["one_of", "fields"]}),
-              model=model("Model (puste = załadowany w LM Studio)"),
+              model=model("Model (puste = załadowany)"),
               thinking=flag("Pozwól modelowi najpierw pomyśleć (wolniej)", False),
               timeout=number("Limit czasu w sekundach", 120, advanced=True),
-              url=text("Adres serwera", URL, advanced=True))
+              url=text("Adres serwera (puste = znajdź sam)", "", advanced=True))
 def local_model(ctx, prompt, answer, options, model, thinking, timeout, url):
     return question(ctx, prompt, answer, options, model, thinking, timeout, url)
 
@@ -48,7 +50,7 @@ def question(ctx, prompt, answer: str, options: list, model: str, thinking: bool
     wanted = [str(o).strip() for o in options if str(o).strip()]
     if answer in ("one_of", "fields") and not wanted:
         raise ValueError(f"answer={answer} needs options")
-    server = Server(ctx, url, timeout)
+    server = connect(ctx, url, timeout)
     name = server.pick(model)
     if images and server.sees(name) is False:
         raise ValueError(f"the model {name} can't look at pictures; load one that can or choose it in this block")
@@ -85,6 +87,25 @@ def _read(kind: str, said: str, wanted: list[str]):
     return next((o for o in wanted if o.casefold() == plain), None)
 
 
+def connect(ctx, url: str = "", timeout: float = 120) -> "Server":
+    """Serwer pod podanym adresem, domyślny z ustawień albo pierwszy z modelem gotowym do pracy."""
+    if chosen := str(url or "").strip() or ctx.settings.get("llm") or os.environ.get("LOCAL_MODEL_URL"):
+        return Server(ctx, chosen, timeout)
+    idle = None
+    for address in SERVERS:
+        server = Server(ctx, address, timeout)
+        try:
+            listed = server.models(wait=5)
+        except ValueError:      # nic tam nie ma albo to nie serwer modeli
+            continue
+        if any(m["loaded"] is not False for m in listed):
+            return server
+        idle = idle or server
+    if idle is None:
+        raise ValueError("no local model server answers; start llama-server, LM Studio or Ollama, or set url")
+    return idle
+
+
 class Server:
     def __init__(self, ctx, url: str, timeout: float = 120):
         self.ctx = ctx
@@ -95,11 +116,11 @@ class Server:
         self.headers = {"authorization": f"Bearer {token}"} if token else {}
         self.known: dict[str, dict] = {}
 
-    def _send(self, method: str, path: str, body: dict | None = None) -> httpx.Response:
+    def _send(self, method: str, path: str, body: dict | None = None, wait: float = 0) -> httpx.Response:
         """Zapytanie w osobnym wątku, żeby „Zatrzymaj” działało od razu."""
         box: list = []
         # trust_env=False: adres lokalny nie idzie przez proxy
-        http = httpx.Client(timeout=httpx.Timeout(self.timeout, connect=5), headers=self.headers, trust_env=False)
+        http = httpx.Client(timeout=httpx.Timeout(wait or self.timeout, connect=5), headers=self.headers, trust_env=False)
 
         def work() -> None:
             try:
@@ -117,23 +138,30 @@ class Server:
             http.close()
         answer = box[0]
         if isinstance(answer, httpx.TimeoutException) and not isinstance(answer, httpx.ConnectTimeout):
-            raise ValueError(f"the model did not answer within {self.timeout:g} s")
+            raise ValueError(f"the model did not answer within {wait or self.timeout:g} s")
         if isinstance(answer, httpx.HTTPError):
-            raise ValueError(f"nothing answers at {self.url}; start the server in LM Studio")
+            raise ValueError(f"nothing answers at {self.url}; start the model server or change url")
         if isinstance(answer, Exception):
             raise answer
         return answer
 
-    def models(self) -> list[dict]:
-        """[{name, title, loaded}], załadowane na początku."""
-        answer = self._send("GET", "/api/v1/models")
-        listed = answer.json().get("models") if answer.status_code == 200 else None
+    def _list(self, path: str, key: str, wait: float) -> list[dict] | None:
+        answer = self._send("GET", path, wait=wait)
+        try:
+            found = answer.json().get(key) if answer.status_code == 200 else None
+        except (ValueError, AttributeError):
+            return None
+        return found if isinstance(found, list) else None
+
+    def models(self, wait: float = 0) -> list[dict]:
+        """[{name, title, loaded}], załadowane na początku; loaded=None: serwer tego nie mówi."""
+        listed = self._list("/api/v1/models", "models", wait)
         if listed is None:
             self.native = False
-            answer = self._send("GET", "/v1/models")
-            if answer.status_code != 200:
-                raise ValueError(f"the server refused to list models: {answer.status_code}")
-            return [{"name": m["id"], "title": m["id"], "loaded": None} for m in answer.json().get("data", [])]
+            if (listed := self._list("/v1/models", "data", wait)) is None:
+                raise ValueError(f"there is no model server at {self.url}")
+            self.known = {m["id"]: m for m in listed}
+            return [{"name": m["id"], "title": Path(m["id"]).name, "loaded": None} for m in listed]
         found = []
         for m in listed:
             if m.get("type") != "llm":
@@ -151,19 +179,28 @@ class Server:
         if self.native:
             listed = [m for m in listed if m["loaded"]]
         if not listed:
-            raise ValueError("no model is loaded in LM Studio; load one or choose a model in this block")
+            raise ValueError("no model is loaded; load one or choose a model in this block")
         return listed[0]["name"]
 
     def sees(self, name: str) -> bool | None:
         """Czy model ogląda obrazy; None = serwer tego nie mówi."""
-        return (self.known.get(name, {}).get("capabilities") or {}).get("vision")
+        about = self.known.get(name, {})
+        if takes := (about.get("architecture") or {}).get("input_modalities"):     # llama.cpp
+            return "image" in takes
+        about = about.get("capabilities")
+        return about.get("vision") if isinstance(about, dict) else None
 
     def ask(self, name: str, prompt: str, thinking: bool, images: list[bytes] = ()) -> str:
         urls = ["data:image/png;base64," + base64.b64encode(png).decode() for png in images]
         if not self.native:
-            answer = self._send("POST", "/v1/chat/completions", {
+            body = {
                 "model": name, "messages": [{"role": "user", "content": prompt if not urls else [
-                    {"type": "text", "text": prompt}, *({"type": "image_url", "image_url": {"url": u}} for u in urls)]}], "temperature": 0})
+                    {"type": "text", "text": prompt}, *({"type": "image_url", "image_url": {"url": u}} for u in urls)]}], "temperature": 0}
+            llama = self.known.get(name, {}).get("owned_by") == "llamacpp"
+            switch = {"chat_template_kwargs": {"enable_thinking": thinking}} if llama else {} if thinking else {"reasoning_effort": "none"}
+            answer = self._send("POST", "/v1/chat/completions", {**body, **switch})
+            if answer.status_code == 400 and switch:        # serwer nie zna tego przełącznika
+                answer = self._send("POST", "/v1/chat/completions", body)
         else:
             body = {"model": name, "input": prompt if not urls else [
                 {"type": "text", "content": prompt}, *({"type": "image", "data_url": u} for u in urls)], "temperature": 0, "store": False}
@@ -172,7 +209,7 @@ class Server:
                 body["reasoning"] = setting
             answer = self._send("POST", "/api/v1/chat", body)
         if answer.status_code != 200:
-            raise ValueError(f"LM Studio refused the question ({answer.status_code}): {answer.text[:300]}")
+            raise ValueError(f"the model server refused the question ({answer.status_code}): {answer.text[:300]}")
         data = answer.json()
         if self.native:
             said = "".join(part.get("content", "") for part in data.get("output", []) if part.get("type") == "message")

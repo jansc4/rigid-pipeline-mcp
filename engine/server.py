@@ -158,6 +158,11 @@ class App:
                 raise MacroError("only the user can change the default database, in the window")
             e.set_default_db(str(args.get("db") or ""))
             return {"rev": e.rev}
+        if op == "default_llm":
+            if by != "user":
+                raise MacroError("only the user can change the default model server, in the window")
+            e.set_default_llm(str(args.get("url") or "").strip())
+            return {"rev": e.rev}
         if op in ("windows", "look"):
             if by != "user":
                 raise MacroError("use macro_do with the window block instead")
@@ -166,9 +171,10 @@ class App:
             except (ValueError, RuntimeError) as problem:
                 raise MacroError(str(problem)) from None
         if op == "models":
-            from modules.llm import URL, Server
+            from modules.llm import connect
             try:
-                return {"models": Server(Context(), args.get("url") or URL, 10).models()}
+                server = connect(Context(settings=e.settings()), args.get("url") or "", 10)
+                return {"models": server.models(), "url": server.url, "default": e.settings().get("llm") or ""}
             except ValueError as problem:
                 raise MacroError(str(problem)) from None
         if op == "chapters":

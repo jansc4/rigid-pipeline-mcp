@@ -110,7 +110,20 @@ class Engine:
         chosen = Path(path).expanduser()
         if not chosen.is_absolute():
             raise MacroError(f"path must be a full path, got {path}")
-        m.write_json(self.folder / "settings.json", {"db": str(chosen)})
+        self._save_setting("db", str(chosen))
+
+    def set_default_llm(self, url: str) -> None:
+        """Pusty adres = silnik sam szuka serwera."""
+        if url and not url.startswith(("http://", "https://")):
+            raise MacroError(f"url must start with http://, got {url}")
+        self._save_setting("llm", url)
+
+    def _save_setting(self, key: str, value: str) -> None:
+        try:
+            saved = json.loads((self.folder / "settings.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        m.write_json(self.folder / "settings.json", {**saved, key: value})
         self._touch()
 
     def _journal(self, macro: str):

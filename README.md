@@ -96,7 +96,7 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (rest
 - The engine listens on 127.0.0.1 only and requires a token kept in `engine.json` (readable by you only).
 
 **Adding blocks:** put a file with a `MODULE` in `modules/`; see the
-docstring of `engine/blocks.py`. So far there are `screen` (windows, clicks, clipboard, waiting; KDE Wayland only), `system` (computer data, a bash command), `db` (SQLite tables), `llm` (one question to the model in LM Studio), `logic` and `files` (find, read, write, hash, move, copy, delete, folder summary, metadata). The older
+docstring of `engine/blocks.py`. So far there are `screen` (windows, clicks, clipboard, waiting; KDE Wayland only), `system` (computer data, a bash command), `db` (SQLite tables), `llm` (one question to a local model: llama.cpp, LM Studio or Ollama, found by itself or set in the window), `logic` and `files` (find, read, write, hash, move, copy, delete, folder summary, metadata). The older
 tools (`files_*`, `screen_*` and so on) are separate and will be moved
 into modules one at a time. After changing `engine/web/window.js`, run
 `uv run python dsh-plugin/build.py`.
@@ -207,7 +207,7 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness 
 - Silnik słucha tylko na 127.0.0.1 i wymaga tokenu z `engine.json` (czytasz go tylko Ty).
 
 **Nowe klocki:** dodaj do `modules/` plik z obiektem `MODULE`, przykład
-jest na początku `engine/blocks.py`. Na razie są `screen` (okna, klikanie, schowek, czekanie; tylko KDE na Waylandzie), `system` (dane komputera, komenda bash), `db` (tabele SQLite), `llm` (jedno pytanie do modelu w LM Studio), `logic` i `files` (szukanie, czytanie, zapis, suma kontrolna, przenoszenie, kopiowanie, usuwanie, przegląd folderu, dane pliku).
+jest na początku `engine/blocks.py`. Na razie są `screen` (okna, klikanie, schowek, czekanie; tylko KDE na Waylandzie), `system` (dane komputera, komenda bash), `db` (tabele SQLite), `llm` (jedno pytanie do lokalnego modelu: llama.cpp, LM Studio albo Ollama, znajdowany sam albo ustawiony w oknie), `logic` i `files` (szukanie, czytanie, zapis, suma kontrolna, przenoszenie, kopiowanie, usuwanie, przegląd folderu, dane pliku).
 Starsze narzędzia (`files_*`, `screen_*` i inne) działają osobno i będą
 przenoszone do modułów po jednym. Po zmianie `engine/web/window.js`
 uruchom `uv run python dsh-plugin/build.py`.

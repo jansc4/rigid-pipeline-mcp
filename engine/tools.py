@@ -77,7 +77,9 @@ async def list():
 async def create(name: str, desc: str, params: dict[str, Any] | None = None):
     """Creates an empty macro. desc: one sentence on what it does, so it can be found later.
     params: values that change between runs with their defaults, e.g. {"count": 10}; steps use them as {count}.
-    Then build it step by step with macro_do or macro_add."""
+    Then build it step by step with macro_do or macro_add.
+    Only for simple jobs: a few steps, at most one loop or if. The user designs the complex ones in the window;
+    if no saved macro fits such a job, don't build it, tell the user and write a short sketch of the steps."""
     return await _macro("create", name=name, desc=desc, params=params)
 
 

@@ -57,6 +57,7 @@ def pipeline(call):
 class Studio:
     def __init__(self):
         self.answers, self.asked, self.native, self.delay = [], [], True, 0
+        self.other = {"id": "only"}
         self.models = [
             {"type": "embedding", "key": "embed", "loaded_instances": [{"id": "embed"}]},
             {"type": "llm", "key": "big", "display_name": "Big", "loaded_instances": []},
@@ -83,7 +84,7 @@ def studio():
             if self.path == "/api/v1/models" and s.native:
                 self.reply({"models": s.models})
             elif self.path == "/v1/models":
-                self.reply({"data": [{"id": "only"}]})
+                self.reply({"data": [s.other]})
             else:
                 self.reply({"error": "no"}, 404)
 

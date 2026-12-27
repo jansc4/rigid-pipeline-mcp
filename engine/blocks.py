@@ -106,7 +106,7 @@ def window(label: str) -> Field:
 
 
 def model(label: str) -> Field:
-    return Field(label, "model", "", False)     # w oknie lista modeli z LM Studio
+    return Field(label, "model", "", False)     # w oknie lista modeli z lokalnego serwera
 
 
 def flag(label: str, default: bool = False, advanced: bool = False) -> Field:

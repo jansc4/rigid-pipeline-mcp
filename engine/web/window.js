@@ -161,8 +161,10 @@ function createMacroWindow(React, api) {
     [/^answer=\w+ needs options/, () => 'Wpisz możliwe odpowiedzi albo nazwy pól, po jednej w wierszu.'],
     [/^the model answered twice in a wrong form: (.*)/s, (a) => `Model dwa razy odpowiedział w złej postaci: ${a}`],
     [/^the model did not answer within (.*) s/, (a) => `Model nie odpowiedział w ciągu ${a} s.`],
-    [/^nothing answers at (.*);.*/s, (a) => `Nic nie odpowiada pod adresem ${a}. Włącz serwer w LM Studio.`],
-    [/^no model is loaded.*/, () => 'W LM Studio nie ma załadowanego modelu. Załaduj go albo wybierz model w tym klocku.'],
+    [/^nothing answers at (.*);.*/s, (a) => `Nic nie odpowiada pod adresem ${a}. Włącz serwer modelu albo zmień adres.`],
+    [/^no local model server answers.*/, () => 'Nie widzę lokalnego modelu. Włącz llama-server, LM Studio albo Ollamę, albo wpisz adres serwera.'],
+    [/^there is no model server at (.*)/s, (a) => `Pod adresem ${a} nie ma serwera modeli.`],
+    [/^no model is loaded.*/, () => 'Serwer nie ma załadowanego modelu. Załaduj go albo wybierz model w tym klocku.'],
     [/^the list is empty.*/, () => 'Lista jest pusta, więc nie ma na czym próbować.'],
     [/^exit code (\d+): (.*)/s, (a, b) => `Komenda skończyła się błędem ${a}: ${b === 'the command wrote nothing' ? 'nic nie wypisała' : b.replace(/ characters left out/, ' znaków pominięto')}`],
     [/^the command did not finish within (.*) s.*/s, (a) => `Komenda nie skończyła się w ${a} s, więc ją zatrzymałem.`],
@@ -371,14 +373,19 @@ function createMacroWindow(React, api) {
   function ModelField({ label, url, value, onPick }) {
     const [list, setList] = useState(null);
     const [error, setError] = useState('');
-    const load = () => api.call('models', { url }).then((r) => { setList(r.models); setError(''); }, (e) => { setList([]); setError(polish(e.message)); });
+    const [where, setWhere] = useState({});
+    const load = () => api.call('models', { url }).then((r) => { setList(r.models); setWhere(r); setError(''); }, (e) => { setList([]); setWhere({}); setError(polish(e.message)); });
+    const setDefault = (address) => api.call('default_llm', { url: address }).then(load, (e) => setError(polish(e.message)));
     useEffect(() => { load(); }, [url]);
     const known = (list || []).some((m) => m.name === value);
     return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } }, h('label', null, label,
       h('select', { value, onChange: (e) => onPick(e.target.value), onFocus: () => { if (error) load(); } },
-        h('option', { value: '' }, list && list.some((m) => m.loaded) ? `załadowany: ${list.find((m) => m.loaded).title}` : 'załadowany w LM Studio'),
+        h('option', { value: '' }, list && list.some((m) => m.loaded) ? `załadowany: ${list.find((m) => m.loaded).title}` : list && list.length === 1 ? `załadowany: ${list[0].title}` : 'załadowany'),
         value && !known && h('option', { value }, value),
         (list || []).map((m) => h('option', { key: m.name, value: m.name }, m.title + (m.loaded ? ' (załadowany)' : ''))))),
+    where.url && h('div', { className: 'rpw-row rpw-soft' }, `Serwer: ${where.url}`,
+      where.url !== where.default && h(Btn, { onClick: () => setDefault(where.url) }, 'Ustaw jako domyślny'),
+      where.default && !url && h(Btn, { onClick: () => setDefault('') }, 'Szukaj automatycznie')),
     error && h('p', { className: 'rpw-soft' }, error));
   }
   const visible = (field, args, fields) => !field.when || Object.entries(field.when).every(([name, values]) => values.includes(args[name] === undefined ? fields.find((f) => f.name === name).default : args[name]));

@@ -90,3 +90,27 @@ def test_trying_one_item_reads_what_it_needs(engine, studio, tmp_path):
     assert not (tmp_path / "out").exists() and "w" not in engine.runs
     with pytest.raises(MacroError, match="can't be tried"):
         engine.try_step("w", 4)
+
+
+def test_llama_server_is_found_and_does_not_think(engine, studio, monkeypatch):
+    studio.native = False
+    studio.other = {"id": "/models/qwen.gguf", "owned_by": "llamacpp", "architecture": {"input_modalities": ["text", "image"]}}
+    monkeypatch.setattr("modules.llm.SERVERS", ["http://127.0.0.1:9", studio.url])
+    engine.op_create("model", "auto")
+    assert engine.do("model", "auto", {"block": "local_model", "args": {"prompt": "x"}, "save_as": "a"})["output"] == "ok"
+    assert studio.asked[0]["chat_template_kwargs"] == {"enable_thinking": False}
+    from engine.blocks import Context
+    from modules.llm import connect
+    server = connect(Context())
+    server.models()
+    assert server.sees("/models/qwen.gguf") is True
+    monkeypatch.setattr("modules.llm.SERVERS", ["http://127.0.0.1:9"])
+    assert "no local model server" in engine.do("model", "auto", {"block": "local_model", "args": {"prompt": "x"}})["error"]
+
+
+def test_default_server_from_the_window_keeps_other_settings(engine, studio, monkeypatch, tmp_path):
+    monkeypatch.setattr("modules.llm.SERVERS", [])
+    engine.set_default_db(str(tmp_path / "moja.db"))
+    engine.set_default_llm(studio.url)
+    assert engine.settings()["db"].endswith("moja.db")
+    assert engine.do("model", "t", {"block": "local_model", "args": {"prompt": "x"}, "save_as": "a"})["output"] == "ok"

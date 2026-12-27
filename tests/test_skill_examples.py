@@ -33,7 +33,7 @@ def play(monkeypatch, tmp_path, studio, request):
     probe.write_text("#!/bin/sh\necho 12.5\n")
     probe.chmod(0o755)
     monkeypatch.setenv("PATH", f"{probe.parent}:{os.environ['PATH']}")
-    monkeypatch.setenv("LM_STUDIO_URL", studio.url)
+    monkeypatch.setenv("LOCAL_MODEL_URL", studio.url)
     macro = request.getfixturevalue("macro")      # silnik startuje dopiero z gotowym środowiskiem
 
     def allow():

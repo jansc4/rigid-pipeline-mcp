@@ -78,7 +78,7 @@ def pc(monkeypatch, tmp_path):
     monkeypatch.setattr(desk, "clip_image", lambda: fake.clip)
     monkeypatch.setattr(desk, "set_clip", lambda data, kind="": setattr(fake, "clip", data))
     monkeypatch.setattr(desk, "clear_clip", lambda: setattr(fake, "clip", b""))
-    monkeypatch.setattr(screen, "URL", "http://127.0.0.1:9")
+    monkeypatch.setattr("modules.llm.SERVERS", [])
     yield fake
     desk.hands.close()
 
@@ -158,6 +158,8 @@ def test_local_model_helps_only_when_it_is_sure(engine, do, pc, monkeypatch, sur
     pc.events = []
 
     class Server:
+        url = "http://qwen"
+
         def __init__(self, *_):
             pass
 
@@ -171,7 +173,7 @@ def test_local_model_helps_only_when_it_is_sure(engine, do, pc, monkeypatch, sur
             assert len(images) == 2
             return sure if "same control" in prompt else str(number(engine, sorted((engine.folder / "shots").glob("*-marks.png"))[-1].name[:16], 230, 70))
 
-    monkeypatch.setattr(screen, "Server", Server)
+    monkeypatch.setattr(screen, "connect", lambda *_: Server())
     monkeypatch.setattr(llm, "Server", Server)
     assert run(engine)["status"] == status and pc.clicks() == (["b"] if status == "done" else [])
 

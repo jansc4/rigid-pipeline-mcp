@@ -15,6 +15,12 @@ The user sees and edits the same macro in a window (`macro_window`).
 3. `macro_run`. If it stops, fix **only that step** with `macro_change`, then
    `macro_continue`. Finished steps are not repeated. Never build it again.
 
+**Simple or complex.** Build a macro yourself only when it is simple: a few steps
+and at most one loop or one `if`. The user designs the complex ones in the window.
+There your job is to find the right macro, run it with the right `params` and fix
+a single step. If no saved macro fits a complex task, don't build it: tell the user
+none fits and write a short sketch, one line per step.
+
 **Results.** Every result has a name, and later steps use it as `{name}`.
 One field: `{m.author}`. Inside `each`: `{item}` and `{i}`. Never retype a
 result, not even a short one: write `{name}`.

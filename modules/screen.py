@@ -18,7 +18,7 @@ from blocks.portal import parse_chord
 from engine.blocks import (Gives, Module, NeedsSpot, choice, flag, items, long_text, model, new_file, number, spot, text,
                            window)
 from modules import _desk as desk
-from modules.llm import ANSWERS, URL, Server, question
+from modules.llm import ANSWERS, connect, question
 
 MODULE = Module("screen", "Ekran")
 WAIT = "Ile sekund czekać na element"
@@ -253,9 +253,9 @@ def wait_for(ctx, until, at, timeout):
               kind="model",
               prompt=long_text("Pytanie"), answer=choice("Rodzaj odpowiedzi", ANSWERS, "yes_no"),
               options=items("Możliwe odpowiedzi albo nazwy pól", optional=True, when={"answer": ["one_of", "fields"]}),
-              model=model("Model (puste = załadowany w LM Studio)"),
+              model=model("Model (puste = załadowany)"),
               thinking=flag("Pozwól modelowi najpierw pomyśleć (wolniej)", False),
-              timeout=number("Limit czasu w sekundach", 120, advanced=True), url=text("Adres serwera", URL, advanced=True))
+              timeout=number("Limit czasu w sekundach", 120, advanced=True), url=text("Adres serwera (puste = znajdź sam)", "", advanced=True))
 def ask_image(ctx, prompt, answer, options, model, thinking, timeout, url):
     _ask_for_hands(ctx)
     if ctx.single:
@@ -395,7 +395,7 @@ def _guess(ctx, at: dict, image) -> tuple[float, float] | None:
     home = ctx.settings["home"]
     ctx.progress("element wygląda inaczej, pytam lokalny model")
     try:
-        server = Server(ctx, URL, 60)
+        server = connect(ctx, "", 60)
         name = server.pick("")
         if server.sees(name) is False:
             return None
@@ -412,11 +412,11 @@ def _guess(ctx, at: dict, image) -> tuple[float, float] | None:
         x, y, w, h = info["elements"][number - 1]
         piece = old._load(str(desk.shot_file(home, shot)))[max(0, y - 10):y + h + 10, max(0, x - 10):x + w + 10]
         if question(ctx, "Do both pictures show the same control of an app: the same text or icon, with the same purpose? A different "
-                    "color or size is fine. If you are not sure, answer no.", "yes_no", [], name, False, 60, URL,
+                    "color or size is fine. If you are not sure, answer no.", "yes_no", [], name, False, 60, server.url,
                     [_small(wanted), _small(piece)]) != "yes":
             return None
         found = desk.pin(home, number, shot)
-    except ValueError:              # brak LM Studio albo niepewna odpowiedź: zapytamy człowieka
+    except ValueError:              # brak serwera albo niepewna odpowiedź: zapytamy człowieka
         return None
     ctx.shared.setdefault("variants", {}).setdefault(at["anchor"], []).append(found["anchor"])
     ctx.show("Element wyglądał inaczej niż na wycinku. Wskazał go lokalny model.")
