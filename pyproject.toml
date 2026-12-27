@@ -11,6 +11,8 @@ dependencies = [
     "ebooklib>=0.18",
     "pypdf",
     "python-docx",
+    "opencv-python-headless>=4.10",
+    "jeepney>=0.8",
 ]
 
 [tool.pytest.ini_options]

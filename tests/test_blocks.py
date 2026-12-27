@@ -23,7 +23,8 @@ def test_gateway_exposes_all_tools():
         "files_file_hash", "files_find_files", "files_read_file", "files_write_file",
         "files_preview_op", "files_execute_op", "meta_get_metadata", "fs_analyze_folder",
         "llm_build_prompts", "llm_ask_llm", "db_schema", "db_query", "db_execute",
-        "run_pipeline",
+        "screen_screenshot", "screen_check_screen", "screen_run_macro",
+        "screen_make_anchor", "run_pipeline",
     }
 
 

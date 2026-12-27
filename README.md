@@ -13,7 +13,7 @@ into one call via `run_pipeline`.
 
 ### Architecture
 
-`gateway.py` mounts five independent `FastMCP` sub-servers into one process:
+`gateway.py` mounts six independent `FastMCP` sub-servers into one process:
 
 | Sub-server | Tools | Namespace |
 |---|---|---|
@@ -22,6 +22,7 @@ into one call via `run_pipeline`.
 | analysis | folder extension breakdown + tree | `fs_*` |
 | llm | local-model queries via LM Studio (OpenAI-compatible) | `llm_*` |
 | sql | SQLite schema/query/execute | `db_*` |
+| screen | screenshots, image anchors, mouse/keyboard macros for desktop apps | `screen_*` |
 | orchestrator | `run_pipeline` — compose any of the above in one call | — |
 
 ### Running it
@@ -49,6 +50,18 @@ them, and map a block over a list:
 See `.claude/skills/rigid-pipeline/SKILL.md` for the full tool catalog
 and pipeline mechanics (`save_as`/`for_each`/`item_arg`/`@refs`).
 
+### Screen macros
+
+For repetitive work in apps without an API: the model plans once, then
+`screen_run_macro` replays the steps on its own and returns to the model
+only at checkpoints. Clicks go where a small image fragment (an anchor)
+is found, not to fixed coordinates; if it is missing or ambiguous, the
+macro stops.
+
+Requires KDE Plasma on Wayland (`spectacle`, `wl-clipboard`,
+`xdg-desktop-portal-kde`), display scale 100%. The first run shows a
+system permission dialog.
+
 ### Safety
 
 Anything that writes or deletes (`write_file`, `execute_op`,
@@ -71,7 +84,7 @@ MCP, albo składanymi w jedno wywołanie przez `run_pipeline`.
 
 ### Architektura
 
-`gateway.py` montuje pięć niezależnych sub-serwerów `FastMCP` w jednym
+`gateway.py` montuje sześć niezależnych sub-serwerów `FastMCP` w jednym
 procesie:
 
 | Sub-serwer | Narzędzia | Namespace |
@@ -81,6 +94,7 @@ procesie:
 | analysis | skład folderu wg rozszerzeń + drzewo | `fs_*` |
 | llm | zapytania do lokalnego modelu przez LM Studio (OpenAI-compatible) | `llm_*` |
 | sql | schema/query/execute na SQLite | `db_*` |
+| screen | zrzuty ekranu, kotwice obrazowe, makra myszy i klawiatury dla aplikacji okienkowych | `screen_*` |
 | orchestrator | `run_pipeline` — składa dowolne z powyższych w jednym wywołaniu | — |
 
 ### Uruchomienie
@@ -107,6 +121,18 @@ między nimi, i zmapować klocek po liście:
 
 Pełny katalog narzędzi i mechanika pipeline'u (`save_as`/`for_each`/
 `item_arg`/`@refs`) — w `.claude/skills/rigid-pipeline/SKILL.md`.
+
+### Makra ekranowe
+
+Do powtarzalnej pracy w aplikacjach bez API: model planuje raz, potem
+`screen_run_macro` sam odtwarza kroki i wraca do modelu tylko w punktach
+kontrolnych. Klika tam, gdzie znajdzie mały wycinek obrazu (kotwicę), a
+nie w stałe współrzędne; gdy kotwicy brak albo jest niejednoznaczna,
+makro się zatrzymuje.
+
+Wymaga KDE Plasma na Waylandzie (`spectacle`, `wl-clipboard`,
+`xdg-desktop-portal-kde`) i skali ekranu 100%. Przy pierwszym
+uruchomieniu system pyta o zgodę.
 
 ### Bezpieczeństwo
 

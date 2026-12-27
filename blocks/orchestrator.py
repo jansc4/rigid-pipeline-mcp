@@ -17,6 +17,7 @@ from blocks.analysis import analyze_folder
 from blocks.file_ops import execute_op, file_hash, find_files, preview_op, read_file, write_file
 from blocks.llm import ask_llm, build_prompts
 from blocks.metadata import get_metadata
+from blocks.screen import check_screen, make_anchor, run_macro, screenshot
 from blocks.sql import db_execute, db_query, db_schema
 
 mcp = FastMCP("orchestrator")
@@ -35,6 +36,10 @@ REGISTRY: dict[str, Callable[..., Any]] = {
     "db_schema": db_schema,
     "db_query": db_query,
     "db_execute": db_execute,
+    "screenshot": screenshot,
+    "make_anchor": make_anchor,
+    "check_screen": check_screen,
+    "run_macro": run_macro,
     # kolejne klocki dopisujemy tu w miarę portowania
 }
 
