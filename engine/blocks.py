@@ -37,11 +37,19 @@ class NeedsConsent(Exception):
         self.what, self.subject, self.key, self.plan, self.lasting = what, subject, key, plan, lasting
 
 
+class NeedsSpot(Exception):
+    """Klocek nie widzi elementu. Człowiek wskaże go na zrzucie, a krok ruszy od nowa."""
+
+    def __init__(self, field: str, reason: str, shot: str):
+        super().__init__(reason)
+        self.field, self.shot = field, shot
+
+
 @dataclass(frozen=True)
 class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
-                                    # | database | table | new_table | filter | mapping | sql | bash
+                                    # | database | table | new_table | filter | mapping | sql | bash | spot | window
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -89,6 +97,14 @@ def bash_command(label: str) -> Field:
     return Field(label, "bash")                 # klocek dostaje macros.Bash
 
 
+def spot(label: str, optional: bool = False, when: dict[str, list[str]] | None = None) -> Field:
+    return Field(label, "spot", "" if optional else None, not optional, when=when)  # {"anchor", "dx", "dy"}, wskazywane na zrzucie
+
+
+def window(label: str) -> Field:
+    return Field(label, "window")               # w oknie lista otwartych okien
+
+
 def model(label: str) -> Field:
     return Field(label, "model", "", False)     # w oknie lista modeli z LM Studio
 
@@ -113,8 +129,8 @@ def files(label: str) -> Field:
     return Field(label, "files")        # lista ścieżek
 
 
-def new_file(label: str) -> Field:
-    return Field(label, "new_file")     # plik, którego może jeszcze nie być
+def new_file(label: str, optional: bool = False) -> Field:
+    return Field(label, "new_file", "" if optional else None, not optional)     # plik, którego może jeszcze nie być
 
 
 def choice(label: str, choices: dict[str, str], default: str | None = None) -> Field:
@@ -170,11 +186,16 @@ class Context:
     def __init__(self, stopping: Callable[[], bool] = lambda: False,
                  progress: Callable[[str], None] = lambda text: None, allowed: tuple[str, ...] = (),
                  memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None,
-                 settings: dict | None = None):
+                 settings: dict | None = None, shared: dict | None = None, macro: str = "",
+                 single: bool = False, by: str = "user"):
         self._stopping = stopping
         self._allowed = allowed
         self.stopping = stopping
         self.settings = settings or {}  # ustawienia z okna: db (domyślna baza), backups (folder kopii)
+        self.shared = {} if shared is None else shared      # wspólne dla kroków jednego uruchomienia, np. wybrane okno
+        self.macro = macro
+        self.single, self.by = single, by       # krok wykonywany osobno i kto go zlecił: user | model
+        self.shot: str | None = None    # id zrzutu po tym kroku, patrz modules/_desk.py
         self.memory = {} if memory is None else memory      # przetrwa zatrzymanie kroku, znika po jego końcu
         self.journal = journal          # (co, ścieżka, dokąd): trwały dziennik zmian na dysku
         self.progress = progress        # krótki tekst widoczny przy działającym kroku

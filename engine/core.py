@@ -19,12 +19,13 @@ from pathlib import Path
 from typing import Any
 
 from engine import macros as m
-from engine.blocks import Block, Context, NeedsConsent, Stopped, load_modules
+from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, Stopped, load_modules
 from engine.macros import MacroError
 
 LOG_LINES = 200
 UNDO_STEPS = 50
 MAX_ROUNDS = 100_000
+GRANT_SECONDS = 30 * 60
 FINISHED = ("done", "skipped")
 
 
@@ -49,6 +50,9 @@ class Engine:
         self.stopping: set[str] = set()
         self.threads: dict[str, threading.Thread] = {}
         self.approved: dict[str, list[str]] = {}    # trwałe zgody na komendy; poza makrem, żeby model ich nie dopisał
+        self.requests: dict[str, dict] = {}         # zgody, na które czeka krok wykonywany osobno (macro_do)
+        self.granted: dict[tuple[str, str], float] = {}     # (makro, klucz) -> do kiedy ważna zgoda dla macro_do
+        self.last_shot: str | None = None           # obraz, który ostatnio dostał model: jego numery elementów
         self._load()
 
     # --- dysk -------------------------------------------------------------
@@ -164,6 +168,26 @@ class Engine:
         macro.setdefault("changes", []).append({"by": by, "text": text, "at": time.time()})
         del macro["changes"][:-30]
 
+    def _pinned(self, step: dict) -> dict:
+        """Wskazania elementów na zrzucie (numer, punkt) zamienia na kotwice, także w krokach w środku."""
+        block = self.blocks.get(step.get("block", "")) if isinstance(step, dict) else None
+        if block is None:
+            return step                     # new_step powie, co jest nie tak
+        out = dict(step)
+        if isinstance(step.get("args"), dict):
+            out["args"] = dict(step["args"])
+            for name, value in step["args"].items():
+                if name in block.fields and block.fields[name].type == "spot" and value not in (None, ""):
+                    from modules._desk import pin
+                    try:
+                        out["args"][name] = pin(str(self.folder), value, self.last_shot)
+                    except ValueError as e:
+                        raise MacroError(f"{name}: {e}") from None
+        for branch in ("steps", "else"):
+            if isinstance(step.get(branch), list):
+                out[branch] = [self._pinned(s) for s in step[branch]]
+        return out
+
     def _place(self, macro: dict, after=None, before=None, inside=None, branch: str = "steps") -> tuple[list, int, Any]:
         """Gdzie wstawić: za krokiem, przed krokiem, na końcu wnętrza kroku albo na końcu makra."""
         given = [x for x in (after, before, inside) if x not in (None, "")]
@@ -198,7 +222,7 @@ class Engine:
         run = self.runs.get(macro["id"])
         if not run:
             return None
-        view = {k: run.get(k) for k in ("status", "at", "ask", "error", "started", "updated")}
+        view = {k: run.get(k) for k in ("status", "at", "ask", "error", "started", "updated", "shot")}
         view["log"] = [{**line, "text": _short(line["text"])} for line in run["log"]]
         view["values"] = {k: _short(v) for k, v in run["values"].items()}
         view["steps"] = {sid: {k: (_short(v) if k == "output" else v) for k, v in s.items()}
@@ -210,7 +234,7 @@ class Engine:
     def view(self, macro: dict) -> dict:
         return {**{k: macro.get(k) for k in ("id", "name", "desc", "params", "steps", "changes", "updated")},
                 "can_undo": bool(self.undo.get(macro["id"])) and not self._running(macro),
-                "run": self._run_view(macro)}
+                "run": self._run_view(macro), "request": self.requests.get(macro["id"])}
 
     def brief(self, macro: dict) -> dict:
         run = self.runs.get(macro["id"])
@@ -228,7 +252,19 @@ class Engine:
             return out
         out["status"] = run["status"]
         n = m.number_of(macro, run["at"]) if run["at"] else None
-        if run["status"] == "waiting":
+        if run["status"] == "waiting" and run["ask"].get("note"):
+            out["question"] = f"your own note for this moment: {run['ask']['question']}"
+            out["goal"] = macro["desc"] or macro["name"]
+            if run["ask"]["rounds"]:
+                out["progress"] = "round " + ", ".join(run["ask"]["rounds"])
+            out["next"] = ("This is your note to yourself. Compare the goal with the results and the picture. If all is well, "
+                           "macro_continue with a short answer. If not, fix the steps with macro_change first.")
+        elif run["status"] == "waiting" and run["ask"].get("spot"):
+            out["question"] = run["ask"]["question"]
+            out["next"] = (f"Look at the picture. If you clearly see the element of step {n}, macro_change that step with "
+                           f"{{\"{run['ask']['spot']}\": its number}} and macro_continue. If you are not sure, ask the user "
+                           "to click it in the macro window (macro_window gives its address).")
+        elif run["status"] == "waiting":
             out["question"] = run["ask"]["question"]
             out["next"] = ("Only the user can allow this, with a button in the macro window (macro_window gives its "
                            "address). Tell them, then check with macro_show." if run["ask"].get("consent") else
@@ -246,8 +282,8 @@ class Engine:
         saved = {k: _short(v, 300) for k, v in run["values"].items() if k not in out["params"]}
         if saved:
             out["saved"] = saved
-        if run.get("image"):
-            out["image"] = run["image"]
+        if image := self._shown_image(run.get("shot")) or run.get("image"):
+            out["image"] = image
         if run["log"]:
             out["log"] = [_short(line["text"], 300) for line in run["log"][-10:]]
         return out
@@ -317,7 +353,7 @@ class Engine:
     def op_add(self, by: str, macro: str, step: dict, after=None, before=None, inside=None,
                branch: str = "steps") -> dict:
         x = self._macro(macro)
-        new = m.new_step(self.blocks, step)
+        new = m.new_step(self.blocks, self._pinned(step))
         steps, i, parent = self._place(x, after, before, inside, branch)
         if by == "model" and x.get("touched"):
             new["mark"] = {"kind": "added"}
@@ -335,7 +371,7 @@ class Engine:
         self._guard(x, sid, moving=False)
         old = m.find(x, sid)
         block = self.blocks[old["block"]]
-        merged = m.check_args(block, {**old["args"], **(args or {})})
+        merged = m.check_args(block, {**old["args"], **self._pinned({"block": old["block"], "args": args or {}})["args"]})
         merged = {k: v for k, v in merged.items() if v not in (None, "") or block.fields[k].required}
         name = m.check_name(save_as) if save_as else save_as
         self._change(x, by, f"change {old['block']}")
@@ -462,7 +498,7 @@ class Engine:
         if unknown := set(params or {}) - set(values):
             raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
-               "values": {**values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [],
+               "values": {**values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [], "shared": {},
                "started": time.time()}
         self.runs[x["id"]] = run
         self._launch(x, run)
@@ -476,7 +512,9 @@ class Engine:
                              "there is nothing to continue; use run")
         if run["status"] == "waiting" and not skip and run["ask"].get("consent"):
             raise MacroError("only the user can allow this, with a button in the macro window")
-        if run["status"] == "waiting" and not skip:
+        if run["status"] == "waiting" and not skip and run["ask"].get("spot"):
+            pass                            # ten sam krok jeszcze raz, zwykle już z nowym wskazaniem
+        elif run["status"] == "waiting" and not skip:
             if answer in (None, ""):
                 raise MacroError(f"the macro waits for an answer to: {run['ask']['question']}")
             step = m.find(x, run["at"])
@@ -499,6 +537,14 @@ class Engine:
         run = self._paused(x)
         if by != "user":
             raise MacroError("only the user can allow this, with a button in the macro window")
+        if request := self.requests.pop(x["id"], None):
+            if yes and request["lasting"]:
+                self.approved.setdefault(x["id"], []).append(request["key"])
+                m.write_json(self.folder / "approved.json", self.approved)
+            elif yes:
+                self.granted[x["id"], request["key"]] = time.time() + GRANT_SECONDS
+            self._touch()
+            return x
         if not run or run["status"] != "waiting" or not run["ask"].get("consent"):
             raise MacroError("nothing waits for permission")
         if yes:
@@ -534,7 +580,7 @@ class Engine:
         """Wykonuje jeden krok od razu i dopisuje go do makra tylko wtedy, gdy się udał (i save)."""
         with self.lock:
             x = self._macro(macro)
-            new = m.new_step(self.blocks, step)
+            new = m.new_step(self.blocks, self._pinned(step))
             block = self.blocks[new["block"]]
             if block.run is None:
                 raise MacroError(f"{block.name} can't be tried on its own; add it with macro_add")
@@ -545,25 +591,92 @@ class Engine:
             last = self.runs.get(x["id"])
             names = {**{p["name"]: p["value"] for p in x["params"]}, **(last["values"] if last else {})}
             args = self._arguments(block, new, names)
-        ctx = Context(allowed=self._approved(x["id"]), journal=self._journal(x["name"]), settings=self.settings())
+            shared = copy.deepcopy(last.get("shared", {})) if last else {}
+            now = time.time()
+            keys = [k for (mid, k), until in self.granted.items() if mid == x["id"] and until > now]
+            if by == "user":
+                keys.append("screen")       # sam klika na podglądzie, więc nie pytamy, czy wolno
+        ctx = Context(allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
+                      shared=shared, macro=x["id"], single=True, by=by)
+        output, error = None, None
         try:
             output = _plain(block.run(ctx, **args))
         except NeedsConsent as e:
-            return {"ok": False, "image": None, "macro": x,
-                    "error": f"{e}. Add the step with macro_add and macro_run the macro: the user will be asked in the window"}
+            with self.lock:
+                self.requests[x["id"]] = {"consent": e.what, "subject": e.subject, "key": e.key, "plan": e.plan,
+                                          "lasting": e.lasting, "question": str(e)}
+                self._touch()
+            return {"ok": False, "macro": x, "shot": None, "image": None,
+                    "error": f"{e}. A question with a button is now in the macro window (macro_window gives its address). "
+                             "Tell the user, then call this again with the same arguments"}
         except Exception as e:
-            return {"ok": False, "error": _message(e), "image": ctx.image, "macro": x}
+            error = _message(e)
         with self.lock:
             x = self._macro(x["id"])
-            if save:
+            for key in keys:
+                if key == "screen" and by == "model":       # praca na ekranie to wiele kroków pod rząd
+                    self.granted[x["id"], key] = time.time() + GRANT_SECONDS
+                else:
+                    self.granted.pop((x["id"], key), None)
+            if by == "model" and ctx.shot:
+                self.last_shot = ctx.shot
+            result = {"shot": ctx.shot, "image": self._shown_image(ctx.shot) if by == "model" else None}
+            if not error and save:
                 self.op_add(by, x["id"], new, after=after)
-            if save and new.get("save_as"):
+            if shared or (not error and save and new.get("save_as")):
                 run = self.runs.setdefault(x["id"], {
                     "macro": x["id"], "status": "done", "at": None, "in": None, "frames": {}, "steps": {}, "log": [],
                     "values": names, "ask": None, "error": None, "started": time.time()})
-                run["values"][new["save_as"]] = output
+                run["shared"] = shared
+                if not error and save and new.get("save_as"):
+                    run["values"][new["save_as"]] = output
                 self._save_run(run)
-        return {"ok": True, "output": _short(output), "text": ctx.model_text, "saved": save, "image": ctx.image, "macro": x}
+        if error:
+            return {"ok": False, "error": error, "macro": x, **result}
+        return {"ok": True, "output": _short(output), "text": ctx.model_text, "saved": save, "macro": x, **result}
+
+    def look(self, ref: str, step=None, back: str = "") -> str:
+        """Świeży zrzut do wskazania elementu: okno, w którym pracuje ten krok, albo cały pulpit."""
+        from modules import _desk as desk
+        with self.lock:
+            x = self._macro(ref)
+            every = [s for s, _ in m.walk(x["steps"])]
+            sid = m.step_id(x, step) if step not in (None, "") else None
+            before = every[:[s["id"] for s in every].index(sid)] if sid else every
+            name = next((s["args"]["name"] for s in reversed(before) if s["block"] == "window"), None)
+            names = {p["name"]: p["value"] for p in x["params"]} | (self.runs.get(x["id"]) or {}).get("values", {})
+        shared = {}
+        if name:
+            name = str(m.fill(name, names))
+            found = desk.find_window(name)
+            if found is None:
+                raise MacroError(f"there is no window {name!r}; open windows: {'; '.join(w['title'] for w in desk.windows())}")
+            shared["window"] = {"name": name, "id": found["id"]}
+            desk.activate(found["id"])
+            time.sleep(0.6)
+        shot = desk.take(str(self.folder), shared)
+        if back:
+            self.back_to(back)
+        return shot
+
+    def back_to(self, title: str) -> None:
+        """Wysuwa z powrotem okno makr, żeby dało się klikać dalej na podglądzie."""
+        from modules import _desk as desk
+        try:
+            if found := next((w for w in desk.windows() if title.casefold() in w["title"].casefold()), None):
+                desk.activate(found["id"])
+        except ValueError:
+            pass
+
+    def _shown_image(self, shot: str | None) -> str | None:
+        """Zrzut z numerami elementów, taki jak go widzi model."""
+        if not shot:
+            return None
+        from modules._desk import marked
+        try:
+            return str(marked(str(self.folder), shot))
+        except ValueError:
+            return None
 
     def try_step(self, ref: str, step) -> dict:
         """Próba jednego kroku na pierwszym elemencie, bez zapisu i bez uruchamiania makra.
@@ -699,6 +812,16 @@ class Engine:
             run["steps"][sid] = {"state": "waiting"}
             run["ask"] = {"step": sid, "question": str(args["question"]), "who": args["who"]}
             return "waiting"
+        elif kind == "note":
+            rounds = [run["frames"][a] for a in m.ancestors(x, sid) if "i" in run["frames"].get(a, {})]
+            if rounds and rounds[0]["i"] % max(1, int(args["every"])):
+                run["steps"][sid] = {"state": "skipped"}
+                self._advance(x, run)
+                return None
+            run["steps"][sid] = {"state": "waiting"}
+            run["ask"] = {"step": sid, "question": str(args["note"]), "who": "model", "note": True,
+                          "rounds": [f"{f['i']} of {f['n']}" for f in reversed(rounds)]}
+            return "waiting"
         return None
 
     def wait(self, ref: str, seconds: float) -> dict:
@@ -716,84 +839,109 @@ class Engine:
         self.stopping.discard(run["macro"])
         self._save_run(run)
 
+    def _end(self, run: dict, status: str, error: str | None = None, shot: str | None = None) -> None:
+        """Koniec albo przerwa: razem z obrazem okna, w którym makro pracowało. Wołane bez blokady, bo zrzut trwa."""
+        if not shot and run.get("shared", {}).get("window"):
+            from modules.screen import picture
+            shot = picture(str(self.folder), run["shared"])
+        with self.lock:
+            run["shot"] = shot
+            self._finish(run, status, error)
+
     def _work(self, mid: str, run: dict) -> None:
         """Wątek jednego uruchomienia."""
-        while True:
-            with self.lock:
-                x = self.macros[mid]
-                if mid in self.stopping:
-                    return self._finish(run, "stopped")
-                if run["at"] is None and run["in"] is None:
-                    return self._finish(run, "done")
-                sid = run["at"] or run["in"][0]
-                step = m.find(x, sid)
-                block = self.blocks.get(step["block"])
-                try:
-                    if run["at"] is None:
-                        self._end_of_branch(x, run)
-                        self._touch()
-                        continue
-                    if block is None:
-                        raise MacroError(f"block {step['block']} is not installed any more")
-                    if block.run is None:
-                        if self._logic(x, run, step):
-                            return self._finish(run, "waiting")
-                        self._touch()
-                        continue
-                    args = self._arguments(block, step, self._names(x, run, sid))
-                except Exception as e:
-                    run["steps"][sid] = {"state": "failed", "error": _message(e)}
-                    return self._finish(run, "failed", _message(e))
-                state = {"state": "running", "progress": ""}
-                run["steps"][sid] = state
-                self._save_run(run)
+        while (ending := self._next(mid, run)) is None:
+            pass
+        self._end(run, *ending)
 
-            def progress(text: str, state=state) -> None:
-                state["progress"] = str(text)[:200]
-                self._touch()
-
-            ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(mid)),
-                          run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings())
-            started = time.monotonic()
-            output, error, stopped, consent = None, None, False, None
+    def _next(self, mid: str, run: dict) -> tuple | None:
+        """Jeden krok. Zwraca (stan, błąd, zrzut), gdy makro ma stanąć."""
+        with self.lock:
+            x = self.macros[mid]
+            if mid in self.stopping:
+                return ("stopped",)
+            if run["at"] is None and run["in"] is None:
+                return ("done",)
+            sid = run["at"] or run["in"][0]
+            step = m.find(x, sid)
+            block = self.blocks.get(step["block"])
             try:
-                output = _plain(block.run(ctx, **args))
-            except Stopped:
-                stopped = True
-            except NeedsConsent as e:
-                consent = e
+                if run["at"] is None:
+                    self._end_of_branch(x, run)
+                    self._touch()
+                    return None
+                if block is None:
+                    raise MacroError(f"block {step['block']} is not installed any more")
+                if block.run is None:
+                    if self._logic(x, run, step):
+                        return ("waiting",)
+                    self._touch()
+                    return None
+                args = self._arguments(block, step, self._names(x, run, sid))
             except Exception as e:
-                error = _message(e)
-            with self.lock:
-                x = self.macros[mid]
-                result = {"state": "failed" if error else "done", "seconds": round(time.monotonic() - started, 1)}
-                if ctx.image:
-                    result["image"] = run["image"] = ctx.image
-                if ctx.window_text:
-                    result["view"] = ctx.window_text
-                if stopped:
-                    run["steps"].pop(sid, None)
-                    return self._finish(run, "stopped")
-                if consent:
-                    run["steps"][sid] = {"state": "waiting"}
-                    run["ask"] = {"step": sid, "question": str(consent), "who": "user",
-                                  "consent": consent.what, "subject": consent.subject,
-                                  "key": consent.key, "plan": consent.plan, "lasting": consent.lasting}
-                    return self._finish(run, "waiting")
-                if error:
-                    run["steps"][sid] = {**result, "error": error}
-                    return self._finish(run, "failed", error)
-                if output is not None:
-                    result["output"] = output
-                run["steps"][sid] = result
-                run["memory"].pop(sid, None)
-                if step.get("save_as"):
-                    run["values"][step["save_as"]] = output
-                if step["block"] == "log":
-                    run["log"].append({"at": time.time(), "text": output})
-                    del run["log"][:-LOG_LINES]
-                self._advance(x, run)
-                self._save_run(run)
+                run["steps"][sid] = {"state": "failed", "error": _message(e)}
+                return "failed", _message(e)
+            state = {"state": "running", "progress": ""}
+            run["steps"][sid] = state
+            self._save_run(run)
+
+        def progress(text: str, state=state) -> None:
+            state["progress"] = str(text)[:200]
+            self._touch()
+
+        ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(mid)),
+                      run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
+                  copy.deepcopy(run.get("shared", {})), mid)
+        started = time.monotonic()
+        output, error, stopped, consent, lost = None, None, False, None, None
+        try:
+            output = _plain(block.run(ctx, **args))
+        except Stopped:
+            stopped = True
+        except NeedsConsent as e:
+            consent = e
+        except NeedsSpot as e:
+            lost = e
+        except Exception as e:
+            error = _message(e)
+        with self.lock:
+            x = self.macros[mid]
+            result = {"state": "failed" if error else "done", "seconds": round(time.monotonic() - started, 1)}
+            if ctx.image:
+                result["image"] = run["image"] = ctx.image
+            run["shared"] = ctx.shared
+            if ctx.shot:
+                result["shot"] = ctx.shot
+            if ctx.window_text:
+                result["view"] = ctx.window_text
+            if stopped:
+                run["steps"].pop(sid, None)
+                return ("stopped",)
+            if consent:
+                run["steps"][sid] = {"state": "waiting"}
+                run["ask"] = {"step": sid, "question": str(consent), "who": "user",
+                              "consent": consent.what, "subject": consent.subject,
+                              "key": consent.key, "plan": consent.plan, "lasting": consent.lasting}
+                return ("waiting",)
+            if lost:
+                run["steps"][sid] = {"state": "waiting"}
+                run["ask"] = {"step": sid, "question": str(lost), "who": "user", "spot": lost.field, "shot": lost.shot}
+                return "waiting", None, lost.shot
+            if error:
+                run["steps"][sid] = {**result, "error": error}
+                return "failed", error, ctx.shot
+            if output is not None:
+                result["output"] = output
+            run["steps"][sid] = result
+            run["memory"].pop(sid, None)
+            if step.get("save_as"):
+                run["values"][step["save_as"]] = output
+            if step["block"] == "log":
+                run["log"].append({"at": time.time(), "text": output})
+                del run["log"][:-LOG_LINES]
+            self._advance(x, run)
+            self._save_run(run)
+        return None
 
 
 def _private(path: str, flags: int) -> int:

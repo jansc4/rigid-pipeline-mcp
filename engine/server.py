@@ -107,6 +107,14 @@ class App:
 
     async def image(self, request: Request):
         run = self.engine.runs.get(request.query_params.get("macro", ""), {})
+        query = request.query_params
+        if "shot" in query or "anchor" in query:
+            from modules._desk import anchor_file, shot_file
+            home = str(self.engine.folder)
+            try:
+                return FileResponse(shot_file(home, query["shot"]) if "shot" in query else anchor_file(home, query["anchor"]))
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, 404)
         path = run.get("steps", {}).get(request.query_params.get("step", ""), {}).get("image")
         if not path or not Path(path).is_file():
             return JSONResponse({"error": "no image"}, 404)
@@ -149,6 +157,13 @@ class App:
                 raise MacroError("only the user can change the default database, in the window")
             e.set_default_db(str(args.get("db") or ""))
             return {"rev": e.rev}
+        if op in ("windows", "look"):
+            if by != "user":
+                raise MacroError("use macro_do with the window block instead")
+            try:
+                return self._windows() if op == "windows" else {"shot": e.look(args.get("macro"), args.get("step"), str(args.get("back") or ""))}
+            except (ValueError, RuntimeError) as problem:
+                raise MacroError(str(problem)) from None
         if op == "models":
             from modules.llm import URL, Server
             try:
@@ -163,7 +178,10 @@ class App:
         if op == "do":
             if by == "model":
                 e.check_fresh(args.get("macro"))
+            back = str(args.pop("back", "") or "")
             done = e.do(by, **args)
+            if back and done.get("shot"):
+                e.back_to(back)
             macro = done.pop("macro")
             extra = {"did": done}
         elif op == "show":
@@ -180,8 +198,15 @@ class App:
         if wait:
             macro = e.wait(macro["id"], wait)
         with e.lock:
+            if by == "model" and op in ("run", "resume", "show"):
+                e.last_shot = (e.runs.get(macro["id"]) or {}).get("shot") or e.last_shot
             return {"rev": e.rev, "id": macro["id"], **extra,
                     **({"text": e.text(macro)} if by == "model" else {"macro": e.view(macro)})}
+
+    @staticmethod
+    def _windows() -> dict:
+        from modules._desk import windows
+        return {"windows": [{"title": w["title"], "app": w["app"]} for w in windows()]}
 
     async def shutdown(self, request: Request):
         self.server.should_exit = True
@@ -223,7 +248,7 @@ def as_text(view: dict) -> str:
     if view.get("params"):
         lines.append("params: " + json.dumps(view["params"], ensure_ascii=False))
     lines += ["steps:", view["steps"]]
-    for key in ("status", "error", "question"):
+    for key in ("status", "error", "question", "goal", "progress"):
         if view.get(key):
             lines.append(f"{key}: {view[key]}")
     if view.get("saved"):

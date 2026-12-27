@@ -6,6 +6,7 @@ który model jest załadowany. Gdy go nie ma (starsze LM Studio albo inny
 serwer zgodny z OpenAI), przechodzi na /v1/chat/completions.
 """
 
+import base64
 import json
 import os
 import re
@@ -21,33 +22,43 @@ YES = {"yes", "tak", "true"}
 NO = {"no", "nie", "false"}
 
 
+ANSWERS = {"text": "tekst", "yes_no": "tak albo nie", "one_of": "jedna z listy", "fields": "konkretne pola"}
+
+
 @MODULE.block("local_model", "Lokalny model", "Asks the small local model one short question and returns its answer. Put "
               "earlier results into the prompt, e.g. Summarize in one sentence: {text}. For many items put it inside an "
               "each block. answer: text; yes_no gives yes or no, ready for an if block; one_of picks from options; "
               "fields returns the fields named in options.", kind="model", can_try=True,
               prompt=long_text("Pytanie"),
-              answer=choice("Rodzaj odpowiedzi", {"text": "tekst", "yes_no": "tak albo nie", "one_of": "jedna z listy",
-                                                  "fields": "konkretne pola"}, "text"),
+              answer=choice("Rodzaj odpowiedzi", ANSWERS, "text"),
               options=items("Możliwe odpowiedzi albo nazwy pól", optional=True, when={"answer": ["one_of", "fields"]}),
               model=model("Model (puste = załadowany w LM Studio)"),
               thinking=flag("Pozwól modelowi najpierw pomyśleć (wolniej)", False),
               timeout=number("Limit czasu w sekundach", 120, advanced=True),
               url=text("Adres serwera", URL, advanced=True))
 def local_model(ctx, prompt, answer, options, model, thinking, timeout, url):
+    return question(ctx, prompt, answer, options, model, thinking, timeout, url)
+
+
+def question(ctx, prompt, answer: str, options: list, model: str, thinking: bool, timeout: float, url: str,
+             images: list[bytes] = ()):
+    """Pytanie z odpowiedzią w zadanej postaci; zła postać: pyta jeszcze raz, potem błąd."""
     wanted = [str(o).strip() for o in options if str(o).strip()]
     if answer in ("one_of", "fields") and not wanted:
         raise ValueError(f"answer={answer} needs options")
     server = Server(ctx, url, timeout)
     name = server.pick(model)
-    question = prompt if isinstance(prompt, str) else json.dumps(prompt, ensure_ascii=False)
+    if images and server.sees(name) is False:
+        raise ValueError(f"the model {name} can't look at pictures; load one that can or choose it in this block")
+    asked = prompt if isinstance(prompt, str) else json.dumps(prompt, ensure_ascii=False)
     rule = {"text": "", "yes_no": "Answer with one word only: yes or no.",
             "one_of": "Answer with exactly one of these and nothing else:\n" + "\n".join(wanted),
             "fields": "Answer with only a JSON object that has exactly these fields: " + ", ".join(wanted)}[answer]
-    full = f"{question}\n\n{rule}" if rule else question
-    said = server.ask(name, full, thinking)
+    full = f"{asked}\n\n{rule}" if rule else asked
+    said = server.ask(name, full, thinking, images)
     result = _read(answer, said, wanted)
     if result is None:
-        said = server.ask(name, f"{full}\n\nYour previous answer was not in this form: {said[:300]}", thinking)
+        said = server.ask(name, f"{full}\n\nYour previous answer was not in this form: {said[:300]}", thinking, images)
         result = _read(answer, said, wanted)
     if result is None:
         raise ValueError(f"the model answered twice in a wrong form: {said[:200]!r}")
@@ -141,12 +152,19 @@ class Server:
             raise ValueError("no model is loaded in LM Studio; load one or choose a model in this block")
         return listed[0]["name"]
 
-    def ask(self, name: str, prompt: str, thinking: bool) -> str:
+    def sees(self, name: str) -> bool | None:
+        """Czy model ogląda obrazy; None = serwer tego nie mówi."""
+        return (self.known.get(name, {}).get("capabilities") or {}).get("vision")
+
+    def ask(self, name: str, prompt: str, thinking: bool, images: list[bytes] = ()) -> str:
+        urls = ["data:image/png;base64," + base64.b64encode(png).decode() for png in images]
         if not self.native:
             answer = self._send("POST", "/v1/chat/completions", {
-                "model": name, "messages": [{"role": "user", "content": prompt}], "temperature": 0})
+                "model": name, "messages": [{"role": "user", "content": prompt if not urls else [
+                    {"type": "text", "text": prompt}, *({"type": "image_url", "image_url": {"url": u}} for u in urls)]}], "temperature": 0})
         else:
-            body = {"model": name, "input": prompt, "temperature": 0, "store": False}
+            body = {"model": name, "input": prompt if not urls else [
+                {"type": "text", "content": prompt}, *({"type": "image", "data_url": u} for u in urls)], "temperature": 0, "store": False}
             allowed = ((self.known.get(name, {}).get("capabilities") or {}).get("reasoning") or {}).get("allowed_options") or []
             if (setting := "on" if thinking else "off") in allowed:     # inaczej serwer zgłasza błąd
                 body["reasoning"] = setting

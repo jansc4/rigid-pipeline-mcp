@@ -5,7 +5,7 @@ repeat, each, if, break i ask nie mają funkcji: zmieniają kolejność
 kroków, więc wykonuje je sam silnik (engine/core.py).
 """
 
-from engine.blocks import Module, choice, items, number, text
+from engine.blocks import Module, choice, items, long_text, number, text
 
 MODULE = Module("logic", "Logika")
 
@@ -29,6 +29,12 @@ MODULE.add("break", "Przerwij pętlę", "Leaves the nearest repeat or each. Put 
 MODULE.add("ask", "Zapytaj", "Pauses the macro with a question. who=user: the person answers. who=model: a note to "
            "yourself, you check something and answer. The answer is saved as {answer} (or under save_as).",
            kind="ask", question=text("Pytanie"), who=choice("Kto odpowiada", {"user": "Ja", "model": "Model"}, "user"))
+
+
+MODULE.add("note", "Notatka do siebie", "A note you leave for yourself. When the macro gets here it pauses and gives you the "
+           "note back with the goal (the macro's desc), the progress and a picture of the window, so you can check that all "
+           "is well. every: in a loop, only each N-th round. Your answer is saved as {answer} (or under save_as).",
+           kind="ask", note=long_text("O czym model ma sobie przypomnieć"), every=number("W pętli co ile powtórzeń", 1))
 
 
 @MODULE.block("wait", "Czekaj", "Waits the given number of seconds.", kind="wait", seconds=number("Sekundy", 1))

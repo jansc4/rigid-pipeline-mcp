@@ -234,6 +234,8 @@ def convert(name: str, field, value: Any) -> Any:
         if str(value).strip().lower() not in known:
             raise MacroError(f"{name} must be true or false, got {str(value)[:60]!r}")
         return known[str(value).strip().lower()]
+    if field.type == "spot" and value not in (None, "") and not (isinstance(value, dict) and "anchor" in value):
+        raise MacroError(f"{name} must point at an element of the last picture, got {str(value)[:60]!r}")
     if field.type in LINES and isinstance(value, str):
         return _lines(value)
     if field.type in ("list", "files") and not isinstance(value, list):
@@ -319,6 +321,10 @@ def new_step(blocks: dict[str, Block], raw: dict) -> dict:
 
 # --- widok tekstowy dla modelu --------------------------------------------
 
+def _shown(value: Any) -> str:
+    return "<element>" if isinstance(value, dict) and "anchor" in value else json.dumps(value, ensure_ascii=False)
+
+
 def outline(macro: dict, states: dict[str, dict] | None = None) -> str:
     """Makro jako krótka lista: numer, wcięcie, klocek, ustawienia, stan."""
     states = states or {}
@@ -329,7 +335,7 @@ def outline(macro: dict, states: dict[str, dict] | None = None) -> str:
         nonlocal n
         for step in steps:
             n += 1
-            parts = [step["block"]] + [f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in step["args"].items()]
+            parts = [step["block"]] + [f"{k}={_shown(v)}" for k, v in step["args"].items()]
             if step.get("save_as"):
                 parts.append(f"-> {{{step['save_as']}}}")
             if step.get("title"):

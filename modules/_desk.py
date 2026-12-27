@@ -1,0 +1,358 @@
+"""
+modules/_desk.py — pulpit dla klocków ekranowych: okna (KWin), zrzuty,
+kotwice, mysz z klawiaturą i schowek.
+
+Szukanie obrazu i sterowanie pochodzą ze starego bloku (blocks/screen.py,
+blocks/portal.py). Nowe jest to, co trzyma się między krokami: wybrane okno
+siedzi w ctx.shared, a jedna sesja sterowania służy wielu krokom.
+
+Zrzut (shot): shots/<id>.png z opisem w <id>.json. Kotwica: anchors/<skrót>.png,
+w makrze zapisana jako {"anchor": "<skrót>.png", "dx": 0, "dy": 0}.
+"""
+
+import fcntl
+import hashlib
+import json
+import re
+import secrets
+import subprocess
+import threading
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import cv2
+import numpy as np
+from jeepney import DBusAddress, new_method_call
+from jeepney.io.blocking import open_dbus_connection
+from jeepney.wrappers import unwrap_msg
+
+from blocks import control
+from blocks import screen as old
+from blocks.portal import PortalInput
+
+KEEP_SHOTS = 60
+AROUND = 350            # menu i dymki wychodzą poza okno najwyżej o tyle
+IDLE = 20               # po tylu sekundach bez ruchu oddajemy mysz
+SHOT_ID = re.compile(r"[0-9a-f]{16}")
+ANCHOR = re.compile(r"[0-9a-f]{16}\.png")
+
+
+# --- okna -----------------------------------------------------------------
+
+def _kwin(path: str, interface: str, method: str, signature: str, body: tuple):
+    try:
+        with open_dbus_connection(bus="SESSION") as bus:
+            address = DBusAddress(path, "org.kde.KWin", interface)
+            return unwrap_msg(bus.send_and_get_reply(new_method_call(address, method, signature, body), timeout=5))
+    except Exception as e:
+        raise ValueError(f"can't reach the KDE window manager: {e}") from None
+
+
+def window_info(uid: str) -> dict | None:
+    info = {k: v[1] for k, v in _kwin("/KWin", "org.kde.KWin", "getWindowInfo", "s", (uid,))[0].items()}
+    if not info:
+        return None
+    return {"id": uid, "title": info["caption"], "app": info["resourceClass"], "normal": info["type"] == 0 and not info["skipTaskbar"],
+            "rect": [round(info[k]) for k in ("x", "y", "width", "height")]}
+
+
+def windows() -> list[dict]:
+    found = _kwin("/WindowsRunner", "org.kde.krunner1", "Match", "s", ("",))[0]
+    ids = dict.fromkeys(match[0].split("_", 1)[1] for match in found)       # każde okno bywa na liście dwa razy
+    return [w for uid in ids if (w := window_info(uid)) and w["normal"]]
+
+
+def find_window(name: str) -> dict | None:
+    wanted = name.strip().casefold()
+    listed = windows()
+    found = [w for w in listed if wanted == w["title"].casefold()] or \
+        [w for w in listed if wanted in w["title"].casefold() or wanted == w["app"].casefold()]
+    if len(found) > 1:
+        raise ValueError(f"{len(found)} windows match {name!r}: {'; '.join(w['title'] for w in found)}. Write more of the title")
+    return found[0] if found else None
+
+
+def activate(uid: str) -> None:
+    _kwin("/WindowsRunner", "org.kde.krunner1", "Run", "ss", (f"0_{uid}", ""))
+
+
+def area(shared: dict, wide: bool = False) -> list[int] | None:
+    """Prostokąt wybranego okna w pikselach pulpitu; None = cały pulpit."""
+    chosen = shared.get("window")
+    if not chosen:
+        return None
+    info = window_info(chosen["id"])
+    if info is None:
+        info = find_window(chosen["name"])      # program uruchomiony od nowa ma nowe okno
+        if info is None:
+            raise ValueError(f"the window {chosen['name']!r} is gone")
+        chosen["id"] = info["id"]
+    x, y, w, h = info["rect"]
+    return [x - AROUND, y - AROUND, w + 2 * AROUND, h + 2 * AROUND] if wide else [x, y, w, h]
+
+
+def clip(region: list[int] | None, image) -> list[int]:
+    height, width = image.shape[:2]
+    if region is None:
+        return [0, 0, width, height]
+    x0, y0 = max(0, region[0]), max(0, region[1])
+    x1, y1 = min(width, region[0] + region[2]), min(height, region[1] + region[3])
+    if x1 - x0 < 20 or y1 - y0 < 20:
+        raise ValueError("the window is outside the screen")
+    return [x0, y0, x1 - x0, y1 - y0]
+
+
+# --- zrzuty ---------------------------------------------------------------
+
+def take(home: str, shared: dict, image=None) -> str:
+    """Zapisuje obraz wybranego okna i zwraca id zrzutu."""
+    folder = Path(home) / "shots"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    image = old._grab() if image is None else image
+    window = clip(area(shared), image)
+    region = clip(area(shared, wide=True), image) if shared.get("menu") else window
+    piece = old._crop(image, region)[0]
+    shot = f"{time.time_ns():016x}"[-16:]
+    old._save(piece, folder / f"{shot}.png")
+    (folder / f"{shot}.json").write_text(json.dumps({"region": region, "window": window, **elements(piece)}))
+    for stale in sorted(folder.glob("*.json"))[:-KEEP_SHOTS]:
+        for name in (stale, stale.with_suffix(".png"), folder / f"{stale.stem}-marks.png"):
+            name.unlink(missing_ok=True)
+    return shot
+
+
+def shot_file(home: str, shot: str) -> Path:
+    path = Path(home) / "shots" / f"{shot}.png"
+    if not SHOT_ID.fullmatch(str(shot)) or not path.is_file():
+        raise ValueError("this picture is too old; take a new one")
+    return path
+
+
+def _scale(width: int) -> float:
+    return max(1.0, width / old.VIEW_MAX_WIDTH)
+
+
+def marked(home: str, shot: str) -> Path:
+    """Ten sam zrzut z czerwonymi numerami elementów, zmniejszony dla modelu."""
+    source = shot_file(home, shot)
+    path = source.with_name(f"{shot}-marks.png")
+    if not path.is_file():
+        image = old._load(str(source))
+        scale = _scale(image.shape[1])
+        image = old._draw_marks(image, json.loads(source.with_suffix(".json").read_text())["elements"], scale)
+        if scale > 1:
+            image = cv2.resize(image, None, fx=1 / scale, fy=1 / scale, interpolation=cv2.INTER_AREA)
+        old._save(image, path)
+    return path
+
+
+def elements(image) -> dict:
+    """Ikony, napisy i przyciski, a za nimi pola: duże albo puste prostokąty, często ledwo odcięte od tła."""
+    small = old._elements(image)
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    edges = cv2.dilate(cv2.Canny(gray, 6, 14), np.ones((3, 3), np.uint8))
+    height, width = gray.shape
+    fields: list[list[int]] = []
+    for contour in cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(contour)
+        if w < 80 or h < 20 or w * h > 0.8 * width * height or cv2.contourArea(contour) < 0.93 * w * h:
+            continue
+        if all(max(abs(a - b) for a, b in zip((x, y, w, h), other)) > 12 for other in small + fields):
+            fields.append([x, y, w, h])
+    fields.sort(key=lambda b: (b[1] // 12, b[0]))
+    return {"elements": small + fields, "fields": len(fields)}
+
+
+# --- kotwice --------------------------------------------------------------
+
+def anchor_file(home: str, name: str) -> Path:
+    path = Path(home) / "anchors" / str(name)
+    if not ANCHOR.fullmatch(str(name)) or not path.is_file():
+        raise ValueError("the picture of this element is missing; point at the element again")
+    return path
+
+
+def pin(home: str, given, last: str | None) -> dict:
+    """Wskazanie -> kotwica. Numer elementu albo {x, y} z obrazu dla modelu, {shot, x, y} z okna."""
+    if isinstance(given, dict) and "anchor" in given:
+        anchor_file(home, given["anchor"])
+        return {k: given[k] for k in ("anchor", "dx", "dy", "outside") if given.get(k)}
+    number = int(given) if str(given).strip().isdigit() else None
+    point = isinstance(given, dict) and {"x", "y"} <= set(given)
+    if number is None and not point:
+        raise ValueError(f"point at an element with its red number from the last picture, got {str(given)[:60]!r}")
+    shot = given.get("shot", last) if point else last
+    if not shot:
+        raise ValueError("there is no picture yet; macro_do the window block first, it returns one with numbers")
+    source = shot_file(home, shot)
+    image, info = old._load(str(source)), json.loads(source.with_suffix(".json").read_text())
+    if point:
+        scale = 1 if given.get("shot") else _scale(image.shape[1])
+        px, py = round(float(given["x"]) * scale), round(float(given["y"]) * scale)
+        if not (0 <= px < image.shape[1] and 0 <= py < image.shape[0]):
+            raise ValueError("this point is outside the picture")
+        hit = [b for b in reversed(info["elements"]) if b[0] <= px < b[0] + b[2] and b[1] <= py < b[1] + b[3]]
+        box = min(hit, key=lambda b: b[2] * b[3]) if hit else [max(0, px - 20), max(0, py - 14), 40, 28]
+    else:
+        if not 1 <= number <= len(info["elements"]):
+            raise ValueError(f"no element {number}; the last picture has {len(info['elements'])}")
+        box = info["elements"][number - 1]
+        px, py = box[0] + box[2] // 2, box[1] + box[3] // 2
+    small = info["elements"][:len(info["elements"]) - info.get("fields", 0)]
+    name, hit = (_beside(home, image, box, small) if box not in small and box in info["elements"] else None) or _cut(home, image, box)
+    out = {"anchor": name, "dx": px - hit["x"], "dy": py - hit["y"]}
+    x, y = info["region"][0] + px, info["region"][1] + py
+    wx, wy, ww, wh = info["window"]
+    out["outside"] = not (wx <= x < wx + ww and wy <= y < wy + wh)
+    return {k: v for k, v in out.items() if v}
+
+
+def _beside(home: str, image, field: list[int], small: list[list[int]]) -> tuple[str, dict] | None:
+    """Treść pola się zmienia, więc kotwicą jest najbliższy element obok, a pole wyznacza odległość od niego."""
+    x, y, w, h = field
+
+    def distance(b: list[int]) -> int:
+        return max(x - b[0] - b[2], b[0] - x - w, 0) + max(y - b[1] - b[3], b[1] - y - h, 0)
+
+    outside = [b for b in small if b[0] + b[2] <= x + 6 or b[0] >= x + w - 6 or b[1] + b[3] <= y + 6 or b[1] >= y + h - 6]
+    for box in sorted(outside, key=distance)[:8]:
+        try:
+            return _cut(home, image, box, margins=(0, 10))
+        except ValueError:
+            continue
+    return None
+
+
+def _cut(home: str, image, box: list[int], margins=(0, 10, 25, 50, 90, 150, 240)) -> tuple[str, dict]:
+    """Wycinek, który na tym obrazie jest tylko raz: gdy się powtarza, bierze więcej otoczenia."""
+    x, y, w, h = box
+    height, width = image.shape[:2]
+    folder = Path(home) / "anchors"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for margin in margins:
+        x0, y0 = max(0, x - margin), max(0, y - margin)
+        x1, y1 = min(width, x + w + margin), min(height, y + h + margin)
+        piece = image[y0:y1, x0:x1]
+        name = f"{hashlib.sha256(piece.tobytes() + str(piece.shape).encode()).hexdigest()[:16]}.png"
+        path = folder / name
+        existed = path.is_file()
+        old._save(piece, path)
+        try:
+            hit = old._locate(image, str(path))
+            if hit["found"]:
+                return name, hit
+        except ValueError:          # jednolity kolor
+            pass
+        if not existed:
+            path.unlink()
+    raise ValueError("this place looks the same as others even with its surroundings; point at something more distinctive")
+
+
+def look(home: str, shared: dict, spot: dict, image=None) -> dict:
+    """Szuka elementu na pulpicie; współrzędne w wyniku to punkt do kliknięcia."""
+    image = old._grab() if image is None else image
+    region = clip(area(shared, wide=bool(spot.get("outside"))), image)
+    names = [spot["anchor"], *shared.get("variants", {}).get(spot["anchor"], [])]
+    hit = old._locate(image, [str(anchor_file(home, n)) for n in names], region)
+    if "x" in hit:
+        hit["x"] += spot.get("dx", 0)
+        hit["y"] += spot.get("dy", 0)
+    return hit
+
+
+# --- mysz i klawiatura ----------------------------------------------------
+
+class _Hands:
+    """Jedna sesja sterowania na cały silnik. Oddaje mysz po IDLE sekundach bez użycia."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.device = self.handle = self.timer = None
+        self.owner, self.used = None, 0.0
+
+    @contextmanager
+    def use(self, owner: str):
+        with self.lock:
+            if self.device and self.owner != owner and time.monotonic() - self.used < 5:
+                raise ValueError("another macro is using the mouse and keyboard right now")
+            if self.timer:
+                self.timer.cancel()
+            if self.device is None:
+                self._open()
+            self.owner = owner
+            try:
+                yield self.device
+            except BaseException:
+                self.close()        # po błędzie portalu sesja bywa martwa, następny krok otworzy nową
+                raise
+            self.used = time.monotonic()
+            self.timer = threading.Timer(IDLE, self.close)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def _open(self) -> None:
+        handle = (control.state_dir() / "macro.lock").open("w")     # ten sam zamek co stary run_macro
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.device = PortalInput().__enter__()
+        except BlockingIOError:
+            handle.close()
+            raise ValueError("another macro is using the mouse and keyboard right now") from None
+        except BaseException:
+            handle.close()
+            raise
+        self.handle = handle
+
+    def close(self) -> None:
+        with self.lock:
+            device, handle = self.device, self.handle
+            self.device = self.handle = None
+            if device:
+                device.close()
+            if handle:
+                handle.close()
+
+
+hands = _Hands()
+
+
+# --- schowek --------------------------------------------------------------
+
+def _paste(*args: str) -> bytes:
+    return subprocess.run(["wl-paste", *args], capture_output=True, timeout=20).stdout
+
+
+def clip_types() -> list[str]:
+    return _paste("--list-types").decode("utf-8", "replace").split("\n")
+
+
+def is_image(types: list[str]) -> bool:
+    return any(t.startswith("image/") for t in types) and not any(t.startswith("text/plain") or t in ("UTF8_STRING", "STRING") for t in types)
+
+
+def clip_text() -> str:
+    return _paste("-n", "--type", "text").decode("utf-8", "replace")
+
+
+def clip_image() -> bytes:
+    types = clip_types()
+    return _paste("--type", "image/png" if "image/png" in types else next(t for t in types if t.startswith("image/")))
+
+
+def set_clip(data: bytes, kind: str = "text/plain;charset=utf-8") -> None:
+    # wl-copy zostaje w tle i podaje treść, więc nie może trzymać naszych potoków
+    subprocess.run(["wl-copy", "--type", kind], input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   timeout=20, check=True)
+
+
+def clear_clip() -> None:
+    subprocess.run(["wl-copy", "--clear"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+
+
+def new_picture(home: str, data: bytes) -> str:
+    folder = Path(home) / "pictures"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}.png"
+    path.write_bytes(data)
+    return str(path)
