@@ -15,6 +15,7 @@ import json
 import os
 import threading
 import time
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
@@ -330,7 +331,11 @@ class Engine:
         if not name:
             raise MacroError("a macro needs a name")
         if any(x["name"].casefold() == name.casefold() for x in self.macros.values()):
-            raise MacroError(f"there already is a macro {name!r}; change it or pick another name")
+            raise MacroError(f"there already is a macro {name!r}; change it or pick another name"
+                             + (". " + self._how_to_run(self._macro(name)) if by == "model" else ""))
+        if by == "model" and (same := self._alike(name, str(desc))):
+            raise MacroError(f"the saved macro {same['name']!r} already does this: {same['desc']}. {self._how_to_run(same)} "
+                             "If you really need another one, give it a clearly different name and desc")
         mid = base = m.slug(name)
         n = 2
         while mid in self.macros:
@@ -341,6 +346,21 @@ class Engine:
         self.macros[mid] = macro
         self._save_macro(macro)
         return macro
+
+    def _alike(self, name: str, desc: str) -> dict | None:
+        """Gotowe makro o prawie tej samej nazwie albo opisie: model ma je uruchomić, a nie budować kopię."""
+        words = set(name.casefold().split())
+        for x in self.macros.values():
+            known = set(x["name"].casefold().split())
+            close = desc and x["desc"] and SequenceMatcher(None, desc.casefold(), x["desc"].casefold()).ratio() > 0.8
+            if x["steps"] and (words and (words <= known or known <= words) or close):
+                return x
+        return None
+
+    def _how_to_run(self, x: dict) -> str:
+        params = {p["name"]: p["value"] for p in x["params"]}
+        values = f", params={json.dumps(params, ensure_ascii=False)} with your own values" if params else ""
+        return f"Don't rebuild or change it: macro_run(macro={x['name']!r}{values})."
 
     def op_edit(self, by: str, macro: str, name: str | None = None, desc: str | None = None,
                 params: Any = None) -> dict:
@@ -403,6 +423,14 @@ class Engine:
         merged = m.check_args(block, {**old["args"], **self._pinned({"block": old["block"], "args": args or {}})["args"]})
         merged = {k: v for k, v in merged.items() if v not in (None, "") or block.fields[k].required}
         name = m.check_name(save_as) if save_as else save_as
+        run = self.runs.get(x["id"])
+        broken = run and run["status"] == "failed" and run["at"] == sid
+        if by == "model" and x.get("touched") and not broken:
+            for p in x["params"]:           # parametr przestałby działać
+                hole = "{" + p["name"] + "}"
+                if any(hole in str(v) and hole not in str(merged.get(k, "")) for k, v in old["args"].items()):
+                    raise MacroError(f"this step uses the parameter {hole}, so keep it. For another value: "
+                                     f"macro_run(macro={x['name']!r}, params={{{json.dumps(p['name'])}: ...}})")
         self._change(x, by, f"change {old['block']}")
         now = m.find(x, sid)
         if by == "model" and x.get("touched") and "mark" not in now:

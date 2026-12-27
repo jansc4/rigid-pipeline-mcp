@@ -12,7 +12,9 @@ The user sees and edits the same macro in a window (`macro_window`).
    shows every block, its settings and what it gives.
 2. `macro_create`, then `macro_do` one block at a time: it runs now and is
    saved only if it worked. Loops, `if`, `ask` and `note` go in with `macro_add`.
-3. `macro_run`. If it stops, fix **only that step** with `macro_change`, then
+   `macro_do` really does the step. If every step went through it, the job is
+   done: don't run the macro too, or everything happens twice.
+3. Otherwise `macro_run`. If it stops, fix **only that step** with `macro_change`, then
    `macro_continue`. Finished steps are not repeated. Never build it again.
 
 **Simple or complex.** Build a macro yourself only when it is simple: a few steps
@@ -24,6 +26,9 @@ none fits and write a short sketch, one line per step.
 **Results.** Every result has a name, and later steps use it as `{name}`.
 One field: `{m.author}`. Inside `each`: `{item}` and `{i}`. Never retype a
 result, not even a short one: write `{name}`.
+**Params.** What may change next time (a folder, a name, a text) goes to `params`
+and is used as `{folder}`. To use a saved macro on other data, pass `params` to
+`macro_run`; don't change its steps.
 **Numbers.** `step`, `after` and `inside` are the numbers in the last list you got.
 **"fix before running"** in a reply names steps that can't work yet.
 **Permission.** Some steps wait for the user's button in the window (overwrite,

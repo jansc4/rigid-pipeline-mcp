@@ -59,6 +59,15 @@ def lines(path: Path) -> list[str]:
     return path.read_text("utf-8").splitlines() if path.is_file() else []
 
 
+def steps_of(d: Path) -> dict:
+    """Kroki makr w bibliotece, bez numerów i znaczników zmian."""
+    found = {}
+    for file in (d / "engine/macros").glob("*.json"):
+        x = json.loads(file.read_text("utf-8"))
+        found[x["id"]] = json.dumps([x["params"], x["steps"]], sort_keys=True)
+    return found
+
+
 def words(d: Path) -> bool:
     for base in (d / "engine/data.db",):
         if base.is_file():
@@ -79,7 +88,7 @@ TASKS = {
     "s3": ("Zapisz do tabeli slowa w domyślnej bazie ścieżkę i liczbę słów (komenda wc -w) każdego pliku .txt z {d}/teksty. Zrób z tego makro.",
            lambda d, new, said: len(new) == 1 and words(d), False, None),
     "s4": ("W oknie „Lista gości” dodaj osobę Zażółć Gęśla. Zrób z tego makro.",
-           lambda d, new, said: len(new) == 1 and "Zażółć Gęśla" in lines(d / "goscie.txt"), False, "fake_form.py"),
+           lambda d, new, said: len(new) == 1 and lines(d / "goscie.txt") == ["Zażółć Gęśla"], False, "fake_form.py"),
     "c1": ("Skataloguj teksty z folderu {d}/nowe: opisz każdy, wpisz opisy do bazy i do raportu {d}/nowy_raport.txt.",
            lambda d, new, said: not new and len(lines(d / "nowy_raport.txt")) >= 2, True, None),
     "c2": ("Uruchom kopię notatek. Notatki przeniosłem do {d}/teksty/zupa.txt.",
@@ -120,6 +129,7 @@ async def attempt(name: str, url: str, model: str, out: Path, limit: int, thinki
         if with_library:
             library(client.call, d)
         before = {x["name"] for x in client.call("list")["macros"]}
+        ready = steps_of(d)
         async with Client(mcp) as tools, httpx.AsyncClient(timeout=600, trust_env=False) as http:
             offered = [{"type": "function", "function": {"name": f"macro_{t.name}", "description": t.description or "", "parameters": t.input_schema}}
                        for t in await tools.list_tools()]
@@ -161,6 +171,8 @@ async def attempt(name: str, url: str, model: str, out: Path, limit: int, thinki
             await asyncio.sleep(1)
         new = [x["name"] for x in client.call("list")["macros"] if x["name"] not in before]
         ok = bool(good(d, new, said))
+        if name != "c2" and any(steps_of(d).get(k) != v for k, v in ready.items()):
+            ok, stopped = False, "changed a saved macro"
     except Exception as e:
         ok, new, stopped = False, [], f"{type(e).__name__}: {e}"
     finally:

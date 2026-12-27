@@ -252,3 +252,16 @@ def test_moving(engine):
 def test_unknown_name_says_what_is_known():
     with pytest.raises(MacroError, match="known: a"):
         fill("{b}", {"a": 1})
+
+
+def test_model_is_sent_to_the_saved_macro_instead_of_a_copy(engine):
+    step = {"block": "log", "args": {"text": "{folder} x"}}
+    engine.op_create("user", "Katalog tekstów", "Opisuje każdy plik z folderu", {"folder": "/a"}, [step])
+    for name, desc in (("katalog tekstów", ""), ("Katalog", "coś"), ("Inne", "Opisuje każdy plik z folderu.")):
+        with pytest.raises(MacroError, match=r"macro_run\(macro='Katalog tekstów', params="):
+            engine.op_create("model", name, desc)
+    assert engine.op_create("model", "Spis filmów", "Lista filmów")["steps"] == []
+    with pytest.raises(MacroError, match="uses the parameter {folder}"):
+        engine.op_change("model", "Katalog tekstów", 1, {"text": "/b x"})
+    engine.op_change("model", "Katalog tekstów", 1, {"text": "{folder} y"})
+    engine.op_change("user", "Katalog tekstów", 1, {"text": "/b"})
