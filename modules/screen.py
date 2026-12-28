@@ -13,6 +13,7 @@ from pathlib import Path
 
 import cv2
 
+from engine import blocks
 from engine.blocks import (Gives, Module, NeedsSpot, NeedsWindow, choice, flag, items, long_text, model, new_file, number, patch, pattern, spot, text,
                            window)
 from modules import _desk as desk
@@ -24,6 +25,7 @@ from modules.llm import ANSWERS, connect, question
 MODULE = Module("screen", "Ekran", uses="mouse")
 WAIT = "Ile sekund czekać na element"
 LOOSE_WAIT = 3          # tyle czekamy na okno o tym tytule, zanim weźmiemy inne tego samego programu
+SETTLE_SEEN = 0.7       # tyle po kliknięciu wystarczy zamiast blocks.SETTLE, gdy element stoi w tym samym miejscu na dwóch zrzutach
 REOPEN_WAIT = 15        # okienko otwarte na nowo bywa puste, dopóki program nie skończy tej samej pracy
 
 
@@ -63,6 +65,7 @@ def choose_window(ctx, name, several, monitor, timeout):
         ctx.shared.pop("tab", None)                 # klocki przeglądarki pracują teraz w tym oknie
     desk.activate(found["id"], always=True)         # zaczynamy bez okienek z poprzedniego razu
     ctx.sleep(0.4)
+    ctx.acted()
     _finish(ctx)
     return found["title"]
 
@@ -116,6 +119,7 @@ def paste(ctx, content, at, what, replace, check, keys, timeout):
     else:
         _ask_for_hands(ctx)
         _to_front(ctx)
+        ctx.settle()
     desk.set_clip(data, kind)
     ctx.sleep(0.15)
     if replace:
@@ -169,6 +173,7 @@ def copy(ctx, at, image_file, keys, wait, timeout):
     place = _find(ctx, "at", at, timeout) if at else _ask_for_hands(ctx)
     if not at:
         _to_front(ctx)
+        ctx.settle()
     before = None if desk.is_image(desk.clip_types()) else desk.clip_text()
     desk.clear_clip()           # dzięki temu ta sama treść drugi raz też jest nowa
     if place:
@@ -205,6 +210,7 @@ def key(ctx, keys, times):
     parse_chord(keys)
     _ask_for_hands(ctx)
     _to_front(ctx)
+    ctx.settle()
     for _ in range(max(1, int(times))):
         ctx.check_stop()
         _keys(ctx, keys)
@@ -226,12 +232,14 @@ def scroll(ctx, direction, amount, at, timeout):
     else:
         _ask_for_hands(ctx)
         _to_front(ctx)
-        rx, ry, rw, rh = desk.clip(desk.area(ctx.shared), pic.grab())
+        ctx.settle()
+        rx, ry, rw, rh = _window(ctx)
         x, y = rx + rw // 2, ry + rh // 2
     with _hands(ctx) as device:
         device.move(x, y)
         ctx.sleep(0.05)
         device.scroll(int(abs(amount)) * (1 if direction == "down" else -1))
+    ctx.acted()
     _finish(ctx, park=False)
 
 
@@ -247,6 +255,7 @@ def drag(ctx, start, end, timeout):
     second = _find(ctx, "end", end, timeout)
     with _hands(ctx) as device:
         device.drag(*first, *second)
+    ctx.acted()
     _finish(ctx)
 
 
@@ -270,9 +279,10 @@ def wait_for(ctx, until, at, timeout):
     _ask_for_hands(ctx)
     if ctx.single:
         _to_front(ctx)
-    started, parked, before, calm, hit = time.monotonic(), False, None, 0, {}
+    ctx.settle()                            # przycisk szarzeje chwilę po kliknięciu
+    started, parked, before, calm, late = time.monotonic(), False, None, 0, False
     while True:
-        image = pic.grab()
+        image = desk.view(ctx.shared)
         if until == "still":
             now = pic.crop(image, desk.clip(desk.area(ctx.shared), image))[0]
             same = before is not None and before.shape == now.shape and (cv2.absdiff(before, now).max(axis=2) > 12).mean() < 0.002
@@ -293,7 +303,10 @@ def wait_for(ctx, until, at, timeout):
             parked = True
             _park(ctx)
         ctx.progress(f"czeka {waited:.0f} s")
+        late = until != "still"
         ctx.sleep(0.3 if waited < 20 else 1 if waited < 120 else 3)
+    if late:
+        ctx.acted()                         # coś się właśnie zmieniło i może jeszcze jechać
     _finish(ctx, settle=False)
 
 
@@ -331,7 +344,7 @@ def make_pattern(ctx, at, source, beside, timeout):
         _calm(ctx)
         if beside:
             _find(ctx, "beside", beside, timeout)
-        image = pic.grab()
+        image = desk.view(ctx.shared)
         wx, wy, ww, wh = desk.clip(desk.area(ctx.shared), image)
         page = pic.crop(image, [wx, wy, ww, wh])[0]
         if beside:
@@ -378,10 +391,10 @@ def recognize(ctx, pattern, scroll, timeout, similarity):
     _park(ctx)
     scrolled, best, seen = 0, 0, None
     while True:
-        _calm(ctx)                          # zaraz po zmianie karty widać jeszcze poprzednią
+        image = _calm(ctx)                  # zaraz po zmianie karty widać jeszcze poprzednią
         started, answer = time.monotonic(), None
         while True:
-            image = pic.grab()
+            image = desk.view(ctx.shared) if image is None else image
             region = desk.clip(desk.area(ctx.shared), image)
             if beside:
                 region = _near(home, ctx.shared, pattern, wanted, region, image)
@@ -391,6 +404,7 @@ def recognize(ctx, pattern, scroll, timeout, similarity):
             answer = "yes" if alike >= similarity else "no" if region else "not_visible"
             if answer == "yes" or time.monotonic() - started >= (min(timeout, 1) if beside and region else timeout):
                 break
+            image = None
             ctx.sleep(0.3)
         if answer == "yes" or beside and region or scrolled >= scroll or not _wheel(ctx, 1):
             break
@@ -422,6 +436,7 @@ def ask_image(ctx, prompt, answer, options, model, thinking, timeout, url):
     _ask_for_hands(ctx)
     if ctx.single:
         _to_front(ctx)
+    ctx.settle()
     ctx.shot = desk.take(ctx.settings["home"], ctx.shared)
     picture = _small(pic.load(str(desk.shot_file(ctx.settings["home"], ctx.shot))))
     return question(ctx, prompt, answer, options, model, thinking, timeout, url, [picture])
@@ -443,22 +458,23 @@ def _near(home: str, shared: dict, pattern: dict, wanted, window: list[int], ima
     return [x0, y0, min(wx + ww, x + w + 40) - x0, min(wy + wh, y + h + 6) - y0]
 
 
-def _calm(ctx, longest: float = 3) -> None:
-    """Czeka, aż obraz okna się uspokoi, najwyżej kilka sekund."""
+def _calm(ctx, longest: float = 3):
+    """Czeka, aż obraz okna się uspokoi, najwyżej kilka sekund. Zwraca ostatni zrzut."""
     before, end = None, time.monotonic() + longest
     ctx.sleep(0.3)
     while time.monotonic() < end:
-        image = pic.grab()
+        image = desk.view(ctx.shared)
         now = pic.crop(image, desk.clip(desk.area(ctx.shared), image))[0]
         if before is not None and before.shape == now.shape and (cv2.absdiff(before, now).max(axis=2) > 12).mean() < 0.002:
-            return
+            break
         before = now
         ctx.sleep(0.2)
+    return image
 
 
 def _wheel(ctx, turns: int) -> bool:
     """Kółko nad środkiem okna. Zwraca, czy coś się przesunęło."""
-    image = pic.grab()
+    image = desk.view(ctx.shared)
     x, y, w, h = region = desk.clip(desk.area(ctx.shared), image)
     with _hands(ctx) as device:
         device.move(x + w // 2, y + h // 2)
@@ -466,7 +482,7 @@ def _wheel(ctx, turns: int) -> bool:
         device.scroll(turns)
     _calm(ctx)
     _park(ctx)
-    now = pic.grab()
+    now = desk.view(ctx.shared)
     return bool((cv2.absdiff(pic.crop(image, region)[0], pic.crop(now, region)[0]).max(axis=2) > 12).mean() > 0.002)
 
 
@@ -487,6 +503,7 @@ def _keys(ctx, chord: str) -> None:
     ctx.check_stop()
     with _hands(ctx):
         desk.hands.key(chord)
+    ctx.acted()
 
 
 def _click(ctx, x: float, y: float, button: str) -> None:
@@ -495,6 +512,7 @@ def _click(ctx, x: float, y: float, button: str) -> None:
         device.move(x, y)
         time.sleep(0.08)
         device.click("right" if button == "right" else "left", 2 if button == "double" else 1)
+    ctx.acted()
     ctx.sleep(0.15)
     if button == "right":
         ctx.shared["menu"] = True           # menu wychodzi poza okno, więc następny zrzut jest szerszy
@@ -502,12 +520,19 @@ def _click(ctx, x: float, y: float, button: str) -> None:
         ctx.shared.pop("menu", None)
 
 
+def _window(ctx) -> list[int]:
+    """Gdzie jest okno, bez robienia zrzutu."""
+    with _hands(ctx) as device:
+        size = device.size
+    return desk.clip(desk.area(ctx.shared), size)
+
+
 def _park(ctx) -> None:
     """Odsuwa mysz w róg okna: podświetlony przycisk wygląda inaczej niż na wycinku."""
     if ctx.shared.get("menu") or not ctx.allowed("screen"):
         return
     try:
-        x, y, w, h = desk.clip(desk.area(ctx.shared), pic.grab())
+        x, y, w, h = _window(ctx)
         with _hands(ctx) as device:
             device.move(x + w - 4, y + h - 4)
     except ValueError:
@@ -531,11 +556,11 @@ def _finish(ctx, park: bool = True, settle: bool = True) -> None:
         _park(ctx)
     if not ctx.single:
         return
-    image = pic.grab()
+    image = desk.view(ctx.shared)
     end = time.monotonic() + (2.5 if settle else 0)
     while time.monotonic() < end:           # obraz po kroku ma pokazywać skutek, nie środek animacji
         ctx.sleep(0.2)
-        now = pic.grab()
+        now = desk.view(ctx.shared)
         region = desk.clip(desk.area(ctx.shared), now)
         moved = (cv2.absdiff(pic.crop(image, region)[0], pic.crop(now, region)[0]).max(axis=2) > 12).mean()
         image = now
@@ -551,11 +576,23 @@ def _find(ctx, field: str, at: dict, timeout: float) -> tuple[float, float]:
     home, chain = ctx.settings["home"], ctx.shared.setdefault("chain", [])
     recording = ctx.single and ctx.by == "user"
     started, parked, raised, replayed = time.monotonic(), False, False, False
+    if "place" in at:
+        ctx.settle()
+    changed, before, missed = ctx.shared.get("acted", 0), None, False
     while True:
-        image = pic.grab()
+        taken = time.time()
+        # menu zwykle mieści się na monitorze okna; gdy go tam nie widać, bierzemy cały pulpit
+        image = None if "place" in at and ctx.shared.get("window") else desk.view(ctx.shared, near=not missed)
         hit = desk.look(home, ctx.shared, at, image)
         if hit["found"]:
-            break
+            here, age = (hit["x"], hit["y"]), taken - changed
+            still = before is not None and max(abs(a - b) for a, b in zip(here, before)) <= 2
+            if "place" in at or age >= blocks.SETTLE or still and age >= SETTLE_SEEN or time.monotonic() - started > timeout:
+                break
+            before = here                   # program może jeszcze rysować: sprawdzamy, czy element już stoi
+            ctx.sleep(min(0.1, blocks.SETTLE))
+            continue
+        changed, before, missed = time.time(), None, True
         waited = time.monotonic() - started
         if covered and chain and not replayed and waited > 0.8:
             # klik w okno makr zamknął menu albo dymek: otwórz je tak samo jak przed chwilą
@@ -585,7 +622,7 @@ def _replay(ctx, chain: list[dict]) -> None:
     for step in chain:
         end = time.monotonic() + REOPEN_WAIT
         while time.monotonic() < end:
-            hit = desk.look(ctx.settings["home"], ctx.shared, step["at"])
+            hit = desk.look(ctx.settings["home"], ctx.shared, step["at"], desk.view(ctx.shared))
             if hit["found"]:
                 _click(ctx, hit["x"], hit["y"], step.get("button", "left"))
                 ctx.sleep(0.4)
@@ -639,7 +676,10 @@ def _guess(ctx, at: dict, image) -> tuple[float, float] | None:
 def picture(home: str, shared: dict) -> str | None:
     """Obraz okna na koniec uruchomienia albo do pytania; bez niego też da się żyć."""
     try:
-        return desk.take(home, shared) if shared.get("window") else None
+        if not shared.get("window"):
+            return None
+        time.sleep(min(blocks.SETTLE, max(0, blocks.SETTLE - (time.time() - shared.get("acted", 0)))))     # skutek ostatniego kroku
+        return desk.take(home, shared)
     except Exception:
         return None
 

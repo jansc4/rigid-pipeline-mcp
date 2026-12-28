@@ -178,7 +178,8 @@ def area(shared: dict, wide: bool = False) -> list[int] | None:
 
 
 def clip(region: list[int] | None, image) -> list[int]:
-    height, width = image.shape[:2]
+    """Część prostokąta, która jest na pulpicie. image: obraz pulpitu albo jego (wysokość, szerokość)."""
+    height, width = getattr(image, "shape", image)[:2]
     if region is None:
         return [0, 0, width, height]
     x0, y0 = max(0, region[0]), max(0, region[1])
@@ -190,11 +191,43 @@ def clip(region: list[int] | None, image) -> list[int]:
 
 # --- zrzuty ---------------------------------------------------------------
 
+def view(shared: dict, near: bool = False) -> np.ndarray:
+    """Obraz pulpitu do pracy w wybranym oknie. Gdy okno mieści się na monitorze z myszą, robi zrzut tylko tego
+    monitora, a reszta obrazu jest czarna. Przy otwartym menu bierze cały pulpit, chyba że near."""
+    region = area(shared)
+    if region and (near or not shared.get("menu")):
+        try:
+            seen = pointer()
+            screen = next((s for s in seen["screens"] if _within(region, s) and _holds(s, seen)), None)
+            if screen:
+                x, y, w, h = screen
+                piece = pic.grab(True)
+                # człowiek mógł w tej chwili przesunąć mysz na inny monitor, a wtedy to zrzut nie tego monitora
+                if piece.shape[:2] == (h, w) and _holds(screen, pointer()):
+                    image = np.zeros((max(s[1] + s[3] for s in seen["screens"]), max(s[0] + s[2] for s in seen["screens"]), 3), np.uint8)
+                    image[y:y + h, x:x + w] = piece
+                    return image
+        except Exception:           # bez odpowiedzi KWin zostaje cały pulpit
+            pass
+    return pic.grab()
+
+
+def _within(region: list[int], screen: list[int]) -> bool:
+    x, y, w, h = region
+    sx, sy, sw, sh = screen
+    return sx <= x and sy <= y and x + w <= sx + sw and y + h <= sy + sh
+
+
+def _holds(screen: list[int], mouse: dict) -> bool:
+    x, y, w, h = screen
+    return x <= mouse["x"] < x + w and y <= mouse["y"] < y + h
+
+
 def take(home: str, shared: dict, image=None, found: list[int] | None = None) -> str:
     """Zapisuje obraz wybranego okna i zwraca id zrzutu. found: miejsce na pulpicie do obwiedzenia przy pokazywaniu."""
     folder = Path(home) / "shots"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    image = pic.grab() if image is None else image
+    image = view(shared) if image is None else image
     window = clip(area(shared), image)
     region = clip(area(shared, wide=True), image) if shared.get("menu") else window
     piece = pic.crop(image, region)[0]
@@ -431,7 +464,7 @@ def look(home: str, shared: dict, spot: dict, image=None) -> dict:
     if "place" in spot:                     # stałe miejsce w oknie, bez szukania obrazu
         x, y, w, h = area(shared) or clip(None, pic.grab() if image is None else image)
         return {"found": True, "x": x + min(w - 1, round(w * spot["place"][0] / 100)), "y": y + min(h - 1, round(h * spot["place"][1] / 100))}
-    image = pic.grab() if image is None else image
+    image = view(shared) if image is None else image
     region = clip(area(shared, wide=bool(spot.get("outside"))), image)
     names = [spot["anchor"], *shared.get("variants", {}).get(spot["anchor"], [])]
     hit = pic.locate(image, [str(anchor_file(home, n)) for n in names], region)

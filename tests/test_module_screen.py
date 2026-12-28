@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from engine import macros as m
+from engine import blocks
 from engine.blocks import Context
 from engine.core import Engine
 from engine.macros import MacroError
@@ -29,6 +30,7 @@ class Desktop:
         self.window = [20, 20, 400, 300]
         self.open = [{"id": "{1}", "title": "Czytnik - Opera", "app": "opera"}]
         self.clip, self.events, self.on = b"", [], {}
+        self.size = (400, 500)
 
     def grab(self):
         image = self.back.copy()
@@ -102,6 +104,7 @@ def pc(monkeypatch, tmp_path):
     monkeypatch.setattr(desk, "set_clip", lambda data, kind="": setattr(fake, "clip", data))
     monkeypatch.setattr(desk, "clear_clip", lambda: setattr(fake, "clip", b""))
     monkeypatch.setattr("modules.llm.SERVERS", [])
+    monkeypatch.setattr(blocks, "SETTLE", 0)        # sztuczny program reaguje od razu
     yield fake
     desk.hands.close()
 
@@ -798,3 +801,69 @@ def test_alphabet_comes_from_the_model_file():
     chars = "\n".join("abą" * 60).encode()
     size = bytes([len(chars) & 127 | 128, len(chars) >> 7])
     assert _alphabet(b"x\n\x09character\x12" + size + chars + b"rest") == ["", *"abą" * 60, " "]
+
+
+# --- tempo ----------------------------------------------------------------
+
+def test_a_moving_element_is_clicked_where_it_stops(engine, do, pc, monkeypatch):
+    """Zaraz po kliknięciu okienko może jeszcze jechać, więc jeden zrzut nie wystarcza."""
+    shot = do("window", name="opera")["shot"]
+    engine.op_add("user", "w", {"block": "click", "args": {"at": {"shot": shot, "x": 190, "y": 50}}})
+    monkeypatch.setattr(blocks, "SETTLE", 1.3)
+    monkeypatch.setattr(screen, "SETTLE_SEEN", 0.1)
+    plain, seen = pc.grab, []
+
+    def grab():
+        seen.append(1)
+        pc.shown["b"] = (200, 60 + 30 * max(0, 3 - len(seen)))
+        return plain()
+    monkeypatch.setattr(pic, "grab", grab)
+    ctx = Context(allowed=("screen",), settings={"home": str(engine.folder)}, macro="w",
+                  shared={"window": {"name": "opera", "id": "{1}"}, "acted": time.time()})
+    x, y = screen._find(ctx, "at", engine.macros["w"]["steps"][-1]["args"]["at"], 5)
+    assert 60 <= y < 84 and len(seen) == 4
+    ctx.shared["acted"] = time.time() - 5           # dawno nic się nie działo: jeden zrzut
+    seen.extend([1] * 5)
+    count = len(seen)
+    screen._find(ctx, "at", engine.macros["w"]["steps"][-1]["args"]["at"], 5)
+    assert len(seen) == count + 1
+
+
+def test_blind_steps_wait_for_the_app_and_take_no_pictures(engine, do, pc, monkeypatch):
+    do("window", name="opera")
+    monkeypatch.setattr(blocks, "SETTLE", 0.4)
+    monkeypatch.setattr(pic, "grab", lambda *one: pytest.fail("a picture is not needed here"))
+    shared = {"window": {"name": "opera", "id": "{1}"}, "acted": time.time()}
+    ctx = Context(allowed=("screen",), settings={"home": str(engine.folder)}, macro="w", shared=shared)
+    for step in (lambda: screen.key(ctx, "ctrl+a", 1), lambda: screen.scroll(ctx, "down", 2, None, 1),
+                 lambda: screen.click(ctx, {"place": [50, 50]}, "left", 1)):
+        started = time.monotonic()
+        step()
+        assert 0.2 < time.monotonic() - started < 1.5
+
+
+def test_only_the_monitor_with_the_window_is_captured(pc, monkeypatch):
+    taken, mouse = [], {"x": 300, "y": 50, "screens": [[0, 0, 200, 400], [200, 0, 300, 400]]}
+    whole = pc.grab()
+
+    def grab(one=False):
+        taken.append(one)
+        return whole[:, 200:] if one and mouse["x"] >= 200 else whole[:, :200] if one else whole
+    monkeypatch.setattr(pic, "grab", grab)
+    monkeypatch.setattr(desk, "pointer", lambda: dict(mouse))
+    shared, pc.window = {"window": {"name": "opera", "id": "{1}"}}, [200, 20, 250, 300]
+    image = desk.view(shared)
+    assert taken == [True] and image.shape == whole.shape and (image[:, 200:] == whole[:, 200:]).all() and not image[:, :200].any()
+    shared["menu"] = True                           # menu może wyjść na drugi monitor
+    desk.view(shared)
+    desk.view(shared, near=True)
+    assert taken == [True, False, True]
+    del shared["menu"], taken[:]
+    pc.window = [100, 20, 250, 300]                 # okno na dwóch monitorach
+    assert (desk.view(shared) == whole).all() and taken == [False]
+    pc.window, mouse["x"] = [200, 20, 250, 300], 50     # mysz gdzie indziej
+    assert (desk.view(shared) == whole).all() and taken == [False, False]
+    mouse["x"] = 300                                # człowiek przesunął mysz w trakcie zrzutu
+    places = iter([dict(mouse), {**mouse, "x": 50}])
+    monkeypatch.setattr(desk, "pointer", lambda: next(places))
+    assert (desk.view(shared) == whole).all() and taken == [False, False, True, False]
