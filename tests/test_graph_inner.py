@@ -210,7 +210,7 @@ def test_an_error_in_one_way_stops_the_macro_and_the_other_way_goes_on_later(eng
     view = engine.view(g.x)
     assert g.x["steps"][view["run"]["step"] - 1]["id"] == g.ids["bad"]
     with pytest.raises(MacroError, match="reset the run first"):
-        engine.op_remove("user", "g", g.ids["other"])
+        engine.op_remove("user", "g", run["below"][g.ids["both"]][1]["at"])     # druga droga stanęła przed albo za „wait”
     engine.op_change("model", "g", g.ids["bad"], {"value": "good"})
     engine.op_resume("user", "g")
     run = until(engine, "g")
