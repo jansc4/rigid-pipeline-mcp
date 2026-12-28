@@ -65,6 +65,7 @@ class Field:
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
     when: dict[str, list[str]] | None = None    # w oknie widoczne tylko przy tych wartościach innego pola
     advanced: bool = False          # w oknie schowane pod „Zaawansowane”
+    secret: bool = False            # pole umie przyjąć hasło z klocka „Zapytaj” (ctx.reveal); inne dostają błąd
     blank: bool = False             # patch: w ramce może nic nie być, bo dopiero coś się w niej pojawi
     takes: str = ""                 # typ kropki w grafie, gdy inny niż wynika z type (engine/ports.py)
 
@@ -193,6 +194,8 @@ class Block:
 
     def result_kind(self, args: dict) -> str:
         """Rodzaj wyniku z takimi ustawieniami: pytanie o liczbę i odczytana liczba to liczby, a nie tekst."""
+        if args.get("answer") == "path":
+            return "file"
         return "number" if "number" in (args.get("answer"), args.get("what")) else self.gives.kind
 
     def view(self) -> dict:
@@ -238,7 +241,9 @@ class Context:
                  progress: Callable[[str], None] = lambda text: None, allowed: tuple[str, ...] = (),
                  memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None,
                  settings: dict | None = None, shared: dict | None = None, macro: str = "",
-                 single: bool = False, by: str = "user", quick: bool = False, stop: Callable[[], None] = lambda: None):
+                 single: bool = False, by: str = "user", quick: bool = False, stop: Callable[[], None] = lambda: None,
+                 reveal: Callable[[str], str] = lambda text: text):
+        self.reveal = reveal            # znacznik hasła -> hasło, patrz engine/secret.py
         self._stopping = stopping
         self._allowed = allowed
         self.stopping = stopping

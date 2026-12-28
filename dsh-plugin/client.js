@@ -930,6 +930,16 @@ function createMacroWindow(React, api) {
     [/^this page shows the macro window.*/s, () => 'Na tej stronie jest okno makr, a makro nie może w nim pracować. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
     [/^the macro waits for an answer.*/s, () => 'Makro czeka na odpowiedź.'],
     [/^the answer must be a number.*/s, () => 'Odpowiedź musi być liczbą.'],
+    [/^there is no file or folder '(.*)'; give a full path$/s, (p) => `Nie ma takiego pliku ani folderu: ${p}. Podaj pełną ścieżkę.`],
+    [/^the password is no longer in memory.*/s, () => 'Hasła nie ma już w pamięci. Uruchom makro od początku, a zapyta o nie jeszcze raz.'],
+    [/^(\w+) can't take a password.*/s, () => 'Ten klocek nie przyjmuje hasła. Hasło można podać tylko klockom „Wklej tekst” i „Komenda bash”.'],
+    [/^this block can't take a password.*/s, () => 'Ten klocek nie przyjmuje hasła, bo komenda zostaje na dysku. Wklej hasło w oknie programu.'],
+    [/^a password question is only for the user.*/s, () => 'O hasło można zapytać tylko Ciebie. Ustaw „Kto odpowiada” na „Ja”.'],
+    [/^give the program a name$/, () => 'Wpisz nazwę programu.'],
+    [/^can't reach systemd.*?: (.*)$/s, (why) => `Nie mogę połączyć się z systemd, który uruchamia i zamyka programy: ${why}`],
+    [/^could not start (.*?): (.*)$/s, (n, why) => `Nie udało się uruchomić „${n}”: ${why}`],
+    [/^could not close (.*?): (.*)$/s, (n, why) => `Nie udało się zamknąć „${n}”: ${why}`],
+    [/^(.*) closed at once with an error: (.*)$/s, (n, why) => `„${n}” od razu się zamknął z błędem: ${why === 'it wrote nothing' ? 'nic nie wypisał' : why}`],
     [/^answer yes or no$/, () => 'Odpowiedz „tak” albo „nie”.'],
     [/^answer with one of: (.*)$/s, (list) => `Wybierz jedną z odpowiedzi: ${list}.`],
     [/^this question has no possible answers.*/s, () => 'To pytanie nie ma możliwych odpowiedzi. Wpisz je w ustawieniach klocka.'],
@@ -1542,6 +1552,8 @@ function createMacroWindow(React, api) {
     if (step.block === 'start') text = startsBy({ keys: show(a.keys), folder: show(a.folder), pattern: show(a.pattern) }) || 'ustaw skrót albo folder';
     else if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
     else if (step.block === 'bash') text = show(a.command);
+    else if (step.block === 'start_program') text = `${show(a.name)}: ${show(a.command)}`;
+    else if (step.block === 'close_program') text = show(a.name);
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');
     else if (step.block === 'local_model' || step.block === 'ask_image') text = show(a.prompt).replace(/\n/g, ' ');
     else if (step.block === 'ask') text = show(a.question).replace(/\n/g, ' ') + (a.answer && a.answer !== 'text' ? ` (${a.answer === 'one_of' ? show(a.options).replace(/\n/g, ', ') : label(block.fields.find((f) => f.name === 'answer'))})` : '');
@@ -1717,8 +1729,9 @@ function createMacroWindow(React, api) {
     const status = !run || (run.status === 'done' && !Object.keys(run.steps).length) ? 'idle' : run.status;      // kroki robione osobno to jeszcze nie uruchomienie
     const [answer, setAnswer] = useState('');
     const question = run && run.ask;
+    const [picking, setPicking] = useState(false);
     const [start, setStart] = useState('');
-    useEffect(() => { setAnswer(''); setStart(''); }, [question && question.step, status]);
+    useEffect(() => { setAnswer(''); setStart(''); setPicking(false); }, [question && question.step, status]);
     const earlier = (run && run.at && !macro.wires && siblingsBefore(macro.steps, run.at)) || [];
     const from = start ? { start } : {};
     const nameOfStep = (s) => { const b = blocks.find((x) => x.name === s.block); return `${numbers[s.id]}. ${s.title || (b ? b.title : s.block)}`; };
@@ -1752,9 +1765,14 @@ function createMacroWindow(React, api) {
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
         h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj')),
       status === 'waiting' && question.buttons && h('div', { className: 'rpw-row' }, question.buttons.map((b, i) => h(Btn, { key: b, main: i === 0, onClick: () => reply(b) }, b))),
-      status === 'waiting' && !question.consent && !spot && !many && !question.buttons && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (answer.trim()) reply(answer); } },
-        h('input', { className: 'rpw-grow', 'aria-label': 'Odpowiedź', placeholder: question.answer === 'number' ? 'Liczba' : 'Odpowiedź', inputMode: question.answer === 'number' ? 'decimal' : undefined, value: answer, onChange: (e) => setAnswer(e.target.value), style: { minWidth: 140 } }),
-        h(Btn, { main: true, type: 'submit', disabled: !answer.trim() }, 'Odpowiedz'), question.answer !== 'number' && h(React.Fragment, null, h(Btn, { onClick: () => reply('tak') }, 'Tak'), h(Btn, { onClick: () => reply('nie') }, 'Nie'))),
+      status === 'waiting' && !question.consent && !spot && !many && !question.buttons && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (question.answer === 'password' ? answer : answer.trim()) reply(answer); } },
+        h('input', { className: 'rpw-grow', 'aria-label': 'Odpowiedź', type: question.answer === 'password' ? 'password' : 'text', autoComplete: question.answer === 'password' ? 'new-password' : 'off',
+          placeholder: { number: 'Liczba', path: 'Pełna ścieżka, np. /home/…', password: 'Hasło' }[question.answer] || 'Odpowiedź', inputMode: question.answer === 'number' ? 'decimal' : undefined, value: answer, onChange: (e) => setAnswer(e.target.value), style: { minWidth: 140 } }),
+        question.answer === 'path' && h(Btn, { onClick: () => setPicking(!picking), 'aria-expanded': picking }, 'Wybierz…'),
+        h(Btn, { main: true, type: 'submit', disabled: question.answer === 'password' ? !answer : !answer.trim() }, 'Odpowiedz'), ['text', undefined].includes(question.answer) && h(React.Fragment, null, h(Btn, { onClick: () => reply('tak') }, 'Tak'), h(Btn, { onClick: () => reply('nie') }, 'Nie'))),
+      status === 'waiting' && question.answer === 'path' && picking && h(FolderPicker, { files: true, many: true, start: answer, onPick: setAnswer, onClose: () => setPicking(false) }),
+      status === 'waiting' && question.answer === 'password' && h('span', { className: 'rpw-soft' }, 'Hasło zostaje tylko w pamięci do końca tego uruchomienia. Nie trafia na dysk, do schowka ani do modelu.'),
+      status === 'waiting' && question.allows && h('span', { className: 'rpw-soft' }, 'Twoja odpowiedź to też zgoda na mysz, klawiaturę i zrzuty okna do końca tego uruchomienia. Zatrzymasz je przyciskiem „Zatrzymaj” albo klawiszem Esc.'),
       h('div', { className: 'rpw-row' },
         status === 'running' && h(Btn, { onClick: () => edit('stop', {}) }, 'Zatrzymaj'),
         ['idle', 'done'].includes(status) && h(Btn, { main: true, disabled: !macro.steps.length, onClick: () => edit('run', {}) }, status === 'done' ? 'Uruchom ponownie' : 'Uruchom'),
