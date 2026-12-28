@@ -116,6 +116,8 @@ function createMacroWindow(React, api) {
 `;
 
   const ICONS = {
+    input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
+    switch: 'M2 8h4M6 8l4-5h4M6 8h8M6 8l4 5h4', together: 'M2 8h3M5 3v10M5 3h9M5 8h9M5 13h9', macro: 'M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6', compare: 'M3 6h10M3 10h10', calc: 'M8 3v10M3 8h10', compose: 'M3 3h10M8 3v10', from_list: 'M2 4h6M2 8h6M2 12h6M11 5l3 3-3 3',
     browser: 'M8 2a6 6 0 100 12A6 6 0 008 2zM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12',
     repeat: 'M3 8a5 5 0 019-3l1 1M13 3v3h-3M13 8a5 5 0 01-9 3l-1-1M3 13v-3h3', each: 'M2 4h2M2 8h2M2 12h2M7 4h7M7 8h7M7 12h7',
     if: 'M8 2v4M8 6L3 10v4M8 6l5 4v4', break: 'M9 3h4v10H9M10 8H2M5 5L2 8l3 3', set: 'M4 2h8v12l-4-3-4 3z', log: 'M4 2h8v12H4zM6 5h4M6 8h4M6 11h2',
@@ -279,7 +281,7 @@ function createMacroWindow(React, api) {
     [/^there is no '(.+?)' in memory.*/, (a) => `W Pamięci nie ma zmiennej „${a}”.`],
     [/^(.+?) must be one of (.*); got (.*)/s, (a, b) => `${a}: wybierz jedno z: ${b}.`],
     [/^every row needs its own name/, () => 'Każdy wiersz musi mieć własną nazwę.'],
-    [/^this (?:question has no buttons|block has no ways yet)/, () => 'Dodaj temu klockowi co najmniej jeden wiersz.'],
+    [/^this (?:question has no buttons|block has no ways yet)/, () => 'Dodaj temu klockowi co najmniej jeden przycisk albo drogę.'],
     [/^answer with one of: (.*)/, (a) => `Odpowiedz jednym z: ${a}.`],
     [/^the selected blocks start in more than one place.*/, () => 'Zaznaczone klocki zaczynają się w kilku miejscach. Zaznacz klocki, które idą jeden po drugim.'],
     [/^the selected blocks must be in the same loop.*/, () => 'Zaznacz klocki z tej samej ramki albo same klocki spoza ramek.'],
@@ -948,7 +950,7 @@ function createMacroWindow(React, api) {
     for (const s of steps) for (const b of ['steps', 'else']) { const found = s[b] && siblingsBefore(s[b], id); if (found) return found; }
     return null;
   };
-  function RunBar({ macro, edit: change, blocks, numbers }) {
+  function RunBar({ macro, edit: change, blocks, numbers, onStep }) {
     const run = macro.run;
     // gdy makro stoi w środku klocka „Makro”, poprawka kroku dotyczy tamtego makra
     const inner = run && run.inside && run.inside[run.inside.length - 1];
@@ -980,7 +982,7 @@ function createMacroWindow(React, api) {
       h('div', { className: 'rpw-row' }, h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj'))),
     h('div', { className: 'rpw-status rpw-' + status, role: 'status' },
       h('span', null, text),
-      ['idle', 'done'].includes(status) && macro.problems.length > 0 && h('div', { className: 'rpw-warn' }, h('strong', null, 'Zanim uruchomisz:'), macro.problems.map((p, i) => h('div', { key: i }, `krok ${p.n}: ${polish(p.text)}`))),
+      ['idle', 'done'].includes(status) && macro.problems.length > 0 && h('div', { className: 'rpw-warn' }, h('strong', null, 'Zanim uruchomisz:'), macro.problems.map((p, i) => h('div', { key: i }, onStep && p.step ? h('button', { type: 'button', className: 'rpw-plain', style: { textAlign: 'left', textDecoration: 'underline', width: '100%' }, onClick: () => onStep(p.step) }, `krok ${p.n}: ${polish(p.text)}`) : `krok ${p.n}: ${polish(p.text)}`))),
       spot && h(Look, { shot: question.shot, label: 'Kliknij szukany element na obrazie', onPoint: (at) => edit('change', { step: question.step, args: { [question.spot]: at } }).then((ok) => ok && edit('resume', from)) }),
       ['waiting', 'failed', 'stopped'].includes(status) && earlier.length > 0 && !question?.consent && h('label', { style: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' } }, 'Zacznij od kroku',
         h('select', { value: start, onChange: (e) => setStart(e.target.value) }, h('option', { value: '' }, 'tego samego'), earlier.map((s) => h('option', { key: s.id, value: s.id }, nameOfStep(s)))),
@@ -1001,7 +1003,7 @@ function createMacroWindow(React, api) {
         paused && run.at && h(Btn, { onClick: () => edit('resume', { skip: true }) }, 'Pomiń ten krok'),
         paused && h(Btn, { onClick: () => edit('reset', {}) }, 'Od początku'),
         h('span', { className: 'rpw-grow' }),
-        h(Btn, { disabled: !macro.can_undo, onClick: () => edit('undo', {}) }, 'Cofnij zmianę'))));
+        !macro.wires && h(Btn, { disabled: !macro.can_undo, onClick: () => edit('undo', {}) }, 'Cofnij zmianę'))));
   }
 
   /* Pasek zaznaczonych klocków: razem do pętli, do kosza albo myszą w inne miejsce. */
@@ -1081,7 +1083,7 @@ function createMacroWindow(React, api) {
 
   function Library({ data, cur, pick, create, createGraph }) {
     return h('div', { className: 'rpw-pane' },
-      h('div', { className: 'rpw-row' }, h('h2', { className: 'rpw-grow' }, 'Makra'), h(Btn, { onClick: create }, 'Nowe makro'), h(Btn, { onClick: createGraph }, 'Nowy graf')),
+      h('h2', null, 'Makra'), h('div', { className: 'rpw-row' }, h(Btn, { onClick: create }, 'Nowe makro'), h(Btn, { onClick: createGraph }, 'Nowy graf')),
       data.macros.length === 0 && h('p', { className: 'rpw-soft' }, 'Nie ma jeszcze żadnego makra. Utwórz je tutaj albo poproś o to model.'),
       data.macros.map((m) => h('button', { key: m.id, type: 'button', className: 'rpw-item', 'aria-current': m.id === cur, onClick: () => pick(m.id) },
         h('strong', null, m.name), m.desc && h('span', { className: 'rpw-soft' }, m.desc),

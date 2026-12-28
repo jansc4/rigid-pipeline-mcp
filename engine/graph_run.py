@@ -10,6 +10,7 @@ Zgody, zatrzymywanie, wskazywanie elementów i wznawianie są wspólne ze zwykł
 """
 
 import copy
+import itertools
 import json
 from typing import Any
 
@@ -273,7 +274,10 @@ class GraphRun:
             if is_graph(x):
                 raise MacroError("this macro is a graph already")
             made, params, desc = graph.from_list(x, self.blocks), copy.deepcopy(x["params"]), x["desc"]
-            name = name or f"{x['name']} (graf)"
+            if not name:
+                used = {y["name"].casefold() for y in self.macros.values()}
+                tries = (f"{x['name']} (graf{f' {n}' if n > 1 else ''})" for n in itertools.count(1))
+                name = next(t for t in tries if t.casefold() not in used)
         else:
             made, params, desc = {"steps": [m.new_step(self.blocks, {"block": "input"}, True)], "wires": [], "memory": []}, [], ""
         new = self.op_create("user", name, desc)

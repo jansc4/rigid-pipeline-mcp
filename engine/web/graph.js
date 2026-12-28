@@ -11,11 +11,14 @@ function createGraphEditor(React, api, kit) {
   const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
 
   const CSS = `
-.rpw-full { display: flex; flex-direction: column; overflow: hidden; }
+.rpw-full { display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.rpw-full > .rpw-alert { position: absolute !important; left: 50%; top: 64px !important; transform: translateX(-50%); z-index: 20 !important; width: min(560px, calc(100% - 24px)); margin: 0 !important; box-shadow: 0 8px 30px #0005; }
 .rpg { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; --order: var(--ink);
   --t-text: light-dark(#1b7f3b, #62cf85); --t-number: light-dark(#2f5fe0, #7fa2ff); --t-yes_no: light-dark(#a85f00, #f0b04a); --t-file: light-dark(#00798a, #4fd0df);
   --t-image: light-dark(#b0287f, #ff8fd0); --t-pattern: light-dark(#6a48c8, #b49cff); --t-element: light-dark(#8a4b00, #e3b98a); --t-record: light-dark(#b23a16, #ff9b73); --t-any: light-dark(#6d7380, #a6acb8); }
 .rpg.has-palette { grid-template-columns: 220px minmax(0, 1fr) 330px; }
+.rpg.is-looking { grid-template-columns: minmax(0, 1fr) min(56%, 860px); }
+.rpg.is-looking .is-left { display: none; }
 .rpg-side { overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); min-width: 0; }
 .rpg-side > * { flex: none; }
 .rpg-side.is-right { border-left: 1px solid var(--line); }
@@ -429,15 +432,15 @@ function createGraphEditor(React, api, kit) {
     };
     const toWorld = (e) => { const r = stage.current.getBoundingClientRect(); return [(e.clientX - r.left - v.x) / v.z, (e.clientY - r.top - v.y) / v.z]; };
     const zoom = (by, cx, cy) => setView((old) => { const o = old || v; const z = Math.min(2, Math.max(0.15, o.z * by)); return { z, x: cx - (cx - o.x) * z / o.z, y: cy - (cy - o.y) * z / o.z }; });
-    const fit = () => {
+    const fit = (start) => {
       const all = Object.keys(steps).map(boxOf); const r = stage.current.getBoundingClientRect();
       if (!all.length || !r.width) return;
       const left = Math.min(...all.map((b) => b.x)); const top = Math.min(...all.map((b) => b.y)); const w = Math.max(...all.map((b) => b.x + b.w)) - left; const height = Math.max(...all.map((b) => b.y + b.h)) - top;
-      const z = Math.min(1, Math.max(0.15, Math.min((r.width - 60) / w, (r.height - 150) / height)));
-      setView({ z, x: Math.max(30, (r.width - w * z) / 2) - left * z, y: 76 + Math.max(0, (r.height - 150 - height * z) / 2) - top * z });
+      const z = Math.min(1, Math.max(start === true ? 0.6 : 0.15, Math.min((r.width - 60) / w, (r.height - 150) / height)));
+      setView({ z, x: (start === true ? 40 : Math.max(30, (r.width - w * z) / 2)) - left * z, y: 76 + Math.max(0, (r.height - 150 - height * z) / 2) - top * z });
     };
     const reveal = (id) => { const b = boxOf(id); const r = stage.current.getBoundingClientRect(); const x = b.x * v.z + v.x; const y = b.y * v.z + v.y; if (x < 0 || y < 60 || x + b.w * v.z > r.width || y + 60 > r.height) setView({ ...v, x: r.width / 2 - (b.x + b.w / 2) * v.z, y: r.height / 2 - (b.y + Math.min(b.h, 200) / 2) * v.z }); };
-    useLayoutEffect(() => { if (!view) fit(); }, []);
+    useLayoutEffect(() => { if (!view) fit(true); }, []);
     const stuck = run && ['failed', 'waiting'].includes(run.status) && run.step ? Object.keys(numbers).find((id) => numbers[id] === run.step) : null;
     useEffect(() => { if (stuck) { setPicked([stuck]); setLine(null); setHelp(null); reveal(stuck); } }, [stuck, run && run.status]);
     useEffect(() => {
@@ -447,7 +450,12 @@ function createGraphEditor(React, api, kit) {
     }, []);
 
     // --- linie: końce mierzymy na gotowych kropkach ---
-    const curve = ([x1, y1], [x2, y2]) => { const dx = x2 > x1 ? Math.max(30, Math.min(160, (x2 - x1) / 2)) : Math.min(220, 70 + (x1 - x2) / 5); return `M${x1} ${y1}C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}`; };
+    const curve = ([x1, y1], [x2, y2]) => {
+      if (x2 > x1 - 40) { const dx = Math.max(30, Math.min(160, (x2 - x1) / 2)); return `M${x1} ${y1}C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}`; }
+      // linia wstecz omija klocki: schodzi pasem między wierszami, żeby nie udawała połączenia z tym, co mija
+      const lane = y2 - y1 > 90 || y1 - y2 > 260 ? (y1 + y2) / 2 : Math.max(y1, y2) + 190; const mid = (x1 + x2) / 2;
+      return `M${x1} ${y1}C${x1 + 70} ${y1} ${x1 + 70} ${lane} ${x1} ${lane}L${mid} ${lane}L${x2} ${lane}C${x2 - 70} ${lane} ${x2 - 70} ${y2} ${x2} ${y2}`;
+    };
     const lines = () => {
       if (!svg.current || !world.current) return;
       const o = world.current.getBoundingClientRect(); const at = {};
@@ -476,10 +484,10 @@ function createGraphEditor(React, api, kit) {
     const removeNow = () => {
       if (line) { edit('unlink', { wire: line }); setLine(null); return; }
       const ids = sel.filter((id) => steps[id].block !== 'input');
-      if (ids.length) edit('remove', { step: ids }).then((ok) => ok && setPicked([]));
+      if (ids.length) edit('remove', { step: ids }).then((ok) => { if (ok) { setPicked([]); stage.current.focus({ preventScroll: true }); } });
     };
     const duplicate = () => { if (sel.length) send('duplicate', { macro: macro.id, steps: sel }).then(chooseNew); };
-    const fold = (name) => send('fold', { macro: macro.id, steps: sel, name }).then((r) => { if (chooseNew(r)) setFolding(false); });
+    const fold = (name) => send('fold', { macro: macro.id, steps: sel, name }).then((r) => { const made = fresh(r).find((s) => s.block === 'macro'); if (made) { act.current.select(made.id); setFolding(false); } });
     live.current = { known: Object.keys(steps) };
     act.current = { select: (id) => { setPicked([id]); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
 
@@ -627,9 +635,9 @@ function createGraphEditor(React, api, kit) {
     const canRecord = byName.window && !recording && !macro.live && !running;
     const box = drag && drag.kind === 'box' && { left: Math.min(drag.from[0], drag.to[0]) * v.z + v.x, top: Math.min(drag.from[1], drag.to[1]) * v.z + v.y, width: Math.abs(drag.from[0] - drag.to[0]) * v.z, height: Math.abs(drag.from[1] - drag.to[1]) * v.z };
     const center = () => { const r = stage.current.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
-    return h('div', { className: ['rpg', palette && 'has-palette', !wide && 'is-narrow'].filter(Boolean).join(' ') }, h('style', null, CSS),
+    return h('div', { className: ['rpg', palette && 'has-palette', wide && (recording || (run && run.ask && run.ask.spot)) && 'is-looking', !wide && 'is-narrow'].filter(Boolean).join(' ') }, h('style', null, CSS),
       palette && h('div', { className: 'rpg-side is-left', role: 'region', 'aria-label': 'Klocki' }, h(Palette, { blocks: data.blocks, macros, onPick: (g) => { pickBlock(g); if (!wide) setPalette(false); }, onHelp: setHelp })),
-      h('div', { ref: stage, className: ['rpg-stage', drag && drag.kind === 'pan' && 'is-pan', drag && drag.kind === 'wire' && 'is-wiring'].filter(Boolean).join(' '), tabIndex: 0, role: 'application', 'aria-label': 'Graf makra', onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: () => setDrag(null), onKeyDown: keys, onDragOver: (e) => { if (e.dataTransfer.types.includes('text/rpg')) e.preventDefault(); }, onDrop: drop,
+      h('div', { ref: stage, className: ['rpg-stage', drag && drag.kind === 'pan' && 'is-pan', drag && drag.kind === 'wire' && 'is-wiring'].filter(Boolean).join(' '), tabIndex: 0, role: 'application', 'aria-label': 'Graf makra', onPointerDown: down, onMouseDown: (e) => { if (!e.target.closest('button, input, select, textarea, .rpg-pop')) e.preventDefault(); }, onPointerMove: move, onPointerUp: up, onPointerCancel: () => setDrag(null), onKeyDown: keys, onDragOver: (e) => { if (e.dataTransfer.types.includes('text/rpg')) e.preventDefault(); }, onDrop: drop,
         style: { backgroundPosition: `${v.x}px ${v.y}px` } },
       h('div', { ref: world, className: 'rpg-world', style: { transform: `translate(${v.x}px, ${v.y}px) scale(${v.z})` } }, frames.map(node),
         h('svg', { ref: svg, className: 'rpg-wires', 'aria-hidden': true }, wires.filter((w) => !w.type || !quiet || near(w)).map(path),
@@ -637,13 +645,12 @@ function createGraphEditor(React, api, kit) {
         nodes.map(node)),
       box && h('div', { className: 'rpg-box', style: box }),
       h('div', { className: 'rpg-tools' }, h(Btn, { onClick: back }, h(Icon, { d: 'M10 3L5 8l5 5' }), backTo || 'Biblioteka'), h(Btn, { 'aria-pressed': palette, onClick: () => setPalette(!palette) }, palette ? 'Ukryj klocki' : 'Klocki'),
-        running ? h(Btn, { onClick: () => edit('stop', {}) }, 'Zatrzymaj') : h(Btn, { main: true, onClick: () => edit('run', {}) }, 'Uruchom'),
         h(Btn, { disabled: !macro.can_undo, onClick: () => edit('undo', {}) }, 'Cofnij'),
         canRecord && h(Btn, { onClick: () => setRecording(recordAt()) }, 'Nagrywaj')),
-      h('div', { className: 'rpg-zoom' }, h(Btn, { onClick: () => setQuiet(!quiet) }, quiet ? 'Linie danych: przy zaznaczonym' : 'Linie danych: wszystkie'), h(Btn, { square: true, 'aria-label': 'Pomniejsz', onClick: () => zoom(0.8, ...center()) }, '−'), h(Btn, { square: true, 'aria-label': 'Powiększ', onClick: () => zoom(1.25, ...center()) }, '+'), h(Btn, { onClick: fit }, 'Całość')),
+      h('div', { className: 'rpg-zoom' }, h(Btn, { onClick: () => setQuiet(!quiet) }, quiet ? 'Linie danych: przy zaznaczonym' : 'Linie danych: wszystkie'), h(Btn, { square: true, 'aria-label': 'Pomniejsz', onClick: () => zoom(0.8, ...center()) }, '−'), h(Btn, { square: true, 'aria-label': 'Powiększ', onClick: () => zoom(1.25, ...center()) }, '+'), h(Btn, { onClick: () => fit() }, 'Całość')),
       pop && h('div', { className: 'rpg-pop', style: { left: pop.left, top: pop.top }, role: 'dialog', 'aria-label': 'Dodaj klocek do linii' }, h(Palette, { blocks: data.blocks, only: pop.only, macros, onPick: fromPop, autoFocus: true }))),
       h('div', { className: 'rpg-side is-right', role: 'region', 'aria-label': 'Ustawienia i przebieg' },
-        h(RunBar, { macro, edit, blocks: data.blocks, numbers }),
+        h(RunBar, { macro, edit, blocks: data.blocks, numbers, onStep: (id) => { act.current.select(id); reveal(id); } }),
         macro.live ? h(LiveRecorder, { live: macro.live, where: whereIs(macro.live.place || {}), onStop: () => { setRecording(null); edit('live', { on: false }); } })
           : recording && h(Recorder, { macro: macro.id, place: recording, whereIs, onClose: () => setRecording(null), onLive: goLive }),
         panel));
