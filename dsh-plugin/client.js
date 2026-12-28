@@ -656,7 +656,7 @@ function createGraphEditor(React, api, kit) {
       pop && h('div', { className: 'rpg-pop', style: { left: pop.left, top: pop.top }, role: 'dialog', 'aria-label': 'Dodaj klocek do linii' }, h(Palette, { blocks: data.blocks, only: pop.only, macros, onPick: fromPop, autoFocus: true }))),
       h('div', { className: 'rpg-side is-right', role: 'region', 'aria-label': 'Ustawienia i przebieg' },
         h(RunBar, { macro, edit, blocks: data.blocks, numbers, onStep: (id) => { act.current.select(id); reveal(id); } }),
-        macro.live ? h(LiveRecorder, { live: macro.live, where: whereIs(macro.live.place || {}), onStop: () => { setRecording(null); edit('live', { on: false }); } })
+        macro.live ? h(LiveRecorder, { live: macro.live, extension: data.extension, where: whereIs(macro.live.place || {}), onStop: () => { setRecording(null); edit('live', { on: false }); } })
           : recording && h(Recorder, { macro: macro.id, place: recording, whereIs, onClose: () => setRecording(null), onLive: goLive }),
         panel));
   };
