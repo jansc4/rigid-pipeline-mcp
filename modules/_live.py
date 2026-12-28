@@ -217,7 +217,7 @@ class Live:
         block, args, _ = ACTIONS[key]
         at = {"shot": shot, "x": seen["x"] - region[0], "y": seen["y"] - region[1], "fixed": key in FIXED}
         problem = self._do(block, {**args, "at": at})
-        desk.hands.rest()
+        desk.hands.rest(self.macro)
         return problem
 
     def _do(self, block: str, args: dict) -> str | None:

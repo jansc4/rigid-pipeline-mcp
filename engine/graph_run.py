@@ -1,0 +1,370 @@
+"""
+engine/graph_run.py — wykonanie i edycja grafu: część silnika z engine/core.py.
+
+Uruchomienie grafu trzyma dodatkowo:
+    outs     {klocek: {kropka: wartość}}  wyniki z ostatniego razu
+    taken    [linia]                      którędy szło makro (w tym obrocie)
+    history  {zmienna: [[obrót, wartość]]}
+    result   to, co oddał klocek „Wynik”
+Zgody, zatrzymywanie, wskazywanie elementów i wznawianie są wspólne ze zwykłymi makrami.
+"""
+
+import copy
+import json
+from typing import Any
+
+from engine import graph, macros as m
+from engine.blocks import Block, Context
+from engine.macros import MacroError
+from engine.ports import FRAMES, exits, is_graph, main_exit, ports
+
+HISTORY = 100
+
+
+class GraphRun:
+    # --- widok --------------------------------------------------------------
+
+    def _graph_view(self, x: dict) -> dict:
+        """Kropki liczy silnik, więc okno nie musi znać reguł."""
+        if not is_graph(x):
+            return {}
+        run = self.runs.get(x["id"]) or {}
+        return {"wires": x["wires"], "memory": x["memory"],
+                "ports": {s["id"]: [p.view() for p in ports(x, self.blocks[s["block"]], s)] for s, _ in m.walk(x["steps"]) if s["block"] in self.blocks},
+                "taken": run.get("taken", []), "history": run.get("history", {}), "result": run.get("result")}
+
+    # --- wejścia klocka -------------------------------------------------------
+
+    def _inputs(self, x: dict, run: dict, step: dict) -> dict:
+        """Ustawienia klocka tuż przed pracą: wpisane, z Pamięci po nazwie albo z linii."""
+        block, sid = self.blocks[step["block"]], step["id"]
+        names = self._names(x, run, sid)
+        if not is_graph(x):
+            return self._arguments(block, step, names)
+        given: dict[str, Any] = {}
+        for w in x["wires"]:
+            if w["to"][0] != sid or not w.get("type"):
+                continue
+            kind, name = w["to"][1].split(".", 1)
+            if kind == "name":
+                names[name] = self._value(x, run, w["from"])
+            else:
+                given[kind, name] = self._value(x, run, w["from"])
+        fields = {n: v for (kind, n), v in given.items() if kind == "field"}
+        args = self._arguments(block, {**step, "args": {n: v for n, v in step["args"].items() if n not in fields}}, names)
+        args.update({n: m.convert(n, block.fields[n], _fit(block.fields[n], v)) for n, v in fields.items()})
+        if empty := [n for n, f in block.fields.items() if f.required and n not in args]:
+            raise MacroError(f"{', '.join(empty)} is empty")
+        if block.name == "macro":
+            args["values"] = {**args["values"], **{n: v for (kind, n), v in given.items() if kind == "arg"}}
+        if block.own_rows == "values":
+            args["rows"] = {r["name"]: given.get(("row", r["name"]), m.fill(r.get("value"), names)) for r in step.get("rows", [])}
+        return args
+
+    def _value(self, x: dict, run: dict, start: list) -> Any:
+        """Wartość na początku linii danych."""
+        sid, name = start
+        step = m.find(x, sid)
+        block = self.blocks[step["block"]]
+        if block.name == "memory":
+            name = name.removeprefix("var.")
+            if name not in run["values"]:
+                raise MacroError(f"{name} in memory is still empty")
+            return run["values"][name]
+        outs = _outs(block, _run_pure(block, self._inputs(x, run, step))) if block.pure else run["outs"].get(sid, {})
+        if name not in outs:
+            raise MacroError(f"step {m.number_of(x, sid)} ({block.name}) has not given its result yet")
+        return outs[name]
+
+    # --- Pamięć ---------------------------------------------------------------
+
+    def _memory_at_start(self, x: dict) -> dict:
+        last = (self.runs.get(x["id"]) or {}).get("values", {})
+        out = {}
+        for v in x.get("memory", []):
+            if v["keep"] and v["name"] in last:
+                out[v["name"]] = last[v["name"]]
+            elif "value" in v:
+                out[v["name"]] = v["value"] if isinstance(v["value"], list) or not v["type"].endswith("[]") else [v["value"]]
+            elif v["type"].endswith("[]"):
+                out[v["name"]] = []
+        return copy.deepcopy(out)
+
+    def _store(self, x: dict, run: dict, sid: str, name: str, value: Any, how: str | None = None) -> None:
+        variable = graph._variable(x, name)
+        how = how or variable["mode"]
+        now = run["values"].get(name)
+        if how == "add":
+            a, b = (m.convert(name, self.blocks["wait"].fields["seconds"], v) for v in (now if now not in (None, "") else 0, value))
+            value = a + b
+        elif how == "append":
+            value = [*(now if isinstance(now, list) else [] if now in (None, "") else [now]), *(value if isinstance(value, list) else [value])]
+        elif how == "clear":
+            value = [] if variable["type"].endswith("[]") else ""
+        elif variable["type"].endswith("[]") and not isinstance(value, list):
+            value = [value]
+        run["values"][name] = value
+        frames = [run["frames"].get(s, {}) for s in reversed([sid, *m.ancestors(x, sid)])]
+        rounds = " / ".join(str(f["i"]) for f in frames if "i" in f)
+        shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+        run["history"].setdefault(name, []).append([rounds, shown[:200]])
+        del run["history"][name][:-HISTORY]
+
+    def _give(self, x: dict, run: dict, sid: str, outs: dict) -> None:
+        """Klocek skończył: jego wyniki są gotowe, a linie do Pamięci zapisują właśnie teraz."""
+        run["outs"][sid] = outs
+        for w in x["wires"]:
+            if w["from"][0] == sid and w["to"][1].startswith("var.") and w["from"][1] in outs:
+                self._store(x, run, sid, w["to"][1].removeprefix("var."), copy.deepcopy(outs[w["from"][1]]))
+
+    # --- chodzenie po liniach -------------------------------------------------
+
+    def _begin(self, x: dict, run: dict) -> None:
+        starts = [s["id"] for s in x["steps"] if s["block"] == "input"]
+        if len(starts) != 1:
+            raise MacroError("a graph needs exactly one input block")
+        if crossed := graph.crossing(x, self.blocks, x["wires"]):
+            raise MacroError(crossed[1])
+        run.update(outs={}, taken=[], history={}, result=None)
+        run["steps"][starts[0]] = {"state": "done"}
+        self._give(x, run, starts[0], {f"param.{p['name']}": run["values"][p["name"]] for p in x["params"]})
+        self._follow(x, run, starts[0], "start")
+
+    def _follow(self, x: dict, run: dict, sid: str, way: str | None = None) -> None:
+        """Ustawia run['at'] na klocek za tym wyjściem. Wyjście bez linii kończy obrót pętli albo całe makro."""
+        way = way or main_exit(exits(self.blocks[m.find(x, sid)["block"]], m.find(x, sid))).id
+        while True:
+            loop = sid if way == "each" else next(iter(m.ancestors(x, sid)), None)
+            wire = next((w for w in x["wires"] if w["from"] == [sid, way]), None)
+            if wire:
+                run["taken"][:] = [t for t in run["taken"] if t != wire["id"]] + [wire["id"]]
+                if wire["to"][1] == "enter":
+                    run["at"] = wire["to"][0]
+                    return
+            elif loop is None or "way" in run and loop == run["scope"]:     # droga klocka „Naraz” kończy się tutaj
+                run["at"] = None
+                return
+            frame, step = run["frames"][loop], m.find(x, loop)
+            broken = bool(wire) and wire["to"][1] == "break"
+            if step["block"] == "repeat" and not broken:
+                try:                    # liczbę obrotów można zmienić w trakcie
+                    frame["n"] = self._rounds(x, run, step)
+                except (MacroError, ValueError):
+                    pass
+            if not broken and frame["i"] < frame["n"]:
+                frame["i"] += 1
+                self._round(x, run, step)
+                sid, way = loop, "each"
+                continue
+            run["frames"].pop(loop)
+            run["steps"][loop] = {"state": "done"}
+            sid, way = loop, "broken" if broken else "done"
+
+    def _round(self, x: dict, run: dict, loop: dict) -> None:
+        """Nowy obrót: stany i wyniki z poprzedniego znikają, Pamięć zostaje."""
+        inside = {s["id"] for s, _ in m.walk(loop["steps"])}
+        for sid in inside:
+            for part in ("steps", "frames", "outs"):
+                run[part].pop(sid, None)
+        gone = {w["id"] for w in x["wires"] if w["from"][0] in inside or w["from"] == [loop["id"], "each"]}
+        run["taken"][:] = [t for t in run["taken"] if t not in gone]
+        frame = run["frames"][loop["id"]]
+        self._give(x, run, loop["id"], {"i": frame["i"], **({"item": frame["items"][frame["i"] - 1]} if "items" in frame else {})})
+
+    def _graph_logic(self, x: dict, run: dict, step: dict, args: dict) -> str | None:
+        """Klocki, które wybierają drogę. 'waiting', gdy trzeba czekać na odpowiedź, 'inside', gdy praca toczy się w środku."""
+        from engine.core import _same, compare
+        kind, sid = step["block"], step["id"]
+        if kind in FRAMES:
+            frame = {"i": 1, "n": self._rounds(x, run, step)} if kind == "repeat" else {"i": 1, "n": len(args["list"]), "items": args["list"]}
+            if frame["n"] == 0 or not any(w["from"] == [sid, "each"] for w in x["wires"]):
+                way = "done"
+            else:
+                run["frames"][sid] = frame
+                run["steps"][sid] = {"state": "inside"}
+                self._round(x, run, step)
+                self._follow(x, run, sid, "each")
+                return None
+        elif kind == "together":
+            self._split(x, run, step)
+            return "inside"
+        elif kind == "macro":
+            self._enter_macro(run, step, args)
+            return "inside"
+        elif kind == "if":
+            way = "yes" if compare(args["left"], args["is"], args["right"]) else "no"
+        elif kind == "switch":
+            way = next((f"case.{r['name']}" for r in step.get("rows", []) if _same(args["value"], r["name"])), "other")
+        elif kind == "change":
+            self._store(x, run, sid, args["name"], args["value"], args["how"])
+            way = None
+        elif kind == "ask_way":
+            if not step.get("rows"):
+                raise MacroError("this question has no buttons")
+            run["steps"][sid] = {"state": "waiting"}
+            run["ask"] = {"step": sid, "question": str(args["question"]), "who": "user", "buttons": [r["name"] for r in step["rows"]]}
+            return "waiting"
+        elif kind == "result":
+            if "way" in run:
+                raise MacroError("one of the parallel ways can't end the macro; put the result behind the all dot")
+            run["result"] = args["rows"]
+            run["steps"][sid] = {"state": "done", "output": args["rows"]}
+            run.update(at=None, frames={})
+            return None
+        else:
+            raise MacroError(f"{kind} does not work in a graph")
+        run["steps"][sid] = {"state": "done", **({"way": way} if way else {})}
+        self._follow(x, run, sid, way)
+        return None
+
+    def _leave_block(self, x: dict, run: dict, step: dict, output: Any) -> None:
+        """Klocek się udał: oddaje wynik i wychodzi tą drogą, którą ten wynik wskazuje."""
+        block, sid = self.blocks[step["block"]], step["id"]
+        self._give(x, run, sid, _outs(block, output))
+        ways = [p.id for p in exits(block, step) if p.id != "error"]
+        said = str(output).strip().casefold() if isinstance(output, (str, int, float)) else None
+        way = next((w for w in ways if w.removeprefix("case.").casefold() == said), ways[0])
+        if len(ways) > 1:
+            run["steps"][sid]["way"] = way
+        self._follow(x, run, sid, way)
+
+    def _error_way(self, x: dict, run: dict, sid: str, error: str, result: dict | None = None) -> bool:
+        """Błąd ma swoje wyjście; bez linii zatrzymuje makro jak zawsze."""
+        if not any(w["from"] == [sid, "error"] for w in x["wires"]):
+            return False
+        run["steps"][sid] = {**(result or {}), "state": "failed", "error": error, "way": "error"}
+        run.get("memory", {}).pop(sid, None)
+        self._follow(x, run, sid, "error")
+        self._save_run(run)
+        return True
+
+    def _answered(self, x: dict, run: dict, step: dict, answer: Any) -> None:
+        if step["block"] == "ask_way":
+            names = [r["name"] for r in step.get("rows", [])]
+            chosen = next((n for n in names if n.casefold() == str(answer).strip().casefold()), None)
+            if chosen is None:
+                raise MacroError(f"answer with one of: {', '.join(names)}")
+            run["steps"][step["id"]] = {"state": "done", "output": chosen, "way": f"case.{chosen}"}
+            return self._follow(x, run, step["id"], f"case.{chosen}")
+        run["steps"][step["id"]] = {"state": "done", "output": answer}
+        self._leave_block(x, run, step, answer)
+
+    # --- edycja ---------------------------------------------------------------
+
+    def _graph_of(self, ref: str) -> dict:
+        x = self._macro(ref)
+        if not is_graph(x):
+            raise MacroError("this macro is a list; make a graph from it first")
+        return x
+
+    def op_graph(self, by: str, macro: str = "", name: str = "") -> dict:
+        """Nowe makro: graf ze zwykłej listy albo pusty. Lista zostaje nietknięta."""
+        if macro:
+            x = self._macro(macro)
+            if is_graph(x):
+                raise MacroError("this macro is a graph already")
+            made, params, desc = graph.from_list(x, self.blocks), copy.deepcopy(x["params"]), x["desc"]
+            name = name or f"{x['name']} (graf)"
+        else:
+            made, params, desc = {"steps": [m.new_step(self.blocks, {"block": "input"}, True)], "wires": [], "memory": []}, [], ""
+        new = self.op_create("user", name, desc)
+        new.update(copy.deepcopy(made), params=params)
+        self._save_macro(new)
+        return new
+
+    def op_link(self, by: str, macro: str, start: list, end: list) -> dict:
+        x = self._graph_of(macro)
+        start, end = [m.step_id(x, start[0]), str(start[1])], [m.step_id(x, end[0]), str(end[1])]
+        if why := graph.refuse(x, self.blocks, start, end):
+            raise MacroError(why)
+        self._change(x, by, "link")
+        graph.link(x, self.blocks, start, end)
+        self._save_macro(x)
+        return x
+
+    def op_unlink(self, by: str, macro: str, wire: str) -> dict:
+        x = self._graph_of(macro)
+        if not any(w["id"] == wire for w in x["wires"]):
+            raise MacroError("there is no such line")
+        self._change(x, by, "unlink")
+        x["wires"] = [w for w in x["wires"] if w["id"] != wire]
+        self._save_macro(x)
+        return x
+
+    def op_place(self, by: str, macro: str, places: list) -> dict:
+        """[{step, x, y, w, h, rows, renamed: {stara: nowa}}]: miejsce na ekranie i wiersze klocków."""
+        x = self._graph_of(macro)
+        ready = [(m.step_id(x, p["step"]), m.check_place(self.blocks[m.find(x, m.step_id(x, p["step"]))["block"]], p), p.get("renamed") or {}) for p in places]
+        self._change(x, by, "place")
+        for sid, values, renamed in ready:
+            m.find(x, sid).update(values)
+            _rename(x, renamed, lambda end, sid=sid: end[0] == sid, ("case.", "row."))
+        self._save_macro(x)
+        return x
+
+    def op_memory(self, by: str, macro: str, variables: list, renamed: dict | None = None) -> dict:
+        """Cała lista zmiennych. renamed przenosi linie i odwołania {stara} na nową nazwę."""
+        x = self._graph_of(macro)
+        checked, renamed = graph.check_memory(variables), dict(renamed or {})
+        self._change(x, by, "memory")
+        x["memory"] = checked
+        _rename(x, renamed, lambda end: m.find(x, end[0])["block"] == "memory", ("var.",))
+        for step, _ in m.walk(x["steps"]):
+            step["args"] = {k: m.rename_refs(v, renamed) for k, v in step["args"].items()}
+            for row in step.get("rows", []):
+                if "value" in row:
+                    row["value"] = m.rename_refs(row["value"], renamed)
+            if step["block"] == "change" and step["args"].get("name") in renamed:
+                step["args"]["name"] = renamed[step["args"]["name"]]
+            if step["block"] == "memory" and isinstance(step["args"].get("show"), list):
+                step["args"]["show"] = [renamed.get(n, n) for n in step["args"]["show"]]
+        self._save_macro(x)
+        return x
+
+    def _did(self, x: dict, names: dict, sid: str, output: Any) -> None:
+        """Klocek wykonany osobno (np. nagrany) też ma już wynik."""
+        run = self._any_run(x, names)
+        for key, empty in (("outs", {}), ("taken", []), ("history", {})):
+            run.setdefault(key, empty)
+        self._give(x, run, sid, _outs(self.blocks[m.find(x, sid)["block"]], output))
+        self._save_run(run)
+
+    def _splice(self, x: dict, old: dict, new: dict, placed: bool) -> None:
+        """Klocek dodany za innym wchodzi w jego linię, więc nagrywanie samo łączy kroki."""
+        if not placed:
+            new.update(x=old.get("x", 0) + graph.GAP, y=old.get("y", 0))
+        ways, onward = (exits(self.blocks[s["block"]], s) for s in (old, new))
+        if not ways or self.blocks[new["block"]].pure or new["block"] in ("memory", "input"):
+            return
+        way = main_exit(ways).id
+        wire = next((w for w in x["wires"] if w["from"] == [old["id"], way]), None)
+        graph.link(x, self.blocks, [old["id"], way], [new["id"], "enter"])
+        if wire and onward:
+            graph.link(x, self.blocks, [new["id"], main_exit(onward).id], wire["to"])
+
+
+def _run_pure(block: Block, args: dict) -> Any:
+    return block.run(Context(), **args)
+
+
+def _outs(block: Block, output: Any) -> dict:
+    out = {"result": output} if block.gives else {}
+    if isinstance(output, dict):
+        out.update({f"result.{k}": output[k] for k in block.outputs if k in output})
+    return out
+
+
+def _fit(field, value: Any) -> Any:
+    if field.type in ("list", "files") and not isinstance(value, (list, str, dict)):
+        return [value]
+    if field.type in ("text", "long", "folder", "file", "new_file") and field.takes != "any" and not isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return value
+
+
+def _rename(x: dict, renamed: dict, mine, prefixes: tuple[str, ...]) -> None:
+    for w in x["wires"]:
+        for end in (w["from"], w["to"]):
+            for p in prefixes:
+                if end[1].startswith(p) and mine(end) and end[1].removeprefix(p) in renamed:
+                    end[1] = p + renamed[end[1].removeprefix(p)]

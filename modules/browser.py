@@ -18,7 +18,7 @@ from engine.blocks import Gives, Module, choice, flag, folder, long_text, number
 from modules import _extension as own
 from modules._chrome import Chrome, Lost, Page, running
 
-MODULE = Module("browser", "Przeglądarka")
+MODULE = Module("browser", "Przeglądarka", uses="browser")
 WAIT, NTH = "Ile sekund czekać na element", "Który z kolei, gdy pasuje kilka (0 = ma być jeden)"
 ELEMENT = "Napis na elemencie albo css:selektor"
 BROWSERS = {"auto": "ta, w której pracuje makro", "mine": "moja, przez wtyczkę", "agent": "Chrome agenta"}

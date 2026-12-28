@@ -13,7 +13,7 @@ from engine.blocks import Block
 
 # rodzaj wyniku -> nazwa dla modelu; polskie nazwy ma okno
 KINDS = {"text": "text", "number": "a number", "file": "a path", "files": "a list of paths", "list": "a list",
-         "rows": "a list of records", "record": "a record", "pattern": "a pattern", "any": "anything"}
+         "rows": "a list of records", "record": "a record", "yes_no": "yes or no", "pattern": "a pattern", "any": "anything"}
 # typ pola -> rodzaje, które przyjmie jako całe {nazwa}; pola spoza listy to tekst i przyjmą wszystko
 FITS = {"number": ("number", "text"), "list": ("list", "files", "rows", "text", "file", "record"), "files": ("files", "file", "list", "text"),
         "folder": ("file", "text"), "file": ("file", "text"), "new_file": ("file", "text"), "flag": ("text",), "choice": ("text",),
@@ -86,6 +86,9 @@ def _dig(ref: str, names: dict[str, Known]) -> tuple[Known, str | None]:
 
 def scan(macro: dict, blocks: dict[str, Block]) -> dict:
     """{names, items, problems}: wyniki po nazwie, {item} każdej pętli i to, co nie zadziała."""
+    if "wires" in macro:
+        from engine import graph
+        return graph.scan(macro, blocks)
     names = {p["name"]: _of(p["value"]) for p in macro["params"]}
     items: dict[str, Known] = {}
     problems: list[dict] = []

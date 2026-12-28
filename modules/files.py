@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -88,7 +89,7 @@ def _plain(ctx, path: Path) -> str:
               "mode: new stops if the file already exists, append adds at the end, overwrite needs the user's "
               "permission. Only text you write yourself goes in parts of about 30 lines: first new, then append.",
               gives=Gives("plik", "file", "/home/jan/wynik.txt", auto=False),
-              kind="files", path=new_file("Plik"), content=long_text("Treść"),
+              kind="files", path=new_file("Plik"), content=replace(long_text("Treść"), takes="any"),
               mode=choice("Tryb", {"new": "nowy plik", "append": "dopisz", "overwrite": "nadpisz"}, "new"),
               separator=text("Między elementami listy (\\n to nowa linia)", "\\n", advanced=True))
 def write_file(ctx, path, content, mode, separator):

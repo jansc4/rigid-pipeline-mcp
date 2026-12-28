@@ -14,7 +14,7 @@ Moduł to plik w folderze modules/ z obiektem MODULE:
 
 Nazwa klocka jest wszędzie ta sama: w oknie, w narzędziach modelu i w
 zapisanym makrze. Opis (dla modelu) jest po angielsku, tytuł i etykiety
-pól (dla człowieka) po polsku. Klocek zwraca wynik, a błąd zgłasza wyjątkiem.
+pól oraz help (dla człowieka) po polsku. Klocek zwraca wynik, a błąd zgłasza wyjątkiem.
 """
 
 import importlib
@@ -65,6 +65,7 @@ class Field:
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
     when: dict[str, list[str]] | None = None    # w oknie widoczne tylko przy tych wartościach innego pola
     advanced: bool = False          # w oknie schowane pod „Zaawansowane”
+    takes: str = ""                 # typ kropki w grafie, gdy inny niż wynika z type (engine/ports.py)
 
 
 def text(label: str, default: str | None = None, advanced: bool = False) -> Field:
@@ -178,12 +179,19 @@ class Block:
     group: str = ""                     # nagłówek na liście klocków
     outputs: dict[str, tuple[str, str]] = field(default_factory=dict)   # pola wyniku: nazwa -> (etykieta, rodzaj)
     gives: Gives | None = None          # None: klocek nic nie zwraca
+    exits: dict[str, str] = field(default_factory=dict)     # wyjścia w grafie: wynik klocka -> etykieta; puste = jedno „dalej”
+    own_rows: str = ""                  # wiersze dodawane przez człowieka: cases (wyjścia) | values (wejścia)
+    pure: bool = False                  # tylko liczy, więc w grafie nie ma kolejności
+    uses: str = ""                      # „mouse”: potrzebuje myszy albo okna
+    graph_only: bool = False            # zwykła lista kroków go nie pokazuje
+    help: str = ""                      # pomoc dla człowieka, po polsku: co robi, kiedy go użyć, przykład; pusta linia dzieli akapity
 
     def view(self) -> dict:
         return {
             "name": self.name, "title": self.title, "desc": self.desc, "module": self.module,
             "kind": self.kind, "can_try": self.can_try, "group": self.group, "outputs": {k: label for k, (label, _) in self.outputs.items()},
             "gives": asdict(self.gives) if self.gives else None, "branches": list(self.branches),
+            "exits": self.exits, "own_rows": self.own_rows, "pure": self.pure, "uses": self.uses, "graph_only": self.graph_only, "help": self.help,
             "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced, "when": f.when,
                         "choices": [{"value": v, "label": t} for v, t in f.choices]}
                        for n, f in self.fields.items()],
@@ -194,18 +202,22 @@ class Block:
 class Module:
     name: str
     title: str
+    uses: str = ""                      # to samo dla wszystkich klocków modułu, patrz Block.uses
     blocks: list[Block] = field(default_factory=list)
 
     def add(self, name: str, title: str, desc: str, /, run=None, kind="action", branches=(), outputs=None,
-            can_try=False, gives=None, **fields: Field) -> None:
+            can_try=False, gives=None, exits=None, own_rows="", pure=False, uses="", graph_only=False, help="", **fields: Field) -> None:
         self.blocks.append(Block(name, title, desc, fields, run, self.name, kind, tuple(branches),
                                  can_try, self.title, 
-                                 {k: v if isinstance(v, tuple) else (v, "text") for k, v in (outputs or {}).items()}, gives))
+                                 {k: v if isinstance(v, tuple) else (v, "text") for k, v in (outputs or {}).items()}, gives,
+                                 exits or {}, own_rows, pure, uses or self.uses, graph_only, help))
 
     def block(self, name: str, title: str, desc: str, /, kind: str = "action", outputs: dict[str, str | tuple[str, str]] | None = None,
-              can_try: bool = False, gives: Gives | None = None, **fields: Field):
+              can_try: bool = False, gives: Gives | None = None, exits: dict[str, str] | None = None, own_rows: str = "", pure: bool = False, uses: str = "",
+              graph_only: bool = False, help: str = "", **fields: Field):
         def register(fn):
-            self.add(name, title, desc, fn, kind, outputs=outputs, can_try=can_try, gives=gives, **fields)
+            self.add(name, title, desc, fn, kind, outputs=outputs, can_try=can_try, gives=gives, exits=exits, own_rows=own_rows, pure=pure, uses=uses,
+                     graph_only=graph_only, help=help, **fields)
             return fn
         return register
 

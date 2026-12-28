@@ -147,6 +147,17 @@ def refs(value: Any) -> list[str]:
     return [match[1] for match in _REF.finditer(value) if match[1]] if isinstance(value, str) else []
 
 
+def rename_refs(value: Any, renamed: dict[str, str]) -> Any:
+    """{stara} i {stara.pole} -> {nowa}, {nowa.pole}."""
+    if isinstance(value, dict):
+        return {k: rename_refs(v, renamed) for k, v in value.items()}
+    if isinstance(value, list):
+        return [rename_refs(v, renamed) for v in value]
+    if not isinstance(value, str):
+        return value
+    return _REF.sub(lambda t: "{" + ".".join([renamed.get(p[0], p[0]), *p[1:]]) + "}" if t[1] and (p := t[1].split(".")) else t[0], value)
+
+
 def has_ref(value: Any) -> bool:
     return isinstance(value, str) and any(m[1] for m in _REF.finditer(value))
 
@@ -283,6 +294,8 @@ def convert(name: str, field, value: Any) -> Any:
         raise MacroError(f"{name} must be a frame on the last picture, got {str(value)[:60]!r}")
     if field.type == "pattern" and not (isinstance(value, dict) and "pattern" in value):
         raise MacroError(f"{name} must be the result of a pattern block, such as {{wzorzec}}, got {str(value)[:60]!r}")
+    if field.type == "values" and not isinstance(value, dict):
+        raise MacroError(f"{name} must look like {{\"count\": 10}}, got {str(value)[:60]!r}")
     if field.type == "window" and not (isinstance(value, str) or isinstance(value, dict) and isinstance(value.get("name"), str)):
         raise MacroError(f"{name} must be a part of the window's title, got {str(value)[:60]!r}")
     if field.type in LINES and isinstance(value, str):
@@ -302,14 +315,17 @@ def convert(name: str, field, value: Any) -> Any:
     return value
 
 
-def check_args(block: Block, args: dict) -> dict:
-    """Błędy widoczne od razu przy edycji. Zwraca args bez pustych braków."""
+def check_args(block: Block, args: dict, partial: bool = False) -> dict:
+    """Błędy widoczne od razu przy edycji. Zwraca args bez pustych braków.
+    partial: w grafie puste pole może jeszcze dostać linię, więc sprawdza je dopiero uruchomienie."""
     if not isinstance(args, dict):
         raise MacroError("args must be an object, e.g. {\"seconds\": 2}")
     takes = ", ".join(block.fields) or "nothing"
     if extra := set(args) - set(block.fields):
         raise MacroError(f"{block.name} has no {', '.join(sorted(extra))}; it takes: {takes}")
-    if missing := [n for n, f in block.fields.items() if f.required and args.get(n) in (None, "")]:
+    if partial:
+        args = {n: v for n, v in args.items() if v not in (None, "")}
+    elif missing := [n for n, f in block.fields.items() if f.required and args.get(n) in (None, "")]:
         raise MacroError(f"{block.name} needs {', '.join(missing)}; it takes: {takes}")
     # lista warunków dzielona już teraz: podstawiony później tekst nie dopisze własnego warunku
     args = {n: [f"{k} = {v}" for k, v in a.items()] if block.fields[n].type in LINES and isinstance(a, dict)
@@ -344,17 +360,21 @@ def check_params(params: Any) -> list[dict]:
     return out
 
 
-def new_step(blocks: dict[str, Block], raw: dict) -> dict:
+def new_step(blocks: dict[str, Block], raw: dict, graph: bool = False) -> dict:
     """Krok od modelu albo z okna -> sprawdzony krok z id (razem z zagnieżdżonymi)."""
     if not isinstance(raw, dict) or not raw.get("block"):
         raise MacroError('a step looks like {"block": "wait", "args": {"seconds": 2}}')
     block = blocks.get(raw["block"])
     if block is None:
         raise MacroError(f"unknown block {raw['block']!r}; known: {', '.join(blocks)}")
-    if extra := set(raw) - {"id", "block", "title", "args", "save_as", "steps", "else", "mark"}:
+    if block.graph_only and not graph or block.name == "break" and graph:
+        raise MacroError(f"{block.name} works only in a graph" if block.graph_only else "in a graph draw a line to the break dot of the loop")
+    if extra := set(raw) - {"id", "block", "title", "args", "save_as", "steps", "else", "mark", *(PLACE if graph else ())}:
         raise MacroError(f"unknown {', '.join(sorted(extra))} in step {block.name}; "
                          "block settings go in args")
-    step = {"id": "s" + secrets.token_hex(4), "block": block.name, "args": check_args(block, raw.get("args") or {})}
+    step = {"id": "s" + secrets.token_hex(4), "block": block.name, "args": check_args(block, raw.get("args") or {}, graph)}
+    if graph:
+        return _placed(blocks, block, step, raw)
     if raw.get("title"):
         step["title"] = str(raw["title"])
     if raw.get("save_as"):
@@ -366,6 +386,41 @@ def new_step(blocks: dict[str, Block], raw: dict) -> dict:
             raise MacroError(f"{block.name} can't have steps inside" if branch == "steps"
                              else f"{block.name} has no else branch")
     return step
+
+
+PLACE = ("x", "y", "w", "h", "rows")        # to, co klocek ma tylko w grafie
+
+
+def _placed(blocks: dict[str, Block], block: Block, step: dict, raw: dict) -> dict:
+    """Klocek grafu: miejsce, wiersze, a w ramce pętli klocki w środku."""
+    if raw.get("save_as") or raw.get("else"):
+        raise MacroError("in a graph draw a line from the result to memory" if raw.get("save_as") else "in a graph draw a line from the no dot")
+    if raw.get("title"):
+        step["title"] = str(raw["title"])
+    frame = block.name in ("repeat", "each")
+    step.update(x=0, y=0, **({"w": 620, "h": 320, "steps": [new_step(blocks, s, True) for s in raw.get("steps") or []]} if frame else {}))
+    if raw.get("steps") and not frame:
+        raise MacroError(f"{block.name} can't have blocks inside")
+    step.update(check_place(block, raw if raw.get("rows") is not None or block.name != "together" else {**raw, "rows": ["1", "2"]}))
+    return step
+
+
+def check_place(block: Block, raw: dict) -> dict:
+    out: dict[str, Any] = {}
+    for key in ("x", "y", "w", "h"):
+        if raw.get(key) is not None:
+            if isinstance(raw[key], bool) or not isinstance(raw[key], (int, float)) or abs(raw[key]) > 1_000_000:
+                raise MacroError(f"{key} must be a number")
+            out[key] = round(raw[key])
+    if raw.get("rows") is not None:
+        if not block.own_rows:
+            raise MacroError(f"{block.name} has no rows")
+        names = [str(r["name"] if isinstance(r, dict) else r).strip() for r in raw["rows"]]
+        if "" in names or len(set(names)) < len(names):
+            raise MacroError("every row needs its own name")
+        out["rows"] = [{"name": n, **({"value": r["value"]} if isinstance(r, dict) and r.get("value") not in (None, "") else {})}
+                       for n, r in zip(names, raw["rows"])]
+    return out
 
 
 # --- widok tekstowy dla modelu --------------------------------------------
@@ -395,6 +450,9 @@ def outline(macro: dict, states: dict[str, dict] | None = None) -> str:
                 parts.append(f"-> {{{step['save_as']}}}")
             if step.get("title"):
                 parts.append(f"# {step['title']}")
+            if "wires" in macro:
+                from engine.graph import outline_wires
+                parts += outline_wires(macro, step)
             state = states.get(step["id"])
             if state:
                 parts.append(f"[{state['state']}" + (f": {state['error']}" if state.get("error") else "") + "]")

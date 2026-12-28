@@ -30,11 +30,12 @@ from engine.blocks import Context
 from engine import flow
 from engine.core import Engine, home
 from engine.macros import MacroError, write_json
+from engine.ports import is_graph
 from modules import _extension
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
-OPS = ("create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
+OPS = ("graph", "link", "unlink", "place", "memory", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
        "run", "resume", "allow", "live", "stop", "reset")
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
@@ -101,7 +102,7 @@ class App:
             chosen = e.macros.get(macro or "")
             return {"rev": e.rev, "macros": [e.brief(x) for x in sorted(e.macros.values(), key=lambda x: x["name"].casefold())],
                     "macro": e.view(chosen) if chosen else None, "text": self._steps_text(chosen),
-                    "blocks": [b.view() for b in e.blocks.values()], "best": flow.BEST}
+                    "blocks": [b.view() for b in e.blocks.values() if chosen and is_graph(chosen) or not b.graph_only], "best": flow.BEST}
 
     def _steps_text(self, macro: dict | None) -> str | None:
         """To, co zobaczyłby model; bez oznaczania, że je zobaczył."""
@@ -148,7 +149,7 @@ class App:
         wait = min(float(args.pop("wait_seconds", 0) or 0), MAX_WAIT)
         extra = {}
         if op == "blocks":
-            return {"blocks": [b.view() for b in e.blocks.values()]}
+            return {"blocks": [b.view() for b in e.blocks.values() if not b.graph_only]}
         if op == "folders":
             return folders(str(args.get("path") or ""), bool(args.get("files")))
         if op == "try":
