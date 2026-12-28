@@ -21,11 +21,11 @@ AMBIGUITY_MARGIN = 0.03
 VIEW_MAX_WIDTH = 1600
 
 
-def grab() -> np.ndarray:
-    """Cały pulpit jako obraz BGR."""
+def grab(one: bool = False) -> np.ndarray:
+    """Cały pulpit jako obraz BGR. one: tylko monitor, na którym jest mysz."""
     with tempfile.TemporaryDirectory(prefix="rigid-screen-") as tmp:
-        out = Path(tmp) / "shot.png"
-        proc = subprocess.run(["spectacle", "-b", "-n", "-i", "-f", "-o", str(out)],
+        out = Path(tmp) / "shot.bmp"           # bez kompresji: pakowanie do PNG trwało dłużej niż sam zrzut
+        proc = subprocess.run(["spectacle", "-b", "-n", "-i", "-m" if one else "-f", "-o", str(out)],
                               capture_output=True, text=True, timeout=20, cwd=tmp)
         image = cv2.imread(str(out)) if out.exists() else None
     if image is None:

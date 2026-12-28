@@ -166,6 +166,11 @@ class PortalInput:
         self._notify(method, "iu", (code, 0))
         self._held.remove((method, code))
 
+    @property
+    def size(self) -> tuple[int, int]:
+        """Wysokość i szerokość całego pulpitu, jak w image.shape."""
+        return max(y + h for _, _, y, _, h in self._streams), max(x + w for _, x, _, w, _ in self._streams)
+
     def move(self, x: float, y: float):
         for node, sx, sy, w, h in self._streams:
             if sx <= x < sx + w and sy <= y < sy + h:

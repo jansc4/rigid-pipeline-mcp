@@ -61,7 +61,7 @@ def watch(ctx, at, since, timeout, change):
     elif (ctx.memory.get("seen") if since == "start" else key in looked) and file.is_file():
         before = pic.load(str(file))        # „start” też po wstrzymaniu makra: zmiana w przerwie nie umknie
     else:
-        image = pic.grab()
+        image = desk.view(ctx.shared)
         frame = _frame(ctx, at, image)
         before = pic.crop(image, frame)[0]
         file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -74,7 +74,7 @@ def watch(ctx, at, since, timeout, change):
         ctx.memory["seen"] = True
     started, most = time.monotonic(), 0.0
     while True:
-        image = pic.grab()
+        image = desk.view(ctx.shared)
         frame = _frame(ctx, at, image)
         now = pic.crop(image, frame)[0]
         share = 100 * float((cv2.absdiff(before, now).max(axis=2) > 25).mean())
@@ -105,7 +105,7 @@ def read_text(ctx, at, what):
     _ask_for_hands(ctx)
     if _to_front(ctx):
         ctx.sleep(0.3)
-    image = pic.grab()
+    image = desk.view(ctx.shared)
     frame = _frame(ctx, at, image)
     said = reading.read(ctx.settings["home"], pic.crop(image, frame)[0], ctx.progress)
     ctx.show(said or "W ramce nie ma tekstu.")

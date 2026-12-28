@@ -28,7 +28,10 @@ for (var i = list.length - 1; i >= 0 && !under; i--) {
     if (w.minimized || String(w.resourceClass) === "rigid-overlay" || w.desktopWindow || w.dock || w.notification || w.onScreenDisplay || w.skipTaskbar && !w.transientFor) continue;
     if (pos.x >= g.x && pos.x < g.x + g.width && pos.y >= g.y && pos.y < g.y + g.height) under = id(root(w));
 }
-return {x: pos.x, y: pos.y, under: under, active: id(root(active)), focus: id(active)};
+var screens = [], all = workspace.screens || [];
+for (var j = 0; j < all.length; j++) { var s = all[j].geometry; screens.push([s.x, s.y, s.width, s.height]); }
+for (var k = 0; !all.length && k < workspace.numScreens; k++) { var a = workspace.clientArea(KWin.ScreenArea, k, 1); screens.push([a.x, a.y, a.width, a.height]); }
+return {screens: screens, x: pos.x, y: pos.y, under: under, active: id(root(active)), focus: id(active)};
 }
 function say(what) { callDBus("%s", "/", "%s", "say", JSON.stringify(what)); }
 """
@@ -53,7 +56,7 @@ _lock = threading.Lock()
 
 
 def look() -> dict:
-    """{x, y, under, active, focus}: under i active to id okien głównych, focus to dokładnie to, co ma klawiaturę."""
+    """{screens, x, y, under, active, focus}: screens to prostokąty monitorów, under i active to id okien głównych, focus to dokładnie to, co ma klawiaturę."""
     with _lock, _running(_ONCE) as hear:
         return hear(3)
 

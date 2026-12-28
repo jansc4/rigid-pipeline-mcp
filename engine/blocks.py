@@ -166,6 +166,9 @@ class Gives:
     auto: bool = True                   # czy nowy krok od razu dostaje tę nazwę
 
 
+SETTLE = 1.3            # po tylu sekundach od kliknięcia albo klawisza wierzymy, że program już zareagował
+
+
 @dataclass(frozen=True)
 class Block:
     name: str
@@ -275,6 +278,14 @@ class Context:
     def check_stop(self) -> None:
         if self._stopping():
             raise Stopped("stopped on request")
+
+    def acted(self) -> None:
+        """Klocek właśnie coś zrobił w programie na ekranie."""
+        self.shared["acted"] = time.time()
+
+    def settle(self) -> None:
+        """Czeka, aż program na ekranie zdąży zareagować na ostatni ruch makra, gdy nie widać, czy już to zrobił."""
+        self.sleep(min(SETTLE, max(0, SETTLE - (time.time() - self.shared.get("acted", 0)))))
 
     def sleep(self, seconds: float) -> None:
         """Czeka, ale reaguje na zatrzymanie. Używaj zamiast time.sleep."""

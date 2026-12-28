@@ -1332,6 +1332,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         started = time.monotonic()
         output, error, stopped, consent, lost, many = None, None, False, None, None, None
         try:
+            if block.uses != "mouse" and block.module not in ("logic", "graph", "talk"):
+                ctx.settle()                    # np. szuka pliku, który program dopiero zapisuje po kliknięciu
             output = _plain(block.run(ctx, **args))
         except Stopped:
             stopped = True
