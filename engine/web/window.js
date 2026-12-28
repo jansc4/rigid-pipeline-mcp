@@ -239,11 +239,16 @@ function createMacroWindow(React, api) {
     [/^there is no (next|previous) tab in this window/, (to) => (to === 'next' ? 'Nie ma następnej karty w tym oknie.' : 'Nie ma poprzedniej karty w tym oknie.')],
     [/^the tab this macro worked in was closed/, () => 'Karta, w której pracowało makro, jest zamknięta.'],
     [/^no web page is open in Chrome.*/, () => 'W Chrome nie widać żadnej strony. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
+    [/^the browser with the extension is not connected.*/s, () => 'Twoja przeglądarka nie jest połączona z makrami. Otwórz ją; wtyczka łączy się sama w ciągu pół minuty. Jeśli jej jeszcze nie ma, instrukcja jest w „Nagrywaj w programie”.'],
+    [/^the extension has no access to this page.*/s, () => 'Wtyczka nie ma dostępu do tej strony. Otwórz zwykłą stronę internetową albo pozwól wtyczce na dostęp do niej w ustawieniach rozszerzeń.'],
+    [/^the page does not answer.*/s, () => 'Strona nie odpowiada. Może pokazuje pytanie, które trzeba zamknąć ręcznie.'],
+    [/^the browser can't open this page: (.*)$/s, (a) => `Przeglądarka nie może otworzyć strony ${a}.`],
+    [/^the browser refused: (.*)$/s, (a) => `Przeglądarka odmówiła: ${a}`],
     [/^Chrome was closed during this step/, () => 'Chrome został zamknięty w trakcie tego kroku.'],
     [/^Chrome did not open its port (\d+).*/s, (n) => `Chrome nie otworzył portu ${n}. Jeśli jest już otwarty bez tego portu, zamknij go i spróbuj jeszcze raz.`],
     [/^the page asks a question.*?: (.*)$/s, (q) => `Strona o coś pyta, odpowiedz w Chrome: ${q}`],
     [/^the page does not answer.*/s, () => 'Strona nie odpowiada. Może pokazuje okienko, które trzeba zamknąć.'],
-    [/^this is a password field.*/s, () => 'To pole na hasło. Zaloguj się sam w tym samym Chrome, sesja zostanie zapamiętana.'],
+    [/^this is a password field.*/s, () => 'To pole na hasło. Zaloguj się ręcznie w tej samej przeglądarce, sesja zostanie zapamiętana.'],
     [/^this page shows the macro window.*/s, () => 'Na tej stronie jest okno makr, a makro nie może w nim pracować. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
     [/^the macro waits for an answer.*/s, () => 'Makro czeka na odpowiedź.'],
   ];
@@ -260,7 +265,7 @@ function createMacroWindow(React, api) {
   const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
   const CONSENTS = { screen: (name) => `Oddać makru mysz i klawiaturę${name ? ` do pracy w oknie „${name}”` : ''}? Będzie też robić zrzuty tego okna. Zatrzymasz je przyciskiem „Zatrzymaj”.`,
-    browser: () => 'Oddać makru przeglądarkę Chrome, której używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
+    browser: () => 'Oddać makru przeglądarkę: Twoją, gdy makro pracuje w jej oknie albo ma wybraną „moja, przez wtyczkę”, a w innym razie Chrome, którego używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
     overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.`,
     move: () => 'Przenieść te pliki?', copy: () => 'Skopiować te pliki? Część zastąpi istniejące, a stare trafią do kosza.', delete: () => 'Przenieść do kosza systemowego?',
     delete_rows: (about) => `Usunąć z bazy: ${about.replace(/^(\d+) rows from (.*)$/, 'wierszy $1, tabela $2')}? Najpierw zrobię kopię bazy.`, bash: (a) => `Uruchomić tę komendę w folderze ${a}? Zgoda zostaje przy makrze, dopóki komenda się nie zmieni.`,
@@ -669,10 +674,22 @@ function createMacroWindow(React, api) {
     useEffect(() => { if (ref.current) ref.current.scrollIntoView({ block: 'nearest' }); }, []);
     return ref;
   }
-  function LiveRecorder({ live, where, onStop }) {
+  const BROWSER_NAMES = { opera: 'Opera', edge: 'Edge', vivaldi: 'Vivaldi', chrom: 'Chrome' };
+  /* Czy działa wtyczka z browser-extension/ i jak ją wczytać. */
+  function ExtensionNote({ extension }) {
+    if (!extension) return null;
+    if (extension.browser) return h('p', { className: 'rpw-soft' }, `Wtyczka działa: ${BROWSER_NAMES[extension.browser] || extension.browser}. Niebieska ramka na stronie oznacza element strony. Wtedy F8 klika go bez myszy, F9 pobiera jego tekst albo obraz, a F10 na niego czeka.`);
+    return h('details', { className: 'rpw-soft' }, h('summary', null, 'Nagrywaj elementy stron zamiast ich obrazów (wtyczka do Opery)'),
+      h('ol', { style: { margin: '8px 0 0', paddingLeft: 20 } },
+        h('li', null, 'Otwórz w Operze adres ', h('code', null, 'opera:extensions'), ' i włącz „Tryb dewelopera”.'),
+        h('li', null, 'Kliknij „Wczytaj rozpakowane” i wybierz folder ', h('code', { style: { userSelect: 'all', overflowWrap: 'anywhere' } }, extension.folder), '.'),
+        h('li', null, 'Zacznij nagrywanie od nowa. Tutaj pojawi się napis „Wtyczka działa”.')));
+  }
+  function LiveRecorder({ live, extension, where, onStop }) {
     return h('div', { className: 'rpw-box', ref: useShown() },
       h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, 'Nagrywanie w programie'), h(Btn, { onClick: onStop }, 'Zakończ')),
       h('p', { className: 'rpw-soft' }, 'Przejdź do programu, najedź myszą na element i naciśnij klawisz. Makro samo kliknie i zapisze klocek. Zielona ramka pokazuje element, który się zapisze, a pomarańczowa miejsce, w którym nie widać osobnego elementu. Pasek na ekranie przypomina klawisze i ostatni krok.'),
+      h(ExtensionNote, { extension }),
       where && h('p', { className: 'rpw-soft' }, `${where} Zacznij od tego, jak program wygląda w tym miejscu makra, na przykład z otwartym menu.`),
       h('dl', { className: 'rpw-io' }, LIVE_KEYS.map(([k, what]) => h(React.Fragment, { key: k }, h('dt', null, h('strong', null, k.toUpperCase())), h('dd', null, live.taken.includes(k) ? `${what} (niedostępny, ten klawisz jest zajęty w KDE)` : what)))),
       live.busy && h('p', { className: 'rpw-soft', role: 'status' }, 'Zapisuję krok…'),
@@ -1005,7 +1022,7 @@ function createMacroWindow(React, api) {
         h('button', { type: 'button', 'aria-pressed': tab === 'model', onClick: () => setTab('model') }, 'Co widzi model')),
       byName.window && !recording && !macro.live && h(Btn, { disabled: !!run && run.status === 'running', onClick: () => setRecording({}) }, 'Nagrywaj na podglądzie'),
       marks > 1 && h(Btn, { onClick: () => edit('accept', {}) }, 'Zostaw wszystkie zmiany modelu')),
-      macro.live ? h(LiveRecorder, { live: macro.live, where: whereIs(macro.live.place), onStop: () => { setRecording(null); edit('live', { on: false }); } })
+      macro.live ? h(LiveRecorder, { live: macro.live, extension: data.extension, where: whereIs(macro.live.place), onStop: () => { setRecording(null); edit('live', { on: false }); } })
         : recording && h(Recorder, { macro: macro.id, place: recording, whereIs, onClose: () => setRecording(null), onLive: goLive }),
       tab === 'blocks' && picked.length > 0 && h(Picked, { ctx, clear: () => setMarked([]) }),
       tab === 'model' ? h('pre', { className: 'rpw-out rpw-model' }, data.text) : h(Steps, { steps: macro.steps, ctx }),

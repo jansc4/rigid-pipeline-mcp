@@ -890,7 +890,7 @@ class Engine(GraphRun, InnerRuns):
         found = desk.find_window(name)
         if found is None:
             raise MacroError(f"there is no window {desk.window_name(name)!r}; open windows: {'; '.join(w['title'] for w in desk.windows())}")
-        return {"name": desk.window_name(name), "id": found["id"], "title": found["title"]}
+        return {"name": desk.window_name(name), "id": found["id"], "title": found["title"], "app": found["app"]}
 
     def use_window(self, ref: str, window: dict) -> None:
         """Kolejne kroki robione osobno pracują w tym oknie, jakby makro samo do niego doszło."""
@@ -932,7 +932,7 @@ class Engine(GraphRun, InnerRuns):
             name = desk.window_name(name)
             if found is None:
                 raise MacroError(f"there is no window {name!r}; open windows: {'; '.join(w['title'] for w in desk.windows())}")
-            shared["window"] = {"name": name, "id": found["id"], "title": found["title"]}
+            shared["window"] = {"name": name, "id": found["id"], "title": found["title"], "app": found["app"]}
             desk.activate(found["id"])
             time.sleep(0.6)
         shot = desk.take(str(self.folder), shared)

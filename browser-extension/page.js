@@ -88,22 +88,17 @@ globalThis.__rigidFind =
 
   // Co jest pod myszą i jak to potem znaleźć, także na innej stronie zbudowanej tak samo. Używa tego nagrywanie.
   if (job.do === 'hover') {
-    let root = document, el = null, dx = 0, dy = 0;
-    for (;;) {
-      const deep = [...root.querySelectorAll(':hover')].pop();
-      if (!deep) break;
-      el = deep;
-      let next = deep.shadowRoot;
-      if (/^I?FRAME$/.test(deep.tagName)) {
-        try { next = deep.contentDocument; } catch { /* ramka z innej strony */ }
-        if (next) { const r = deep.getBoundingClientRect(); dx += r.left + deep.clientLeft; dy += r.top + deep.clientTop; }
-      }
-      if (!next || !next.querySelector(':hover')) break;
-      root = next;
-    }
-    const m = globalThis.__rigidMouse;
+    const m = globalThis.__rigidMouse, size = [innerWidth, innerHeight];
     const mouse = m ? { x: m.x, y: m.y, age: performance.now() - m.t } : null;
-    if (!el || /^(HTML|BODY|IFRAME|FRAME|CANVAS|VIDEO|OBJECT|EMBED)$/.test(el.tagName)) return { state: 'none', mouse, dpr: devicePixelRatio };
+    let root = document, el = null;
+    while (m) {
+      const deep = root.elementFromPoint(m.x, m.y);
+      if (!deep || deep === el) break;
+      el = deep;
+      if (!deep.shadowRoot) break;
+      root = deep.shadowRoot;
+    }
+    if (!el || /^(HTML|BODY|IFRAME|FRAME|CANVAS|VIDEO|OBJECT|EMBED)$/.test(el.tagName)) return { state: 'none', mouse, size, dpr: devicePixelRatio };
     const one = (selector) => { const hits = seen.filter((x) => x.el.matches(selector)); return hits.length === 1 && hits[0].el; };
     const esc = CSS.escape;
     const dull = /^(active|hover|focus|focused|selected|open|current|visited|disabled|loaded|lazy.*|ng-.*|is-.*|js-.*)$/i;
@@ -145,12 +140,12 @@ globalThis.__rigidFind =
       let spec = null;                  // napis przycisku jest czytelniejszy, a liczniki i nazwy w linkach się zmieniają
       if (button && text.length > 1 && text.length <= 40 && !/\d/.test(text) && !/^css:/i.test(text)) { const { hits } = search(text); if (hits.length === 1 && hits[0].el === e) spec = text; }
       if (!spec) { const css = selector(e); spec = css && 'css:' + css; }
-      return { spec, label: short(text, 40), kind: e.matches(PICTURES) ? 'image' : button ? 'button' : e.matches(FIELDS) ? 'field' : e.matches('a[href]') ? 'link' : 'text', box: [r.left + dx, r.top + dy, r.width, r.height] };
+      return { spec, label: short(text, 40), kind: e.matches(PICTURES) ? 'image' : button ? 'button' : e.matches(FIELDS) ? 'field' : e.matches('a[href]') ? 'link' : 'text', box: [r.left, r.top, r.width, r.height] };
     };
     let deep = el;
     if (deep.closest('svg')) deep = deep.closest('svg');
     const press = deep.closest(ACTIVE) || deep;
-    return { state: 'ok', mouse, dpr: devicePixelRatio, click: describe(press), read: describe(deep.closest('button,[role=button]') || deep) };
+    return { state: 'ok', mouse, size, dpr: devicePixelRatio, click: describe(press), read: describe(deep.closest('button,[role=button]') || deep) };
   }
 
   const { hits, bad } = search();

@@ -7,6 +7,9 @@ i naciska klawisz. Makro zapisuje krok i samo klika, a fokus zostaje na miejscu.
 
 Ramka pokazuje, co zostanie zapisane, a pasek ostatni krok i klawisze
 (modules/_overlay.py). Gdy nie da się ich pokazać, zostają powiadomienia KDE.
+
+W przeglądarce z wtyczką (modules/_extension.py) krok zapisuje element strony,
+a nie jego obraz. Obraz zostaje dla menu, okienek i pasków samej przeglądarki.
 """
 
 import json
@@ -24,7 +27,8 @@ from modules import _desk as desk
 from modules import _kwin
 from modules import _picture as pic
 from modules._escape import GlobalKeys
-from modules._overlay import GAP, THICK, Overlay
+from modules._extension import LINK, matches
+from modules._overlay import FOUND, GAP, PAGE, PLACE, THICK, Overlay
 
 ACTIONS = {                     # klawisz -> (klocek, ustawienia, co pokazać)
     "f5": ("click", {}, "Kliknij w tym miejscu"),
@@ -34,9 +38,15 @@ ACTIONS = {                     # klawisz -> (klocek, ustawienia, co pokazać)
     "f9": ("copy", {}, "Kopiuj"),
     "f10": ("wait_for", {}, "Czekaj na element"),
 }
+PAGE_ACTIONS = {                # to samo w stronie: klawisz -> (klocek, który element, co pokazać)
+    "f8": ("page_click", "click", "Kliknij"),
+    "f9": ("page_text", "read", "Pobierz tekst"),
+    "f10": ("page_wait", "click", "Czekaj na"),
+}
 UNDO = "f11"
 HINTS = [("F8", "Kliknij"), ("F7", "Prawy"), ("F9", "Kopiuj"), ("F10", "Czekaj"), ("F5", "Klik w miejsce"), ("F6", "Prawy w miejsce"),
          ("F11", "Cofnij krok")]
+FRESH = 700                     # tyle ms po ruchu nad stroną wierzymy, że mysz jest na niej, a nie na menu nad nią
 FIXED = ("f5", "f6")            # miejsce w oknie zamiast obrazu elementu
 SETTLING = 0.7                  # tyle po kliku trwa jeszcze animacja otwieranego okienka
 FORGOTTEN = 600                 # po tylu sekundach bez klawisza oddajemy go programom
@@ -53,6 +63,9 @@ class Live:
         self.past: list[tuple[list[str], dict, str]] = []   # (kroki, poprzednie miejsce, opis) do cofnięcia
         self.where: dict | None = None  # gdzie stoi mysz
         self.seen: dict | None = None   # ostatni obraz do szukania ramki
+        self.page: dict | None = None   # element strony pod myszą, gdy stoi ona w self.where
+        self.corners: dict[str, list[tuple[float, float]]] = {}     # okno -> gdzie w nim zaczyna się strona
+        self.hints = HINTS
         self.done = 0.0                 # kiedy skończył się ostatni krok
         self.eyes, self.moved, self.open = threading.Lock(), threading.Event(), True
         self.keys = GlobalKeys((*ACTIONS, UNDO), self._pressed)
@@ -61,6 +74,7 @@ class Live:
             self.keys.close()
             raise ValueError("recording in the app needs KDE global shortcuts, and they are not available")
         self.overlay = Overlay(self._rested)
+        self._watch_pages(True)
         self._bar("Najedź na element i naciśnij klawisz")
         threading.Thread(target=self._work, daemon=True).start()
         threading.Thread(target=self._follow, daemon=True).start()
@@ -74,6 +88,7 @@ class Live:
         self.moved.set()
         self.keys.close()
         self.overlay.close()
+        self._watch_pages(False)
         if self.engine.live is self:
             self.engine.live = None
             self.engine._touch()
@@ -110,13 +125,21 @@ class Live:
 
     def _press(self, key: str, seen: dict) -> tuple[str | None, str]:
         """(opis błędu, co pokazać na pasku)"""
-        before, self.fresh = self.place, []
+        before, self.fresh, label = self.place, [], ACTIONS[key][2]
         try:
-            problem = self._record(key, seen)
+            page = self._page_at(seen) if key in PAGE_ACTIONS else None
+            step = page and self._page_step(key, page)
+            self.page = None
+            if step:
+                label = step["title"]
+                problem = self._choose(desk.window_info(seen["under"])) or self._do(step)
+                self.page = None if problem or key != "f8" else {"stale": seen}
+            else:
+                problem = self._record(key, seen)
         finally:
             if self.fresh:
-                self.past.append((self.fresh, before, ACTIONS[key][2]))
-        return problem, "" if problem else f"Krok {self._number(self.fresh[-1])}: {ACTIONS[key][2]}"
+                self.past.append((self.fresh, before, label))
+        return problem, "" if problem else f"Krok {self._number(self.fresh[-1])}: {label}"
 
     def _undo(self) -> tuple[str | None, str]:
         """Zdejmuje z makra to, co dopisał ostatni klawisz. Kliknięcia w programie już nie cofnie."""
@@ -132,6 +155,70 @@ class Live:
     def _number(self, step: str) -> int | None:
         return next((n for n, (s, _) in enumerate(m.walk(self.engine.macros[self.macro]["steps"]), 1) if s["id"] == step), None)
 
+    # --- strona w przeglądarce z wtyczką ------------------------------
+
+    def _watch_pages(self, on: bool) -> None:
+        if LINK.browser:
+            try:
+                LINK.call("watch", 3, on=on)
+            except ValueError:
+                pass                                    # zostaje zwykłe nagrywanie z obrazu
+
+    def _page_at(self, where: dict) -> dict | None:
+        """Element strony w tym miejscu, z ramką w pikselach pulpitu. None: to nie strona albo coś ją zasłania."""
+        page = self.page
+        if page and page.get("at") == (where["x"], where["y"], where["under"]):
+            return page
+        window = desk.window_info(where["under"]) if where["under"] else None
+        if not matches(window) or self._ours(window):
+            return None
+        try:
+            seen = LINK.call("hover", 2, title=window["title"])
+        except ValueError:                              # strona bez dostępu, np. ustawienia przeglądarki
+            return None
+        mouse, scale = seen and seen["mouse"], seen and seen["dpr"]
+        if not mouse or seen["state"] != "ok" or mouse["age"] > FRESH and not self._just_clicked(where):
+            return None
+        x, y, w, h = window["rect"]
+        corner = (where["x"] - mouse["x"] * scale - x, where["y"] - mouse["y"] * scale - y)
+        if min(corner) < -2 or corner[0] + seen["size"][0] * scale > w + 4 or corner[1] + seen["size"][1] * scale > h + 4 \
+                or not self._usual(window["id"], corner):
+            return None
+        left, top, wide, high = (v * scale for v in seen["click"]["box"])
+        return {**seen, "at": (where["x"], where["y"], where["under"]),
+                "place": [round(left + corner[0] + x), round(top + corner[1] + y), round(wide), round(high)]}
+
+    def _just_clicked(self, where: dict) -> bool:
+        """Po kliku przez wtyczkę mysz nadal leży na stronie, choć się nie ruszyła."""
+        old = (self.page or {}).get("stale")
+        return bool(old) and all(old[k] == where[k] for k in ("x", "y", "under"))
+
+    def _usual(self, window: str, corner: tuple[float, float]) -> bool:
+        """Strona zaczyna się w oknie zawsze w tym samym miejscu. Inne wierzymy dopiero za drugim razem."""
+        known = self.corners.setdefault(window, [])
+        near = any(abs(corner[0] - a) <= 4 and abs(corner[1] - b) <= 4 for a, b in known)
+        first = not known
+        if not near:
+            known.append(corner)
+            del known[:-3]
+        return near or first
+
+    def _page_step(self, key: str, page: dict) -> dict | None:
+        """Klocek dla klawisza nad elementem strony. None: lepszy będzie zwykły klocek z obrazem."""
+        block, which, label = PAGE_ACTIONS[key]
+        spot, args = page[which], {}
+        if key == "f9":
+            if spot["kind"] == "button":
+                return None                             # „Kopiuj”: klik i to, co trafi do schowka
+            if spot["kind"] == "image":
+                block, label = "page_image", "Pobierz obraz"
+            elif spot["kind"] == "field":
+                args = {"what": "value"}
+        if not spot["spec"]:
+            return None
+        return {"block": block, "args": {"element": re.sub(r"[{}]", r"\g<0>\g<0>", spot["spec"]), **args},
+                "title": f"{label}: {spot['label']}" if spot["label"] else f"{label} na stronie"}
+
     # --- ramka i pasek ------------------------------------------------
 
     def _bar(self, text: str, alert: bool = False) -> None:
@@ -141,10 +228,22 @@ class Live:
         if self.fresh and not alert and self._number(self.fresh[-1]):
             at = m.find(x, self.fresh[-1])["args"].get("at") or {}
             picture = at.get("anchor") and str(desk.anchor_file(str(self.engine.folder), at["anchor"]))
-        self.overlay.bar(f"Nagrywam: {x['name']}", text, HINTS, picture, alert)
+        self.said = (text, alert)
+        self.overlay.bar(f"Nagrywam: {x['name']}", text, self.hints, picture, alert)
+
+    def _hint(self, page: dict | None) -> None:
+        """F9 nad stroną robi co innego, więc pasek mówi, co."""
+        step = page and self._page_step("f9", page)
+        what = "Kopiuj" if not step else "Obraz" if step["block"] == "page_image" else "Tekst"
+        hints = [(k, what if k == "F9" else v) for k, v in HINTS]
+        if hints != self.hints:
+            self.hints = hints
+            self._bar(*self.said)
 
     def _rested(self, where: dict | None) -> None:
         self.where = where
+        if where is None:
+            self.page = None
         self.moved.set()
 
     def _follow(self) -> None:
@@ -158,11 +257,20 @@ class Live:
             if not where or self.busy or not self.overlay.works:
                 continue
             try:
+                if (settling := self.done + SETTLING - time.monotonic()) > 0:
+                    time.sleep(settling)
+                page = self._page_at(where)
+                if self.busy or where is not self.where:
+                    continue
+                if page:
+                    self.page = page
+                    self._hint(page)
+                    self.overlay.frame(page["place"], PAGE, where)
+                    continue
+                self._hint(None)
                 before, drawn = self.seen, None
                 if before and before["under"] == where["under"] and not _within(before["bar"], where):
                     drawn = self._outline(where, before["image"])
-                if (settling := self.done + SETTLING - time.monotonic()) > 0:
-                    time.sleep(settling)
                 with self.eyes:
                     image = None if self.busy else pic.grab()
                 if image is not None and not self.busy:
@@ -186,7 +294,7 @@ class Live:
         box = desk.element_at(desk.elements(pic.crop(image, [rx, ry, rw, rh])[0])["elements"], px, py)
         bx, by, bw, bh = box or desk.nothing_at(px, py)
         place = [bx + rx, by + ry, bw, bh]
-        self.overlay.frame(place, bool(box), where, (image.shape[1], image.shape[0]))
+        self.overlay.frame(place, FOUND if box else PLACE, where, (image.shape[1], image.shape[0]))
         return place
 
     def _ours(self, window: dict) -> bool:
@@ -216,12 +324,12 @@ class Live:
         region = json.loads(desk.shot_file(home, shot).with_suffix(".json").read_text())["region"]
         block, args, _ = ACTIONS[key]
         at = {"shot": shot, "x": seen["x"] - region[0], "y": seen["y"] - region[1], "fixed": key in FIXED}
-        problem = self._do(block, {**args, "at": at})
+        problem = self._do({"block": block, "args": {**args, "at": at}})
         desk.hands.rest(self.macro)
         return problem
 
-    def _do(self, block: str, args: dict) -> str | None:
-        done = self.engine.do("user", self.macro, {"block": block, "args": args}, quick=True, **self.place)
+    def _do(self, step: dict) -> str | None:
+        done = self.engine.do("user", self.macro, step, quick=True, **self.place)
         if not done["ok"]:
             return done["error"]
         self.fresh.append(done["step"])
@@ -243,7 +351,7 @@ class Live:
             return None
         title = re.sub(r"[{}]", r"\g<0>\g<0>", window["title"])
         name = {"name": re.split(r" [-–—] ", title)[-1], "id": window["id"].strip("{}"), "title": title, "app": window["app"]}
-        return self._do("window", {"name": name})
+        return self._do({"block": "window", "args": {"name": name}})
 
     def _notify(self, text: str) -> None:
         """Powiadomienie KDE nie zabiera fokusu. Pusty tekst zamyka poprzednie."""

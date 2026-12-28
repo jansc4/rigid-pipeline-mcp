@@ -373,8 +373,8 @@ def press(engine, pc, monkeypatch):
             self.said.append((last, bool(picture), alert))
             self.shown = True
 
-        def frame(self, box, found, at, size):
-            self.frames.append((box, found))
+        def frame(self, box, color, at, size):
+            self.frames.append((box, color == live.FOUND))
 
         def hide(self):
             self.shown = False

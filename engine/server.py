@@ -102,7 +102,8 @@ class App:
             chosen = e.macros.get(macro or "")
             return {"rev": e.rev, "macros": [e.brief(x) for x in sorted(e.macros.values(), key=lambda x: x["name"].casefold())],
                     "macro": e.view(chosen) if chosen else None, "text": self._steps_text(chosen),
-                    "blocks": [b.view() for b in e.blocks.values() if chosen and is_graph(chosen) or not b.graph_only], "best": flow.BEST}
+                    "blocks": [b.view() for b in e.blocks.values() if chosen and is_graph(chosen) or not b.graph_only], "best": flow.BEST,
+                    "extension": {"browser": _extension.LINK.browser, "folder": str(_extension.LINK.folder)}}
 
     def _steps_text(self, macro: dict | None) -> str | None:
         """To, co zobaczyłby model; bez oznaczania, że je zobaczył."""
@@ -321,7 +322,7 @@ def serve() -> None:
     app = App(Engine(folder), token)
     sock = _listen()
     write_json(info, {"port": sock.getsockname()[1], "token": token, "pid": os.getpid()})
-    _extension.LINK.secret = _extension.install(folder, sock.getsockname()[1], usual="RIGID_ENGINE_HOME" not in os.environ)
+    _extension.LINK.secret, _extension.LINK.folder = _extension.install(folder, sock.getsockname()[1], usual="RIGID_ENGINE_HOME" not in os.environ)
     _extension.LINK.changed = app.engine._touch
     app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2, ws_max_size=128 * 2**20))
     app.server.run(sockets=[sock])

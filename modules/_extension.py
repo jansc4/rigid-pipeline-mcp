@@ -29,8 +29,8 @@ MARK = "own:"               # po tym poznajemy kartę z przeglądarki człowieka
 GONE = "the browser with the extension is not connected; open it, the extension connects within half a minute"
 
 
-def install(home: Path, port: int, usual: bool) -> str:
-    """Zapisuje wtyczce, jak się połączyć, i zwraca sekret. Silnik z innym folderem danych ma własną kopię wtyczki."""
+def install(home: Path, port: int, usual: bool) -> tuple[str, Path]:
+    """Zapisuje wtyczce, jak się połączyć, i zwraca sekret oraz jej folder. Silnik z innym folderem danych ma własną kopię wtyczki."""
     folder = SOURCE
     if not usual:
         folder = home / "browser-extension"
@@ -44,7 +44,7 @@ def install(home: Path, port: int, usual: bool) -> str:
     with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         json.dump({"port": port, "secret": secret}, f)
     fresh.replace(path)
-    return secret
+    return secret, folder
 
 
 def _proof(secret: str, text: str) -> str:
@@ -55,7 +55,7 @@ class Link:
     """Jedno połączenie z wtyczką; nowsze zastępuje starsze."""
 
     def __init__(self):
-        self.secret, self.browser = "", None
+        self.secret, self.browser, self.folder = "", None, SOURCE
         self.changed = lambda: None
         self._socket, self._loop = None, None
         self._ids, self._waiting, self._lock = itertools.count(1), {}, threading.Lock()
@@ -119,10 +119,16 @@ class Link:
         return answer.get("result")
 
 
+class Failed(Lost):
+    """Zamiast strony widać komunikat przeglądarki o błędzie."""
+
+
 def _error(text: str) -> ValueError:
     if "No tab with id" in text:
         return ValueError("the tab this macro worked in was closed")
-    if any(t in text for t in ("Frame with ID", "frame was removed", "was removed", "page changed", "Extension context", "error page")):
+    if "error page" in text:
+        return Failed("the browser can't open this page")
+    if any(t in text for t in ("Frame with ID", "frame was removed", "was removed", "page changed", "Extension context")):
         return Lost("the page is loading again")
     if any(t in text for t in ("Cannot access", "cannot be scripted", "must request permission", "chrome://", "manifest")):
         return ValueError("the extension has no access to this page; allow it in the browser's extension settings, or open an ordinary web page")
@@ -134,7 +140,7 @@ LINK = Link()
 
 def matches(window: dict | None) -> bool:
     """Czy to okno należy do przeglądarki z wtyczką."""
-    return bool(LINK.browser and window) and LINK.browser in f"{window.get('app', '')} {window.get('title', '')} {window.get('name', '')}".casefold()
+    return bool(LINK.browser and window) and LINK.browser in (window.get("app") or window.get("title") or "").casefold()
 
 
 class Own:
@@ -212,8 +218,12 @@ class OwnPage:
         started = time.monotonic()
         while (waited := time.monotonic() - started) < seconds:
             try:
-                if not self._call("tab")["loading"] or waited > 5 and self._call("state")["ready"] != "loading":
+                loading = self._call("tab")["loading"]
+                if self._call("state")["ready"] != "loading" and (not loading or waited > 5):
                     return
+            except Failed as e:
+                if not self._call("tab")["loading"]:
+                    raise ValueError(f"{e}: {self._call('tab')['url'][:200]}") from None
             except Lost:
                 pass
             self.ctx.progress(f"strona się ładuje {waited:.0f} s")

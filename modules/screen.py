@@ -17,6 +17,7 @@ from engine.blocks import (Gives, Module, NeedsSpot, NeedsWindow, choice, flag, 
                            window)
 from modules import _desk as desk
 from modules import _picture as pic
+from modules._extension import MARK, matches
 from modules._portal import parse_chord
 from modules.llm import ANSWERS, connect, question
 
@@ -45,7 +46,9 @@ def choose_window(ctx, name, timeout):
         ctx.sleep(0.4)
     ctx.shared.pop("menu", None)
     ctx.shared.pop("chain", None)
-    ctx.shared["window"] = {"name": name, "id": found["id"], "title": found["title"]}
+    ctx.shared["window"] = {"name": name, "id": found["id"], "title": found["title"], "app": found["app"]}
+    if matches(found):
+        ctx.shared.pop("tab", None)                 # klocki przeglądarki pracują teraz w tym oknie
     desk.activate(found["id"], always=True)         # zaczynamy bez okienek z poprzedniego razu
     ctx.sleep(0.4)
     _finish(ctx)
@@ -416,6 +419,8 @@ def _wheel(ctx, turns: int) -> bool:
 
 def _ask_for_hands(ctx, name: str = "") -> None:
     """Jedna zgoda na uruchomienie: mysz, klawiatura i zrzuty okna."""
+    if str(ctx.shared.get("tab", "")).startswith(MARK):
+        ctx.shared.pop("tab")                       # mysz i skróty zmieniają kartę, więc potem liczy się ta, którą widać
     ctx.need_consent("screen", name or ctx.shared.get("window", {}).get("name", ""))
 
 
