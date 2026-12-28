@@ -251,6 +251,17 @@ function createMacroWindow(React, api) {
     [/^this is a password field.*/s, () => 'To pole na hasło. Zaloguj się sam w tym samym Chrome, sesja zostanie zapamiętana.'],
     [/^this page shows the macro window.*/s, () => 'Na tej stronie jest okno makr, a makro nie może w nim pracować. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
     [/^the macro waits for an answer.*/s, () => 'Makro czeka na odpowiedź.'],
+    [/^the answer must be a number.*/s, () => 'Odpowiedź musi być liczbą.'],
+    [/^answer yes or no$/, () => 'Odpowiedz „tak” albo „nie”.'],
+    [/^answer with one of: (.*)$/s, (list) => `Wybierz jedną z odpowiedzi: ${list}.`],
+    [/^this question has no possible answers.*/s, () => 'To pytanie nie ma możliwych odpowiedzi. Wpisz je w ustawieniach klocka.'],
+    [/^the frame is outside the window.*/s, () => 'Okno jest teraz mniejsze i ramka się w nim nie mieści. Zaznacz ją jeszcze raz.'],
+    [/^since=start needs a timeout.*/s, () => 'Wpisz, ile sekund czekać na zmianę. Żeby sprawdzić raz, porównuj z poprzednim sprawdzeniem albo z zaznaczonym obrazem.'],
+    [/^change must be more than 0.*/s, () => 'Procent zmiany musi być większy niż 0 i najwyżej 100.'],
+    [/^there is no number in the frame, only: (.*)$/s, (t) => (t === 'nothing' ? 'W ramce nie ma tekstu, więc nie ma też liczby.' : `W ramce nie ma liczby. Jest tam: ${t}`)],
+    [/^could not download the text reader.*/s, () => 'Nie udało się pobrać czytania tekstu (27 MB, potrzebne raz). Sprawdź internet albo VPN i wznów makro.'],
+    [/^the downloaded text reader is damaged.*/s, () => 'Pobrany plik jest uszkodzony. Wznów makro, a pobierze się jeszcze raz.'],
+    [/^could not show the notification: (.*)$/s, (why) => `Nie udało się pokazać powiadomienia: ${why}`],
   ];
   const polish = (text) => {
     for (const [pattern, say] of ERRORS) { const m = pattern.exec(text); if (m) return say(...m.slice(1)); }
@@ -259,10 +270,10 @@ function createMacroWindow(React, api) {
 
   // Zgody, o które może poprosić klocek (ctx.need_consent).
   // Rodzaje wyników i pól: klocek „daje”, pole „przyjmuje” (engine/flow.py).
-  const KINDS = { text: 'tekst', number: 'liczba', file: 'ścieżka', files: 'lista ścieżek', list: 'lista', rows: 'lista wierszy', record: 'dane z polami', pattern: 'wzorzec wyglądu', any: 'cokolwiek' };
+  const KINDS = { text: 'tekst', number: 'liczba', file: 'ścieżka', files: 'lista ścieżek', list: 'lista', rows: 'lista wierszy', record: 'dane z polami', pattern: 'wzorzec wyglądu', yes_no: 'tak albo nie', any: 'cokolwiek' };
   const TAKES = { number: 'liczba', list: 'lista', files: 'lista ścieżek', folder: 'folder', file: 'plik', new_file: 'plik', choice: 'wybór', flag: 'tak/nie', chapters: 'numery rozdziałów', model: 'model',
     database: 'plik bazy', table: 'tabela', new_table: 'tabela', filter: 'warunki', mapping: 'pary kolumna = pole', sql: 'SQL', bash: 'komenda', spot: 'miejsce na obrazie', patch: 'ramka na obrazie', pattern: 'wzorzec wyglądu', window: 'tytuł okna' };
-  const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern' };
+  const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern', 'yes or no': 'yes_no' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
   const CONSENTS = { screen: (name) => `Oddać makru mysz i klawiaturę${name ? ` do pracy w oknie „${name}”` : ''}? Będzie też robić zrzuty tego okna. Zatrzymasz je przyciskiem „Zatrzymaj”.`,
     browser: () => 'Oddać makru przeglądarkę Chrome, której używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
@@ -631,7 +642,7 @@ function createMacroWindow(React, api) {
       h('div', { className: 'rpw-row' }, place && value.place && h(PlaceField, { value, onPick }), value && value.near && h('span', { className: 'rpw-soft' }, 'Pole obok:'), value && value.anchor ? h(EngineImage, { query: { anchor: value.anchor }, className: 'rpw-anchor', alt: 'Wskazany element' }) : value && !value.place && !image ? h('span', null, value.fixed ? 'Miejsce wskazane na obrazie' : 'Wskazany') : null,
         h(Btn, { onClick: look, disabled: busy }, busy ? 'Robię zrzut…' : value && !place && !image ? 'Wskaż inny' : 'Wskaż na obrazie'),
         value && !field.required && h(Btn, { onClick: () => onPick('') }, 'Usuń wskazanie'), shot && h(Btn, { onClick: () => setShot(null) }, 'Zamknij obraz')),
-      error && h('p', { className: 'rpw-alert' }, error), shot && frame && h('p', { className: 'rpw-soft' }, 'Przeciągnij myszą ramkę wokół napisu. Nie musi być dokładna, ale bez sąsiednich słów.'), shot && h(frame ? Frame : Look, { shot, label: frame ? 'Zaznacz ramką na obrazie' : 'Kliknij element na obrazie', onPoint: point }));
+      error && h('p', { className: 'rpw-alert' }, error), shot && frame && h('p', { className: 'rpw-soft' }, field.blank ? 'Przeciągnij myszą ramkę wokół miejsca, na które makro ma patrzeć.' : 'Przeciągnij myszą ramkę wokół napisu. Nie musi być dokładna, ale bez sąsiednich słów.'), shot && h(frame ? Frame : Look, { shot, label: frame ? 'Zaznacz ramką na obrazie' : 'Kliknij element na obrazie', onPoint: point }));
   }
   /* Zdjęcie na każdej karcie jest inne, więc zamiast obrazu można zapamiętać miejsce w oknie. */
   function PlaceField({ value, onPick }) {
@@ -933,9 +944,10 @@ function createMacroWindow(React, api) {
       status === 'waiting' && question.plan && question.plan.length > 0 && h(Plan, { plan: question.plan }),
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
         h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj')),
-      status === 'waiting' && !question.consent && !spot && !many && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (answer.trim()) reply(answer); } },
-        h('input', { className: 'rpw-grow', 'aria-label': 'Odpowiedź', placeholder: 'Odpowiedź', value: answer, onChange: (e) => setAnswer(e.target.value), style: { minWidth: 140 } }),
-        h(Btn, { main: true, type: 'submit', disabled: !answer.trim() }, 'Odpowiedz'), h(Btn, { onClick: () => reply('tak') }, 'Tak'), h(Btn, { onClick: () => reply('nie') }, 'Nie')),
+      status === 'waiting' && question.buttons && h('div', { className: 'rpw-row' }, question.buttons.map((b, i) => h(Btn, { key: b, main: i === 0, onClick: () => reply(b) }, b))),
+      status === 'waiting' && !question.consent && !spot && !many && !question.buttons && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (answer.trim()) reply(answer); } },
+        h('input', { className: 'rpw-grow', 'aria-label': 'Odpowiedź', placeholder: question.answer === 'number' ? 'Liczba' : 'Odpowiedź', inputMode: question.answer === 'number' ? 'decimal' : undefined, value: answer, onChange: (e) => setAnswer(e.target.value), style: { minWidth: 140 } }),
+        h(Btn, { main: true, type: 'submit', disabled: !answer.trim() }, 'Odpowiedz'), question.answer !== 'number' && h(React.Fragment, null, h(Btn, { onClick: () => reply('tak') }, 'Tak'), h(Btn, { onClick: () => reply('nie') }, 'Nie'))),
       h('div', { className: 'rpw-row' },
         status === 'running' && h(Btn, { onClick: () => edit('stop', {}) }, 'Zatrzymaj'),
         ['idle', 'done'].includes(status) && h(Btn, { main: true, disabled: !macro.steps.length, onClick: () => edit('run', {}) }, status === 'done' ? 'Uruchom ponownie' : 'Uruchom'),

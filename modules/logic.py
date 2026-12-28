@@ -1,7 +1,7 @@
 """
 modules/logic.py — klocki logiczne.
 
-repeat, each, if, break i ask nie mają funkcji: zmieniają kolejność
+repeat, each, if, break i note nie mają funkcji: zmieniają kolejność
 kroków, więc wykonuje je sam silnik (engine/core.py).
 """
 
@@ -29,12 +29,6 @@ MODULE.add("if", "Jeśli", "Runs the steps inside it only when the condition is 
            kind="logic", branches=("steps", "else"), exits={"yes": "tak", "no": "nie"}, left=replace(text("Wartość"), takes="any"),
            **{"is": choice("Warunek", CONDITIONS, "equals")}, right=replace(text("Porównaj z", ""), takes="any"))
 MODULE.add("break", "Przerwij pętlę", "Leaves the nearest repeat or each. Put it inside an if.", kind="logic")
-MODULE.add("ask", "Zapytaj", "Pauses the macro with a question. who=user: the person answers. who=model: a note to "
-           "yourself, you check something and answer. The answer is saved as {answer} (or under save_as).",
-           gives=Gives("odpowiedz", "text", "tak"),
-              kind="ask", question=text("Pytanie"), who=choice("Kto odpowiada", {"user": "Ja", "model": "Model"}, "user"))
-
-
 MODULE.add("note", "Notatka do siebie", "A note you leave for yourself. When the macro gets here it pauses and gives you the "
            "note back with the goal (the macro's desc), the progress and a picture of the window, so you can check that all "
            "is well. every: in a loop, only each N-th round. Your answer is saved as {answer} (or under save_as).",

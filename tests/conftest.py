@@ -31,6 +31,7 @@ def macro(monkeypatch, tmp_path):
 def state_home(monkeypatch, tmp_path_factory):
     """Zgoda portalu i blokada myszy w katalogu tymczasowym, nie w domowym."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")    # testy nie pokazują powiadomień na prawdziwym pulpicie
 
 
 class Studio:
