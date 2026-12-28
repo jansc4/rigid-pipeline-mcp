@@ -65,6 +65,7 @@ class Field:
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
     when: dict[str, list[str]] | None = None    # w oknie widoczne tylko przy tych wartościach innego pola
     advanced: bool = False          # w oknie schowane pod „Zaawansowane”
+    blank: bool = False             # patch: w ramce może nic nie być, bo dopiero coś się w niej pojawi
     takes: str = ""                 # typ kropki w grafie, gdy inny niż wynika z type (engine/ports.py)
 
 
@@ -112,8 +113,8 @@ def spot(label: str, optional: bool = False, when: dict[str, list[str]] | None =
     return Field(label, "spot", "" if optional else None, not optional, when=when)  # {"anchor", "dx", "dy"}, wskazywane na zrzucie
 
 
-def patch(label: str) -> Field:
-    return Field(label, "patch")                # ramka na zrzucie: {"anchor", "page", "box"}
+def patch(label: str, blank: bool = False) -> Field:
+    return Field(label, "patch", blank=blank)                # ramka na zrzucie: {"anchor", "page", "box"}
 
 
 def pattern(label: str) -> Field:
@@ -186,13 +187,17 @@ class Block:
     graph_only: bool = False            # zwykła lista kroków go nie pokazuje
     help: str = ""                      # pomoc dla człowieka, po polsku: co robi, kiedy go użyć, przykład; pusta linia dzieli akapity
 
+    def result_kind(self, args: dict) -> str:
+        """Rodzaj wyniku z takimi ustawieniami: pytanie o liczbę i odczytana liczba to liczby, a nie tekst."""
+        return "number" if "number" in (args.get("answer"), args.get("what")) else self.gives.kind
+
     def view(self) -> dict:
         return {
             "name": self.name, "title": self.title, "desc": self.desc, "module": self.module,
             "kind": self.kind, "can_try": self.can_try, "group": self.group, "outputs": {k: label for k, (label, _) in self.outputs.items()},
             "gives": asdict(self.gives) if self.gives else None, "branches": list(self.branches),
             "exits": self.exits, "own_rows": self.own_rows, "pure": self.pure, "uses": self.uses, "graph_only": self.graph_only, "help": self.help,
-            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced, "when": f.when,
+            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced, "when": f.when, "blank": f.blank,
                         "choices": [{"value": v, "label": t} for v, t in f.choices]}
                        for n, f in self.fields.items()],
         }

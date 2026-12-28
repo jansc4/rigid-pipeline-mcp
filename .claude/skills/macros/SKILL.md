@@ -33,6 +33,8 @@ result, not even a short one: write `{name}`.
 **Params.** What may change next time (a folder, a name, a text) goes to `params`
 and is used as `{folder}`. To use a saved macro on other data, pass `params` to
 `macro_run`; don't change its steps.
+**The user.** `ask` waits for an answer (text, number, yes_no, one_of), `message` waits until
+they press a button, `notify` only shows a notification. Answer for the user only what they told you.
 **Numbers.** `step`, `after` and `inside` are the numbers in the last list you got.
 **"fix before running"** in a reply names steps that can't work yet.
 **Permission.** Some steps wait for the user's button in the window (overwrite,
@@ -97,6 +99,10 @@ Two windows of one browser both fit `Opera`: the run asks the user at the start.
 or `monitor` with `monitor` counted from the left. If the
 macro will run again, ask the user to pick the window in the macro window: titles change
 with every tab, a picked window stays.
+
+No fixed look to wait for: `watch` answers yes when the picture in a frame changes. In a loop,
+`since` last compares with the previous round. Text that can't be copied: `read_text`, and
+`what` number for a counter. Both take a frame in `at`, like `pattern`, and need the window visible.
 
 `copy` clicks a Copy button and waits for the clipboard; without `at` it presses
 Ctrl+C. For a picture: `click` with `"button": "right"`, then `copy` with `at` on

@@ -339,7 +339,7 @@ def pin(home: str, given, last: str | None) -> dict:
     return {k: v for k, v in out.items() if v}
 
 
-def pin_patch(home: str, given, last: str | None) -> dict:
+def pin_patch(home: str, given, last: str | None, blank: bool = False) -> dict:
     """Ramka na zrzucie -> wycinek do wzorca razem z całym oknem, żeby było wiadomo, gdzie leżał."""
     if isinstance(given, dict) and "anchor" in given:
         for name in (given["anchor"], given["page"]):
@@ -370,9 +370,10 @@ def pin_patch(home: str, given, last: str | None) -> dict:
     page, box = pic.crop(image, [left, top, ww, wh])[0], [box[0] - left, box[1] - top, box[2], box[3]]
     if box[0] < 0 or box[1] < 0 or box[0] + box[2] > ww or box[1] + box[3] > wh:
         raise ValueError("the frame must be inside the window")
-    if (word := pic.whole_word(page, box)) is None:
+    word = None if blank else pic.whole_word(page, box)
+    if word is None and not blank:
         raise ValueError("there is nothing in this frame")
-    return {"anchor": keep(home, pic.crop(page, word[0])[0]), "page": keep(home, page), "box": box}
+    return {"anchor": keep(home, pic.crop(page, word[0] if word else box)[0]), "page": keep(home, page), "box": box}
 
 
 def keep(home: str, piece) -> str:

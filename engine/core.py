@@ -12,6 +12,7 @@ przenieść).
 
 import copy
 import json
+import math
 import os
 import threading
 import time
@@ -217,7 +218,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                 if name in block.fields and block.fields[name].type in ("spot", "patch") and value not in (None, ""):
                     from modules._desk import pin, pin_patch
                     try:
-                        out["args"][name] = (pin if block.fields[name].type == "spot" else pin_patch)(str(self.folder), value, self.last_shot)
+                        out["args"][name] = pin(str(self.folder), value, self.last_shot) if block.fields[name].type == "spot" else \
+                            pin_patch(str(self.folder), value, self.last_shot, block.fields[name].blank)
                     except ValueError as e:
                         raise MacroError(f"{name}: {e}") from None
         for branch in ("steps", "else"):
@@ -335,7 +337,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             out["next"] = (f"If you know which window it is, macro_change step {m.number_of(where, run['ask']['step'])} and macro_continue. If not, the user can "
                            "pick it with a button in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting":
-            out["question"] = run["ask"]["question"]
+            out["question"] = run["ask"]["question"] + (f" (one of: {', '.join(run['ask']['buttons'])})" if run["ask"].get("buttons") else "")
             out["next"] = ("Only the user can allow this, with a button in the macro window (macro_window gives its "
                            "address). Tell them, then check with macro_show." if run["ask"].get("consent") else
                            "This question is for the user: ask them, then macro_continue with their answer."
@@ -717,8 +719,12 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             if answer in (None, ""):
                 raise MacroError(f"the macro waits for an answer to: {run['ask']['question']}")
             step = m.find(x, run["at"])
+            answer = check_answer(run["ask"], answer)
             if is_graph(x):
                 self._answered(x, run, step, answer)
+            elif step["block"] == "message":
+                run["steps"][run["at"]] = {"state": "done"}
+                self._advance(x, run)
             else:
                 run["values"]["answer"] = answer
                 if step.get("save_as"):
@@ -1088,7 +1094,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         """Klocki, które zmieniają kolejność. Zwraca 'waiting', gdy trzeba czekać na odpowiedź, a 'inside', gdy praca toczy się w środku klocka."""
         kind, sid = step["block"], step["id"]
         args = self._inputs(x, run, step)
-        if is_graph(x) and kind not in ("ask", "note"):
+        if is_graph(x) and kind not in ("ask", "note", "message"):
             return self._graph_logic(x, run, step, args)
         if kind in ("repeat", "each"):
             frame = {"i": 1, "n": self._rounds(x, run, step)} if kind == "repeat" else \
@@ -1117,9 +1123,19 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                 run["frames"].pop(a, None)
             run["steps"][sid] = {"state": "done"}
             self._leave(x, run, m.find(x, loop))
-        elif kind == "ask":
+        elif kind == "message":
             run["steps"][sid] = {"state": "waiting"}
-            run["ask"] = {"step": sid, "question": str(args["question"]), "who": args["who"]}
+            run["ask"] = {"step": sid, "question": str(args["text"]), "who": "user", "answer": "ok", "buttons": [args["button"] or "OK"], "popup": args["popup"]}
+            return "waiting"
+        elif kind == "ask":
+            options = list(dict.fromkeys(str(o).strip() for o in args["options"] if str(o).strip())) if args["answer"] == "one_of" else []
+            if args["answer"] == "one_of" and not options:
+                raise MacroError("this question has no possible answers; fill in options")
+            run["steps"][sid] = {"state": "waiting"}
+            run["ask"] = {"step": sid, "question": str(args["question"]), "who": args["who"], "answer": args["answer"],
+                          "popup": args["popup"] and args["who"] == "user"}
+            if buttons := ["Tak", "Nie"] if args["answer"] == "yes_no" else options:
+                run["ask"]["buttons"] = buttons
             return "waiting"
         elif kind == "note":
             rounds = [run["frames"][a] for a in m.ancestors(x, sid) if "i" in run["frames"].get(a, {})]
@@ -1158,6 +1174,28 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         with self.lock:
             run["shot"] = shot
             self._finish(run, status, error)
+            if status == "waiting":
+                self._pop_up(run)
+
+    def _pop_up(self, run: dict) -> None:
+        """Pytanie także na pulpicie, bo okno makr bywa zasłonięte. Odpowiada się tam albo w oknie."""
+        leaf = self._path(run)[-1]
+        ask, mid = leaf["ask"], run["macro"]
+        if not ask or not ask.get("popup"):
+            return
+        from modules._popup import Question
+
+        def still() -> bool:
+            return self.runs.get(mid) is run and run["status"] == "waiting" and leaf["ask"] is ask
+
+        def reply(answer: str) -> str | None:
+            with self.lock:
+                if still():
+                    try:
+                        self.op_resume("user", mid, answer)
+                    except MacroError as e:
+                        return "To musi być liczba." if ask.get("answer") == "number" else str(e)
+        Question(self.macros[mid]["name"], ask["question"], ask.get("buttons", []), reply, still).start()
 
     def _work(self, mid: str, run: dict) -> None:
         """Wątek jednego uruchomienia."""
@@ -1333,6 +1371,25 @@ def compare(left: Any, how: str, right: Any) -> bool:
     if a is None or b is None:
         raise MacroError(f"{how} compares numbers, got {str(left)[:40]!r} and {str(right)[:40]!r}")
     return a > b if how == "greater" else a < b
+
+
+def check_answer(ask: dict, answer: Any) -> Any:
+    """Odpowiedź w postaci, o którą prosił klocek: yes albo no, liczba, pozycja z listy."""
+    kind = ask.get("answer", "text")
+    if kind == "yes_no":
+        if (said := _WORDS.get(str(answer).strip().casefold())) is None:
+            raise MacroError("answer yes or no")
+        return said
+    if kind == "number":
+        if (value := _number(answer)) is None or not math.isfinite(value):
+            raise MacroError(f"the answer must be a number, got {str(answer)[:60]!r}")
+        return int(value) if value.is_integer() else value
+    if kind == "one_of":
+        chosen = next((b for b in ask["buttons"] if b.casefold() == str(answer).strip().casefold()), None)
+        if chosen is None:
+            raise MacroError(f"answer with one of: {', '.join(ask['buttons'])}")
+        return chosen
+    return answer
 
 
 def _number(value: Any) -> float | None:
