@@ -27,6 +27,7 @@ from engine.inner import InnerRuns
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
+from engine.secret import Vault, has_mark, plain
 from engine.starts import Starts
 
 LOG_LINES = 200
@@ -55,6 +56,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         self.user_edits: dict[str, int] = {}        # żeby model nie trafił w zły krok po Twojej zmianie
         self.model_saw: dict[str, int] = {}
         self.stopping: set[str] = set()
+        self.secrets = Vault()
         self.threads: dict[str, threading.Thread] = {}
         self.mouse: list[str] = []                  # kolejka do myszy, pierwszy ją trzyma (engine/inner.py)
         self.live = None        # trwające nagrywanie w programie, modules/_live.py
@@ -346,7 +348,9 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                            "pick it with a button in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting":
             out["question"] = run["ask"]["question"] + (f" (one of: {', '.join(run['ask']['buttons'])})" if run["ask"].get("buttons") else "")
-            out["next"] = ("Only the user can allow this, with a button in the macro window (macro_window gives its "
+            out["next"] = ("Only the user can type the password, in the macro window (macro_window gives its address). Never ask for it in the chat. "
+                           "Tell them, then check with macro_show." if run["ask"].get("answer") == "password" else
+                           "Only the user can allow this, with a button in the macro window (macro_window gives its "
                            "address). Tell them, then check with macro_show." if run["ask"].get("consent") else
                            "This question is for the user: ask them, then macro_continue with their answer."
                            if run["ask"]["who"] == "user" else
@@ -689,6 +693,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         if self._running(x):
             raise MacroError("this macro is already working")
         run = self._new_run(x, params, event)
+        self.secrets.forget(x["id"])
         self.runs[x["id"]] = run
         self._launch(x, run)
         return x
@@ -750,7 +755,14 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             if answer in (None, ""):
                 raise MacroError(f"the macro waits for an answer to: {run['ask']['question']}")
             step = m.find(x, run["at"])
-            answer = check_answer(run["ask"], answer)
+            asked = run["ask"]
+            if asked.get("answer") == "password" and by != "user":
+                raise MacroError("only the user can type a password, in the macro window")
+            answer = check_answer(asked, answer)
+            if asked.get("answer") == "password":
+                answer = self.secrets.keep(outer["id"], answer)
+            if asked.get("allows") and by == "user" and "screen" not in outer_run.setdefault("consents", []):
+                outer_run["consents"].append("screen")
             if is_graph(x):
                 self._answered(x, run, step, answer)
             elif step["block"] == "message":
@@ -837,6 +849,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         if (run := self._paused(x)) and not skip_file:
             self.starts.again(x, run)
         self.runs.pop(x["id"], None)
+        self.secrets.forget(x["id"])
         (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
         self._touch()
         return x
@@ -874,10 +887,11 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                 keys += ["screen", "browser"]       # sam klika, więc nie pytamy, czy wolno
         halt = threading.Event()
         ctx = Context(halt.is_set, stop=halt.set, allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
-                      shared=shared, macro=x["id"], single=True, by=by, quick=quick)
+                      shared=shared, macro=x["id"], single=True, by=by, quick=quick, reveal=self.secrets.reveal)
         output, error = None, None
         try:
-            output = _plain(block.run(ctx, **args))
+            _no_password(block, args)
+            output = self.secrets.hide(_plain(block.run(ctx, **args)))
         except NeedsConsent as e:
             with self.lock:
                 self.requests[x["id"]] = {"consent": e.what, "subject": e.subject, "key": e.key, "plan": e.plan,
@@ -887,8 +901,9 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                     "error": f"{e}. A question with a button is now in the macro window (macro_window gives its address). "
                              "Tell the user, call macro_show with wait_seconds=60, and once it is allowed repeat this call with the same arguments"}
         except Exception as e:
-            error = _message(e)
+            error = self.secrets.hide(_message(e))
         finally:
+            ctx.model_text, ctx.window_text = self.secrets.hide(ctx.model_text), self.secrets.hide(ctx.window_text)
             if token:
                 self._drop_mouse(ctx.macro, token)
         with self.lock:
@@ -1166,15 +1181,19 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             self._leave(x, run, m.find(x, loop))
         elif kind == "message":
             run["steps"][sid] = {"state": "waiting"}
-            run["ask"] = {"step": sid, "question": str(args["text"]), "who": "user", "answer": "ok", "buttons": [args["button"] or "OK"], "popup": args["popup"]}
+            run["ask"] = {"step": sid, "question": plain(str(args["text"])), "who": "user", "answer": "ok", "buttons": [args["button"] or "OK"], "popup": args["popup"],
+                          "allows": args["allows"]}
             return "waiting"
         elif kind == "ask":
             options = list(dict.fromkeys(str(o).strip() for o in args["options"] if str(o).strip())) if args["answer"] == "one_of" else []
             if args["answer"] == "one_of" and not options:
                 raise MacroError("this question has no possible answers; fill in options")
+            mine = args["who"] == "user"
+            if args["answer"] == "password" and not mine:
+                raise MacroError("a password question is only for the user; set who to user")
             run["steps"][sid] = {"state": "waiting"}
-            run["ask"] = {"step": sid, "question": str(args["question"]), "who": args["who"], "answer": args["answer"],
-                          "popup": args["popup"] and args["who"] == "user"}
+            run["ask"] = {"step": sid, "question": plain(str(args["question"])), "who": args["who"], "answer": args["answer"],
+                          "popup": args["popup"] and mine, "allows": args["allows"] and mine}
             if buttons := ["Tak", "Nie"] if args["answer"] == "yes_no" else options:
                 run["ask"]["buttons"] = buttons
             return "waiting"
@@ -1203,6 +1222,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
     def _finish(self, run: dict, status: str, error: str | None = None) -> None:
         run.update(status=status, error=error)
         self.stopping.discard(run["macro"])
+        if status == "done":
+            self.secrets.forget(run["macro"])
         self._save_run(run)
 
     def _end(self, run: dict, status: str, error: str | None = None, shot: str | None = None) -> None:
@@ -1236,8 +1257,11 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                     try:
                         self.op_resume("user", mid, answer)
                     except MacroError as e:
-                        return "To musi być liczba." if ask.get("answer") == "number" else str(e)
-        Question(self.macros[mid]["name"], ask["question"], ask.get("buttons", []), reply, still).start()
+                        return {"number": "To musi być liczba.", "path": "Nie ma takiego pliku ani folderu."}.get(ask.get("answer"), str(e))
+        text = ask["question"] + ("\nOdpowiedź to też zgoda na mysz i klawiaturę." if ask.get("allows") else "")
+        if hidden := ask.get("answer") == "password":           # pole w powiadomieniu pokazuje litery i zostaje w historii
+            text += "\nWpisz hasło w oknie makr."
+        Question(self.macros[mid]["name"], text, ask.get("buttons", []), reply, still, typed=not hidden).start()
 
     def _work(self, mid: str, run: dict) -> None:
         """Wątek jednego uruchomienia."""
@@ -1326,18 +1350,19 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             return ("stopped",)
 
         def progress(text: str, state=state) -> None:
-            state["progress"] = str(text)[:200]
+            state["progress"] = self.secrets.hide(str(text))[:200]
             self._touch()
 
         ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(x["id"])),
                       run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
-                  copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid))
+                  copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid), reveal=self.secrets.reveal)
         started = time.monotonic()
         output, error, stopped, consent, lost, many = None, None, False, None, None, None
         try:
             if block.uses != "mouse" and block.module not in ("logic", "graph", "talk"):
                 ctx.settle()                    # np. szuka pliku, który program dopiero zapisuje po kliknięciu
-            output = _plain(block.run(ctx, **args))
+            _no_password(block, args)
+            output = self.secrets.hide(_plain(block.run(ctx, **args)))
         except Stopped:
             stopped = True
         except NeedsConsent as e:
@@ -1347,9 +1372,10 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         except NeedsWindow as e:
             many = e
         except Exception as e:
-            error = _message(e)
+            error = self.secrets.hide(_message(e))
         with self.lock:
             x = self.macros[run["macro"]]
+            ctx.window_text = self.secrets.hide(ctx.window_text)
             result = {"state": "failed" if error else "done", "seconds": round(time.monotonic() - started, 1)}
             if ctx.image:
                 result["image"] = run["image"] = ctx.image
@@ -1439,7 +1465,21 @@ def check_answer(ask: dict, answer: Any) -> Any:
         if chosen is None:
             raise MacroError(f"answer with one of: {', '.join(ask['buttons'])}")
         return chosen
-    return answer
+    if kind == "path":
+        path = Path(str(answer).strip().removeprefix("file://")).expanduser()
+        if not path.is_absolute() or not path.exists():
+            raise MacroError(f"there is no file or folder {str(answer)[:200]!r}; give a full path")
+        return str(path)
+    return str(answer) if kind == "password" else answer
+
+
+def _no_password(block: Block, args: dict) -> None:
+    """Hasło trafia tylko do pól, które umieją je przyjąć: do pliku, bazy albo modelu nie poszłoby nawet zasłonięte."""
+    if block.module in ("logic", "graph", "talk"):
+        return
+    for name, value in args.items():
+        if name in block.fields and not block.fields[name].secret and has_mark(value):
+            raise MacroError(f"{name} can't take a password; a password goes only to a paste or bash block")
 
 
 def _number(value: Any) -> float | None:

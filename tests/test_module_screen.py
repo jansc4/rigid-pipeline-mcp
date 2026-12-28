@@ -59,6 +59,9 @@ class Desktop:
         self.events.append(("key", chord))
         self.on.get(chord, lambda: None)()
 
+    def type(self, text):
+        self.events.append(("type", text))
+
     def drag(self, *points):
         self.events.append(("drag", *points))
 
@@ -867,3 +870,17 @@ def test_only_the_monitor_with_the_window_is_captured(pc, monkeypatch):
     places = iter([dict(mouse), {**mouse, "x": 50}])
     monkeypatch.setattr(desk, "pointer", lambda: next(places))
     assert (desk.view(shared) == whole).all() and taken == [False, False, True, False]
+
+
+def test_a_password_is_typed_and_never_touches_the_clipboard(pc, engine, do):
+    do("window", name="Opera")
+    pc.clip = b"moje"
+    engine.op_add("user", "w", {"block": "ask", "args": {"question": "Hasło?", "answer": "password", "allows": True}}, before=1)
+    engine.op_add("user", "w", {"block": "paste", "args": {"content": "{answer}", "replace": True}})
+    engine.op_run("user", "w")
+    engine.wait("w", 8)
+    engine.op_resume("user", "w", answer="Taj#ne")      # jedna odpowiedź, bez osobnej zgody na mysz
+    engine.wait("w", 8)
+    assert engine.runs["w"]["status"] == "done", engine.runs["w"]
+    assert ("type", "Taj#ne") in pc.events and ("key", "ctrl+a") in pc.events and pc.clip == b"moje"
+    assert "Taj#ne" not in str(engine.runs["w"])

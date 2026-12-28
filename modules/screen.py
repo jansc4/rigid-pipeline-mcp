@@ -7,6 +7,7 @@ obrazu, nie współrzędne. Gdy go nie widać: poczekaj, wysuń okno, zapytaj
 lokalny model, a gdy ten nie jest pewny, człowieka (NeedsSpot).
 """
 
+import dataclasses
 import json
 import time
 from pathlib import Path
@@ -16,6 +17,7 @@ import cv2
 from engine import blocks
 from engine.blocks import (Gives, Module, NeedsSpot, NeedsWindow, choice, flag, items, long_text, model, new_file, number, patch, pattern, spot, text,
                            window)
+from engine.secret import has_mark
 from modules import _desk as desk
 from modules import _picture as pic
 from modules._extension import MARK, matches
@@ -95,7 +97,7 @@ def click(ctx, at, button, timeout):
                    "Wskaż pole, w które ma najpierw kliknąć. Bez wskazania wkleja tam, gdzie jest kursor.\n\n"
                    "Przykład: treść {rozdzial} do pola programu, który czyta na głos.",
               kind="screen",
-              content=long_text("Treść"), at=spot("Pole, w które wkleić", optional=True),
+              content=dataclasses.replace(long_text("Treść"), secret=True), at=spot("Pole, w które wkleić", optional=True),
               what=choice("Co to jest", {"text": "tekst", "image": "obraz z pliku"}, "text"),
               replace=flag("Zastąp to, co jest w polu", False),
               check=flag("Sprawdź, czy wkleiła się całość", True, advanced=True),
@@ -113,6 +115,8 @@ def paste(ctx, content, at, what, replace, check, keys, timeout):
             json.dumps(content, ensure_ascii=False)
         if not body:
             raise ValueError("there is nothing to paste: content is empty")
+        if has_mark(body):
+            return _type_password(ctx, ctx.reveal(body), at, replace, timeout)
         data, kind = body.encode(), "text/plain;charset=utf-8"
     if at:
         _click(ctx, *_find(ctx, "at", at, timeout), "left")
@@ -130,6 +134,23 @@ def paste(ctx, content, at, what, replace, check, keys, timeout):
         _check_pasted(ctx, body)
         desk.set_clip(data, kind)
     _finish(ctx)
+
+
+def _type_password(ctx, password: str, at, replace: bool, timeout: float) -> None:
+    """Hasło idzie klawiszami, więc nie trafia do schowka ani jego historii. Bez sprawdzania i bez zrzutu po kroku."""
+    if at:
+        _click(ctx, *_find(ctx, "at", at, timeout), "left")
+    else:
+        _ask_for_hands(ctx)
+        _to_front(ctx)
+        ctx.settle()
+    if replace:
+        _keys(ctx, "ctrl+a")
+    ctx.check_stop()
+    with _hands(ctx) as device:
+        device.type(password)
+    ctx.acted()
+    ctx.show("Hasło wpisane klawiszami, bez schowka. Nie sprawdzam, czy doszło całe, bo program pokazuje tylko kropki.")
 
 
 def _check_pasted(ctx, body: str) -> None:

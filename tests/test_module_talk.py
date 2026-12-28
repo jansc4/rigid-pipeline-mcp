@@ -202,3 +202,119 @@ def test_popup_can_be_switched_off(engine, server):
     engine.wait("w", 5)
     time.sleep(0.3)
     assert engine.runs["w"]["status"] == "waiting" and server.shown == []
+
+
+# --- ścieżka, hasło i zgoda w odpowiedzi --------------------------------------
+
+def test_a_path_must_exist(engine, tmp_path):
+    run = start(engine, ask(answer="path"))
+    for wrong in ("nie/pelna", str(tmp_path / "brak")):
+        with pytest.raises(MacroError, match="no file or folder"):
+            engine.op_resume("user", "w", answer=wrong)
+    engine.op_resume("user", "w", answer=f" {tmp_path} ")
+    ended(engine)
+    assert run["values"]["answer"] == str(tmp_path)
+
+
+def on_disk(folder, text):
+    return [p for p in folder.rglob("*") if p.is_file() and text.encode() in p.read_bytes()]
+
+
+def test_a_password_is_used_but_kept_nowhere(engine, tmp_path):
+    word = "Taj#ne hasło"
+    engine.op_create("user", "w", steps=[ask(answer="password"), {"block": "log", "args": {"text": "mam {answer}"}},
+                                         {"block": "bash", "args": {"command": "echo {answer}; printf %s {answer} | wc -m", "folder": str(tmp_path)}, "save_as": "x"},
+                                         {"block": "message", "args": {"text": "{answer}"}}])
+    engine.op_run("user", "w")
+    engine.wait("w", 5)
+    with pytest.raises(MacroError, match="only the user"):
+        engine.op_resume("model", "w", answer=word)
+    assert "Never ask for it" in engine.text(engine.macros["w"])["next"]
+    engine.op_resume("user", "w", answer=word)
+    engine.wait("w", 5)
+    run = engine.runs["w"]
+    assert run["ask"]["consent"] and "••••••" in str(run["ask"]["plan"])
+    engine.op_allow("user", "w")
+    engine.wait("w", 5)
+    assert run["ask"]["buttons"] == ["OK"] and run["values"]["x"]["output"].endswith(f"\n{len(word)}")
+    for seen in (run, engine.view(engine.macros["w"]), engine.text(engine.macros["w"])):
+        assert word not in str(seen) and "••••••" in str(seen)
+    assert on_disk(tmp_path, word) == [] and on_disk(tmp_path, "••••••")
+    engine.op_resume("user", "w", answer="OK")
+    ended(engine)
+    assert engine.secrets._known == {}
+    engine.op_run("user", "w")                      # ta sama komenda z nowym hasłem nie pyta drugi raz
+    engine.wait("w", 5)
+    engine.op_resume("user", "w", answer="inne hasło")
+    engine.wait("w", 5)
+    assert engine.runs["w"]["ask"]["buttons"] == ["OK"]
+
+
+def test_a_password_and_a_changing_text_on_the_input_of_a_command(engine, tmp_path):
+    engine.op_create("user", "w", params={"tekst": "pierwszy"}, steps=[ask(answer="password"), {"block": "bash", "save_as": "x", "args": {
+        "command": "cat > dostal.txt", "folder": str(tmp_path), "input": "{answer}\n{tekst}"}}])
+    for n, text in enumerate(("pierwszy", "drugi")):
+        engine.op_run("user", "w", params={"tekst": text})
+        engine.wait("w", 5)
+        engine.op_resume("user", "w", answer="sekret1")
+        engine.wait("w", 5)
+        if n == 0:
+            plan = str(engine.runs["w"]["ask"]["plan"])
+            assert "stdin: ••••••" in plan and "sekret1" not in plan and on_disk(tmp_path, "sekret1") == []
+            engine.op_allow("user", "w")
+        ended(engine)                               # za drugim razem bez pytania, choć tekst jest inny
+        assert (tmp_path / "dostal.txt").read_text() == f"sekret1\n{text}"
+
+
+def test_other_blocks_refuse_a_password_and_an_error_hides_it(engine, tmp_path):
+    out = tmp_path / "plik.txt"
+    engine.op_create("user", "w", steps=[ask(answer="password"), {"block": "write_file", "args": {"path": str(out), "content": "{answer}"}}])
+    engine.op_run("user", "w")
+    engine.wait("w", 5)
+    engine.op_resume("user", "w", answer="sekret1")
+    engine.wait("w", 5)
+    assert "can't take a password" in engine.runs["w"]["error"] and not out.exists()
+    engine.op_change("user", "w", 2, {"path": str(out), "content": "x"})
+    engine.op_create("user", "z", steps=[ask(answer="password"), {"block": "bash", "args": {"command": "echo {answer} >&2; false", "folder": str(tmp_path)}}])
+    engine.op_run("user", "z")
+    engine.wait("z", 5)
+    engine.op_resume("user", "z", answer="sekret2")
+    engine.wait("z", 5)
+    engine.op_allow("user", "z")
+    engine.wait("z", 5)
+    assert "exit code 1: ••••••" in engine.runs["z"]["error"]
+
+
+def test_a_restarted_engine_does_not_know_the_password(engine, tmp_path):
+    from engine.secret import Vault
+    engine.op_create("user", "w", steps=[ask(answer="password"), {"block": "bash", "args": {"command": "echo {answer}", "folder": str(tmp_path)}}])
+    engine.op_run("user", "w")
+    engine.wait("w", 5)
+    engine.op_resume("user", "w", answer="sekret1")
+    engine.wait("w", 5)
+    engine.secrets = Vault()
+    engine.op_allow("user", "w")
+    engine.wait("w", 5)
+    assert "no longer in memory" in engine.runs["w"]["error"]
+
+
+def test_only_the_users_own_answer_allows_the_mouse(engine):
+    run = start(engine, ask(allows=True))
+    engine.op_resume("model", "w", answer="ok")
+    ended(engine)
+    assert run["consents"] == []
+    engine.op_run("user", "w")
+    engine.wait("w", 5)
+    engine.op_resume("user", "w", answer="ok")
+    ended(engine)
+    assert engine.runs["w"]["consents"] == ["screen"]
+    engine.op_change("user", "w", 1, {"who": "model"})
+    engine.op_run("user", "w")
+    engine.wait("w", 5)
+    assert not engine.runs["w"]["ask"]["allows"]
+
+
+def test_a_password_question_has_no_field_in_the_notification(engine, server):
+    start(engine, ask(answer="password"))
+    until(lambda: server.shown)
+    assert server.shown[0]["actions"] == [] and "w oknie makr" in server.shown[0]["text"]

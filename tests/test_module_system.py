@@ -1,5 +1,6 @@
 """Dane systemu i komenda bash: uruchamia prawdziwego basha w folderze tymczasowym."""
 
+import os
 import subprocess
 import time
 
@@ -140,3 +141,83 @@ def test_system_info(engine, monkeypatch):
     monkeypatch.setattr(system, "_gpus", list)
     engine.do("model", "s", {"block": "system_info", "args": {"spec": False}, "save_as": "s"})
     assert engine.runs["s"]["values"]["s"]["vram_free_gb"] is None and "gpu" not in engine.runs["s"]["values"]["s"]
+
+
+# --- uruchamianie i zamykanie programów -------------------------------------
+
+@pytest.fixture
+def systemd(monkeypatch):
+    """systemd bez systemd: usługa to grupa procesów."""
+    units = {}
+
+    def alive(unit):
+        try:
+            units[unit].poll()
+            os.killpg(units[unit].pid, 0)
+            return True
+        except (KeyError, ProcessLookupError):
+            return False
+
+    def fake(*command):
+        done = lambda out="", code=0: subprocess.CompletedProcess(command, code, out, "")  # noqa: E731
+        if command[0] == "systemd-run":
+            unit = next(c.split("=", 1)[1] for c in command if c.startswith("--unit="))
+            units[unit] = subprocess.Popen(["bash", "-O", "expand_aliases", command[-1]], start_new_session=True,
+                                           cwd=next(c.split("=", 1)[1] for c in command if c.startswith("--working-directory=")))
+            return done()
+        what, unit = command[2], command[3]
+        if what == "show":
+            code = units[unit].poll() if unit in units else 0
+            return done(f"ActiveState={'active' if alive(unit) else 'failed' if code else 'inactive'}\nExecMainStatus={code or 0}\n")
+        if what == "stop":
+            os.killpg(units[unit].pid, 15)
+            units.pop(unit).wait()          # w kontenerze bez init osierocone procesy zostają jako zombie
+        return done()
+    monkeypatch.setattr(system, "_systemd", fake)
+    monkeypatch.setattr(system, "_run", lambda *c: "bash: no job control in this shell\nnie ma takiego pliku")
+    yield units
+    for unit in units:
+        if alive(unit):
+            os.killpg(units[unit].pid, 9)
+
+
+def one(engine, block, **args):
+    """Osobne makro z jednym klockiem; zgoda kliknięta."""
+    engine.op_create("user", f"m{len(engine.macros)}", steps=[{"block": block, "args": args, "save_as": "x"}])
+    mid = list(engine.macros)[-1]
+    engine.op_run("user", mid)
+    engine.wait(mid, 10)
+    if engine.runs[mid]["status"] == "waiting":
+        engine.op_allow("user", mid)
+        engine.wait(mid, 10)
+    run = engine.runs[mid]
+    return run["error"] or run["values"]["x"]
+
+
+def test_a_program_lives_on_and_only_it_is_closed(engine, systemd, tmp_path):
+    mine = subprocess.Popen(["sleep", "30"])
+    args = {"name": "ImgNote", "command": "sleep 30 & sleep 30", "folder": str(tmp_path)}
+    assert one(engine, "start_program", **args) == "started"
+    assert one(engine, "start_program", **args) == "running" and len(systemd) == 1
+    assert one(engine, "close_program", name="Inny") == "not_running"
+    assert one(engine, "close_program", name=" imgnote ") == "closed"
+    assert one(engine, "close_program", name="ImgNote") == "not_running"
+    assert mine.poll() is None
+    mine.kill()
+    mine.wait()
+
+
+def test_a_program_that_ends_at_once(engine, systemd, tmp_path):
+    assert one(engine, "start_program", name="a", command="true", folder=str(tmp_path)) == "ended"
+    said = one(engine, "start_program", name="b", command="exit 3", folder=str(tmp_path))
+    assert said == "b closed at once with an error: nie ma takiego pliku"
+
+
+def test_the_graphical_session_is_filled_in_only_when_missing(monkeypatch):
+    monkeypatch.setattr(system, "_run", lambda *c: "WAYLAND_DISPLAY=wayland-0\nHOME=/zly\n")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    env = system._environment()
+    assert env["WAYLAND_DISPLAY"] == "wayland-0" and env["HOME"] != "/zly"
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-9")
+    assert system._environment()["WAYLAND_DISPLAY"] == "wayland-9"

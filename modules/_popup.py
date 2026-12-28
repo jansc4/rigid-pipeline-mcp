@@ -41,7 +41,9 @@ def show(title: str, text: str, stay: bool = False) -> None:
 class Question:
     """reply dostaje odpowiedź i zwraca błąd do pokazania albo None; still mówi, czy pytanie jest jeszcze aktualne."""
 
-    def __init__(self, title: str, text: str, buttons: list[str], reply: Callable[[str], str | None], still: Callable[[], bool]):
+    def __init__(self, title: str, text: str, buttons: list[str], reply: Callable[[str], str | None], still: Callable[[], bool],
+                 typed: bool = True):
+        self.typed = typed          # False: bez pola na odpowiedź, np. przy haśle
         self.title, self.text, self.buttons, self.reply, self.still = title, text, buttons, reply, still
 
     def start(self) -> None:
@@ -59,7 +61,7 @@ class Question:
             rule = MatchRule(type="signal", interface=_BUS, path="/org/freedesktop/Notifications")
             unwrap_msg(bus.send_and_get_reply(message_bus.AddMatch(rule), timeout=5))
             actions = [v for i, label in enumerate(self.buttons) for v in (f"b{i}", label)] if "actions" in can else []
-            if not self.buttons and REPLY in can:
+            if not self.buttons and self.typed and REPLY in can:
                 actions = [REPLY, "Odpowiedz"]
             problem = ""
             with bus.filter(rule, queue=deque()) as signals:

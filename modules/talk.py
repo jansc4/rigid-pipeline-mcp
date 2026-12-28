@@ -9,8 +9,10 @@ from engine.blocks import Gives, Module, choice, flag, items, long_text, text
 from modules import _popup as popup
 
 MODULE = Module("talk", "Rozmowa z Tobą")
-ANSWERS = {"text": "tekst", "number": "liczba", "yes_no": "tak albo nie", "one_of": "jedna z listy"}
+ANSWERS = {"text": "tekst", "number": "liczba", "yes_no": "tak albo nie", "one_of": "jedna z listy", "path": "ścieżka pliku albo folderu",
+           "password": "hasło (kropki)"}
 POPUP = "Pokaż też jako powiadomienie na pulpicie"
+ALLOWS = "Moja odpowiedź to też zgoda na mysz i klawiaturę w tym uruchomieniu"
 
 
 @MODULE.block("notify", "Powiadomienie", "Shows a desktop notification and goes on at once. For a text that waits for the user use message. "
@@ -28,19 +30,22 @@ def notify(ctx, title, text, stay):
 
 
 MODULE.add("message", "Komunikat", "Shows a text to the user and waits until they press the button. Gives nothing; for an answer use ask.",
-           kind="ask", text=long_text("Treść"), button=text("Napis na przycisku", "OK"), popup=flag(POPUP, True),
+           kind="ask", text=long_text("Treść"), button=text("Napis na przycisku", "OK"), popup=flag(POPUP, True), allows=flag(ALLOWS),
            help="Pokazuje tekst i czeka, aż naciśniesz przycisk. Dopiero potem makro idzie dalej.\n\n"
                 "Użyj go, gdy masz coś zrobić sam w trakcie makra. Jeśli makro nie ma czekać, wystarczy „Powiadomienie”, a gdy potrzebna jest odpowiedź, „Zapytaj”.\n\n"
                 "Przykład: „Zaloguj się w Operze i naciśnij OK”.")
 MODULE.add("ask", "Zapytaj", "Pauses the macro with a question. who=user: the person answers. who=model: a note to "
            "yourself, you check something and answer. answer: text; number; yes_no gives yes or no, ready for an if block; one_of picks "
-           "from options. The answer is saved as {answer} (or under save_as).",
+           "from options; path gives an existing file or folder; password is typed by the user only and later steps see dots: it can go only to paste or bash. "
+           "allows=true: the user's own answer also lets this run use the mouse and keyboard. The answer is saved as {answer} (or under save_as).",
            gives=Gives("odpowiedz", "text", "tak"), kind="ask",
            question=text("Pytanie"), answer=choice("Rodzaj odpowiedzi", ANSWERS, "text"),
            options=items("Możliwe odpowiedzi, każda w osobnym wierszu", optional=True, when={"answer": ["one_of"]}),
-           who=choice("Kto odpowiada", {"user": "Ja", "model": "Model"}, "user"), popup=flag(POPUP, True),
-           help="Zatrzymuje makro i zadaje pytanie. Odpowiedzią może być tekst, liczba, tak albo nie, albo jedna pozycja z Twojej listy. "
+           who=choice("Kto odpowiada", {"user": "Ja", "model": "Model"}, "user"), popup=flag(POPUP, True), allows=flag(ALLOWS),
+           help="Zatrzymuje makro i zadaje pytanie. Odpowiedzią może być tekst, liczba, tak albo nie, jedna pozycja z Twojej listy, "
+                "ścieżka wybrana z dysku albo hasło. "
                 "Odpowiadasz w oknie makr albo wprost w powiadomieniu.\n\n"
                 "Użyj go, gdy decyzja albo wartość zależy od Ciebie i zmienia się przy każdym uruchomieniu. W grafie „tak albo nie” ma wyjścia „tak” i „nie”, "
-                "a lista ma osobne wyjście dla każdej pozycji.\n\n"
+                "a lista ma osobne wyjście dla każdej pozycji. Hasło widać tylko jako kropki, nie zapisuje się na dysku i przyjmą je tylko klocki „Wklej tekst” "
+                "i „Komenda bash”. Gdy zaznaczysz zgodę na mysz, makro nie zapyta o nią drugi raz.\n\n"
                 "Przykład: zapytaj „Ile rozdziałów pobrać?” z odpowiedzią „liczba” i wstaw wynik do klocka „Powtórz”.")
