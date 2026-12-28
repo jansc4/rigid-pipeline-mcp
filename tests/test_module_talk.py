@@ -250,6 +250,22 @@ def test_a_password_is_used_but_kept_nowhere(engine, tmp_path):
     assert engine.runs["w"]["ask"]["buttons"] == ["OK"]
 
 
+def test_a_password_and_a_changing_text_on_the_input_of_a_command(engine, tmp_path):
+    engine.op_create("user", "w", params={"tekst": "pierwszy"}, steps=[ask(answer="password"), {"block": "bash", "save_as": "x", "args": {
+        "command": "cat > dostal.txt", "folder": str(tmp_path), "input": "{answer}\n{tekst}"}}])
+    for n, text in enumerate(("pierwszy", "drugi")):
+        engine.op_run("user", "w", params={"tekst": text})
+        engine.wait("w", 5)
+        engine.op_resume("user", "w", answer="sekret1")
+        engine.wait("w", 5)
+        if n == 0:
+            plan = str(engine.runs["w"]["ask"]["plan"])
+            assert "stdin: ••••••" in plan and "sekret1" not in plan and on_disk(tmp_path, "sekret1") == []
+            engine.op_allow("user", "w")
+        ended(engine)                               # za drugim razem bez pytania, choć tekst jest inny
+        assert (tmp_path / "dostal.txt").read_text() == f"sekret1\n{text}"
+
+
 def test_other_blocks_refuse_a_password_and_an_error_hides_it(engine, tmp_path):
     out = tmp_path / "plik.txt"
     engine.op_create("user", "w", steps=[ask(answer="password"), {"block": "write_file", "args": {"path": str(out), "content": "{answer}"}}])

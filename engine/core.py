@@ -27,7 +27,7 @@ from engine.inner import InnerRuns
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
-from engine.secret import Vault, has_mark
+from engine.secret import Vault, has_mark, plain
 from engine.starts import Starts
 
 LOG_LINES = 200
@@ -1178,7 +1178,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             self._leave(x, run, m.find(x, loop))
         elif kind == "message":
             run["steps"][sid] = {"state": "waiting"}
-            run["ask"] = {"step": sid, "question": str(args["text"]), "who": "user", "answer": "ok", "buttons": [args["button"] or "OK"], "popup": args["popup"],
+            run["ask"] = {"step": sid, "question": plain(str(args["text"])), "who": "user", "answer": "ok", "buttons": [args["button"] or "OK"], "popup": args["popup"],
                           "allows": args["allows"]}
             return "waiting"
         elif kind == "ask":
@@ -1189,7 +1189,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             if args["answer"] == "password" and not mine:
                 raise MacroError("a password question is only for the user; set who to user")
             run["steps"][sid] = {"state": "waiting"}
-            run["ask"] = {"step": sid, "question": str(args["question"]), "who": args["who"], "answer": args["answer"],
+            run["ask"] = {"step": sid, "question": plain(str(args["question"])), "who": args["who"], "answer": args["answer"],
                           "popup": args["popup"] and mine, "allows": args["allows"] and mine}
             if buttons := ["Tak", "Nie"] if args["answer"] == "yes_no" else options:
                 run["ask"]["buttons"] = buttons

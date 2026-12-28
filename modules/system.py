@@ -193,7 +193,7 @@ def _programs() -> dict[str, int]:
               "Prefer the file and database blocks when they can do it.",
               help="Uruchamia komendę bash i daje to, co wypisała, błędy oraz kod. Kod inny niż 0 to błąd klocka.\n\n"
                    "O zgodę na daną komendę pyta raz. Wartości wstawiaj jako {nazwa}, bez własnych cudzysłowów, a długi tekst "
-                   "podaj na wejście. Bez sudo.\n\n"
+                   "podaj na wejście. Bez sudo. "
                    "Czeka, aż komenda się skończy, a po limicie czasu zamyka ją razem ze wszystkim, co uruchomiła. Aliasy i funkcje z ~/.bash_aliases tu nie działają. "
                    "Do otwarcia programu z oknem użyj „Uruchom program”: zna aliasy i idzie dalej od razu.\n\n"
                    "Przykład: ffprobe {plik}.",
