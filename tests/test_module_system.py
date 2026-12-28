@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from engine import desktop
 from engine.core import Engine
 from engine.macros import MacroError, bind_bash
 from modules import system
@@ -216,10 +217,12 @@ def test_a_program_that_ends_at_once(engine, systemd, tmp_path):
 
 
 def test_the_graphical_session_is_filled_in_only_when_missing(monkeypatch):
-    monkeypatch.setattr(system, "_run", lambda *c: "WAYLAND_DISPLAY=wayland-0\nHOME=/zly\n")
+    monkeypatch.setattr(desktop, "_shown", lambda env: "WAYLAND_DISPLAY=wayland-0\nHOME=/zly\nXDG_CURRENT_DESKTOP=KDE\n")
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     env = system._environment()
     assert env["WAYLAND_DISPLAY"] == "wayland-0" and env["HOME"] != "/zly"
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "inny")
+    assert "XDG_CURRENT_DESKTOP" not in desktop.missing()
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-9")
     assert system._environment()["WAYLAND_DISPLAY"] == "wayland-9"

@@ -28,7 +28,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from engine.blocks import Context
-from engine import flow
+from engine import desktop, flow
 from engine.core import Engine, home
 from engine.macros import MacroError, write_json
 from engine.ports import is_graph
@@ -353,6 +353,7 @@ def serve() -> None:
         token = json.loads(info.read_text())["token"]   # stały, żeby zakładka z oknem działała dalej
     except (OSError, ValueError, KeyError):
         token = secrets.token_urlsafe(24)
+    desktop.join()
     app = App(Engine(folder), token)
     app.engine.take_over()
     sock = _listen()

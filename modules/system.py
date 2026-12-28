@@ -24,6 +24,7 @@ from pathlib import Path
 
 import psutil
 
+from engine import desktop
 from engine.blocks import Failed, Gives, Module, bash_command, flag, folder, long_text, number, text
 from engine.secret import has_mark, plain
 
@@ -299,19 +300,10 @@ def _ends(value: str, limit: int) -> str:
 
 def _environment() -> dict[str, str]:
     """Środowisko bez wirtualnego Pythona silnika, żeby python znaczył to samo co w terminalu."""
-    env = {**_graphical(), **os.environ}
+    env = {**os.environ, **desktop.missing()}
     if own := env.pop("VIRTUAL_ENV", None) or (sys.prefix if sys.prefix != sys.base_prefix else None):
         env["PATH"] = os.pathsep.join(p for p in env.get("PATH", "").split(os.pathsep) if p != str(Path(own) / "bin"))
     return env
-
-
-def _graphical() -> dict[str, str]:
-    """Sesja graficzna z systemd: silnik uruchomiony przez inny program mógł jej nie dostać."""
-    wanted = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")
-    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
-        return {}
-    pairs = (line.split("=", 1) for line in _run("systemctl", "--user", "show-environment").splitlines() if "=" in line)
-    return {k: v for k, v in pairs if k in wanted}
 
 
 # --- programy uruchomione przez makro ---------------------------------------
