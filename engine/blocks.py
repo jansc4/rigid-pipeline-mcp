@@ -207,6 +207,8 @@ class Block:
             return "file"
         if self.name == "edit_text" and args.get("do") == "split":
             return "list"
+        if self.name == "read_clipboard" and args.get("what") == "image":
+            return "file"
         return "number" if "number" in (args.get("answer"), args.get("what")) else self.gives.kind
 
     def view(self) -> dict:

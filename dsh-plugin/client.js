@@ -945,6 +945,7 @@ function createMacroWindow(React, api) {
 `;
 
   const ICONS = {
+    clipboard: 'M5 3H3v11h10V3h-2M5 2h6v3H5zM6 8h4M6 11h4',
     seen_before: 'M8 2a6 6 0 100 12A6 6 0 008 2zM5 8l2 2 4-4', mark_done: 'M2 8l4 4 8-8', edit_text: 'M2 3h8M6 3v8M9 12l5-5M9 7l5 5',
     preview: 'M1 8c3-6 11-6 14 0-3 6-11 6-14 0M8 6a2 2 0 100 4 2 2 0 000-4', sound: 'M2 6v4h3l4 3V3L5 6zM11 6c1 1 1 3 0 4M13 4c2 2 2 6 0 8',
     perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
@@ -1130,6 +1131,13 @@ function createMacroWindow(React, api) {
     [/^write where the part to remove starts or ends$/, () => 'Wpisz, od czego albo do czego usunąć fragment.'],
     [/^no whole file came to (.*?) within (.*?) s; still being written: (.*)$/s, (a, s, n) => `Minęło ${s} s, a plik w ${a} dalej się zapisuje: ${n}`],
     [/^no whole file came to (.*?) within (.*?) s$/s, (a, s) => `Minęło ${s} s, a w ${a} nie pojawił się żaden pasujący plik.`],
+    [/^the clipboard holds a password.*/s, () => 'W schowku jest hasło z menedżera haseł. Ten klocek go nie bierze.'],
+    [/^this desktop doesn't say when the clipboard.*/, () => 'Ten pulpit nie mówi, kiedy schowek się zmienia, więc nie da się na to czekać.'],
+    [/^(?:lost the clipboard|the program that owns the clipboard).*/s, () => 'Program, który trzyma schowek, nie odpowiada. Skopiuj jeszcze raz i wznów makro.'],
+    [/^the clipboard is empty$/, () => 'Schowek jest pusty.'],
+    [/^there is no picture in the clipboard$/, () => 'W schowku nie ma obrazu.'],
+    [/^there is no text in the clipboard$/, () => 'W schowku nie ma tekstu.'],
+    [/^nothing new was copied within (.*?) s$/, (s) => `Przez ${s} s nic nowego nie trafiło do schowka.`],
     [/^there is no sound .*/s, () => 'W systemie nie ma tego dźwięku. Wybierz inny albo użyj „Odtwórz plik”.'],
     [/^no sound player; install one of: (.*)$/s, (list) => `Nie ma czym zagrać dźwięku. Zainstaluj jeden z programów: ${list}.`],
     [/^could not play (.*?): (.*)$/s, (n, why) => `Nie udało się odtworzyć ${n}: ${why === 'the player gave no reason' ? 'odtwarzacz nie podał powodu' : why}`],
@@ -1189,6 +1197,7 @@ function createMacroWindow(React, api) {
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
   const CONSENTS = { screen: (name) => `Oddać makru mysz i klawiaturę${name ? ` do pracy w oknie „${name}”` : ''}? Będzie też robić zrzuty tego okna. Zatrzymasz je przyciskiem „Zatrzymaj”.`,
     browser: () => 'Oddać makru przeglądarkę: Twoją, gdy makro pracuje w jej oknie albo ma wybraną „moja, przez wtyczkę”, a w innym razie Chrome, którego używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
+    clipboard: () => 'Pozwolić temu makru czytać schowek? Będzie to robić tylko w klocku „Odczytaj schowek”, a odczytany tekst zostanie w wynikach makra. Zgoda zostaje przy makrze.',
     overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.`,
     move: () => 'Przenieść te pliki?', copy: () => 'Skopiować te pliki? Część zastąpi istniejące, a stare trafią do kosza.', delete: () => 'Przenieść do kosza systemowego?',
     delete_rows: (about) => `Usunąć z bazy: ${about.replace(/^(\d+) rows from (.*)$/, 'wierszy $1, tabela $2')}? Najpierw zrobię kopię bazy.`, bash: (a) => `Uruchomić tę komendę w folderze ${a}? Zgoda zostaje przy makrze, dopóki komenda się nie zmieni.`,
@@ -1752,6 +1761,7 @@ function createMacroWindow(React, api) {
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');
     else if (step.block === 'local_model' || step.block === 'ask_image') text = show(a.prompt).replace(/\n/g, ' ');
     else if (step.block === 'ask') text = show(a.question).replace(/\n/g, ' ') + (a.answer && a.answer !== 'text' ? ` (${a.answer === 'one_of' ? show(a.options).replace(/\n/g, ', ') : label(block.fields.find((f) => f.name === 'answer'))})` : '');
+    else if (step.block === 'set_clipboard') text = show(a.content).replace(/\n/g, ' ');
     else if (step.block === 'wait_file') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}`;
     else if (step.block === 'edit_text') text = label(block.fields.find((f) => f.name === 'do')) + (a.find ? `: ${show(a.find)}` : '');
     else if (step.block === 'seen_before' || step.block === 'mark_done') text = show(a.value) + (a.list ? `, lista ${show(a.list)}` : '');

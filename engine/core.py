@@ -918,7 +918,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             now = time.time()
             keys = [k for (mid, k), until in self.granted.items() if mid == x["id"] and until > now]
             if by == "user":
-                keys += ["screen", "browser"]       # sam klika, więc nie pytamy, czy wolno
+                keys += ["screen", "browser", "clipboard"]       # sam klika, więc nie pytamy, czy wolno
         halt = threading.Event()
         ctx = Context(halt.is_set, stop=halt.set, allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
                       shared=shared, macro=x["id"], single=True, by=by, quick=quick, reveal=self.secrets.reveal)

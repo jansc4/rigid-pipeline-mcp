@@ -576,7 +576,31 @@ def clip_image() -> bytes:
     return _paste("--type", "image/png" if "image/png" in types else next(t for t in types if t.startswith("image/")))
 
 
+def for_clip(content, what: str) -> tuple[bytes, str]:
+    """(treść, typ) do schowka z pola klocka; what: text albo image, wtedy content to ścieżka obrazu."""
+    if what == "image":
+        source = Path(str(content)).expanduser()
+        picture = cv2.imread(str(source)) if source.is_file() else None
+        if picture is None:
+            raise ValueError(f"cannot read image {content}")
+        return cv2.imencode(".png", picture)[1].tobytes(), "image/png"
+    body = content if isinstance(content, str) else "\n".join(map(str, content)) if isinstance(content, list) else json.dumps(content, ensure_ascii=False)
+    if not body:
+        raise ValueError("there is nothing to paste: content is empty")
+    return body.encode(), "text/plain;charset=utf-8"
+
+
+_own_clip = ""
+
+
+def own_clip() -> str:
+    """Skrót tego, co ostatnio włożyły tu same makra: dla czekających na coś nowego to nie jest nowe."""
+    return _own_clip
+
+
 def set_clip(data: bytes, kind: str = "text/plain;charset=utf-8") -> None:
+    global _own_clip
+    _own_clip = hashlib.sha256(data).hexdigest()
     # wl-copy zostaje w tle i podaje treść, więc nie może trzymać naszych potoków
     subprocess.run(["wl-copy", "--type", kind], input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    timeout=20, check=True)

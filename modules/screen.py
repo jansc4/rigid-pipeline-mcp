@@ -104,20 +104,10 @@ def click(ctx, at, button, timeout):
               keys=text("Skrót wklejania", "ctrl+v", advanced=True), timeout=number(WAIT, 5, advanced=True))
 def paste(ctx, content, at, what, replace, check, keys, timeout):
     parse_chord(keys)
-    if what == "image":
-        source = Path(str(content)).expanduser()
-        picture = cv2.imread(str(source)) if source.is_file() else None
-        if picture is None:
-            raise ValueError(f"cannot read image {content}")
-        data, kind = cv2.imencode(".png", picture)[1].tobytes(), "image/png"
-    else:
-        body = content if isinstance(content, str) else "\n".join(map(str, content)) if isinstance(content, list) else \
-            json.dumps(content, ensure_ascii=False)
-        if not body:
-            raise ValueError("there is nothing to paste: content is empty")
-        if has_mark(body):
-            return _type_password(ctx, ctx.reveal(body), at, replace, timeout)
-        data, kind = body.encode(), "text/plain;charset=utf-8"
+    data, kind = desk.for_clip(content, what)
+    body = data.decode() if what == "text" else ""
+    if has_mark(body):
+        return _type_password(ctx, ctx.reveal(body), at, replace, timeout)
     if at:
         _click(ctx, *_find(ctx, "at", at, timeout), "left")
     else:
@@ -217,6 +207,7 @@ def copy(ctx, at, image_file, keys, wait, timeout):
             ctx.journal("copied image", out)
     else:
         out = desk.clip_text()
+    ctx.shared.pop("clip", None)          # dla „Odczytaj schowek” to już nie jest nowe
     _finish(ctx)
     return out
 
