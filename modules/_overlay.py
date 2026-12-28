@@ -17,7 +17,8 @@ import sys
 import threading
 from pathlib import Path
 
-FOUND, PLACE = "#3cc83c", "#f0a020"     # element | samo miejsce, bo niczego tu nie rozróżniam
+# element na obrazie | samo miejsce, bo niczego tu nie rozróżniam | element strony, przez wtyczkę
+FOUND, PLACE, PAGE = "#3cc83c", "#f0a020", "#4c9dff"
 BACK, TEXT, SOFT, CHIP, ALERT = "#1c1d21", "#f2f2f3", "#a5a7ad", "#34363d", "#ff8a80"
 THICK, GAP = 3, 2
 
@@ -55,9 +56,9 @@ class Overlay:
     def bar(self, title: str, last: str, keys: list[tuple[str, str]], picture: str | None = None, alert: bool = False) -> None:
         self._tell(bar={"title": title, "last": last, "keys": keys, "picture": picture, "alert": alert})
 
-    def frame(self, box: list[int], found: bool, at: dict, size: tuple[int, int]) -> None:
+    def frame(self, box: list[int], color: str, at: dict, size: tuple[int, int] | None = None) -> None:
         """box i size w pikselach pulpitu; at: gdzie mysz stała, gdy powstał obraz."""
-        self._tell(frame=box, found=found, at=[at["x"], at["y"]], size=size)
+        self._tell(frame=box, color=color, at=[at["x"], at["y"]], size=size)
 
     def hide(self) -> None:
         """Znika do następnego bar(), żeby nie wejść na zrzut."""
@@ -136,16 +137,15 @@ class _Screen:
         window.set_wm_class("rigid-overlay", "rigid-overlay")       # po tym _kwin.py wie, że to nie okno programu
         return window
 
-    def frame(self, box: list[int], found: bool, at: list[float], size: list[int]) -> None:
+    def frame(self, box: list[int], color: str, at: list[float], size: list[int] | None) -> None:
         with self.lock:
             if self.mouse is None or [self.mouse["x"], self.mouse["y"]] != at or not self.shown:
                 return                          # mysz jest już gdzie indziej
-            scale = self.size.width / size[0]   # XWayland może liczyć piksele inaczej niż pulpit
+            scale = self.size.width / size[0] if size else 1   # XWayland może liczyć piksele inaczej niż pulpit
             x, y, w, h = (round(v * scale) for v in box)
             x, y, w, h = x - GAP - THICK, y - GAP - THICK, w + 2 * (GAP + THICK), h + 2 * (GAP + THICK)
-            color = int((FOUND if found else PLACE)[1:], 16)
             for edge, (a, b, c, d) in zip(self.edges, ((x, y, w, THICK), (x, y + h - THICK, w, THICK), (x, y, THICK, h), (x + w - THICK, y, THICK, h))):
-                edge.change_attributes(background_pixel=color)
+                edge.change_attributes(background_pixel=int(color[1:], 16))
                 edge.configure(x=a, y=b, width=c, height=d, stack_mode=self.X.Above)
                 edge.map()
                 edge.clear_area()
@@ -212,7 +212,7 @@ def main() -> None:
         if "bar" in what:
             screen.draw(**what["bar"])
         elif "frame" in what:
-            screen.frame(what["frame"], what["found"], what["at"], what["size"])
+            screen.frame(what["frame"], what["color"], what["at"], what["size"])
         else:
             screen.hide()
     going = False

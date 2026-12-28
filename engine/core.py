@@ -342,7 +342,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                            "to click it in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting" and run["ask"].get("windows"):
             out["question"] = run["ask"]["question"]
-            out["next"] = (f"If you know which window it is, macro_change step {n} and macro_continue. If not, the user can "
+            out["next"] = (f"If you know which window it is, macro_change step {m.number_of(where, run['ask']['step'])} and macro_continue. If not, the user can "
                            "pick it with a button in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting":
             out["question"] = run["ask"]["question"] + (f" (one of: {', '.join(run['ask']['buttons'])})" if run["ask"].get("buttons") else "")
@@ -731,6 +731,11 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                 run["frames"].pop(step["id"], None)
             self._launch(x, run)
             return x
+        if run["status"] == "waiting" and run["ask"].get("early"):      # pytanie dotyczyło dalszego kroku, a makro jeszcze nie ruszyło
+            run["windows_known"] = skip
+            run["steps"].pop(run["ask"]["step"], None)
+            self._launch(x, run)
+            return x
         path = self._path(run)          # odpowiedź i pominięcie dotyczą miejsca, które naprawdę stoi
         outer, outer_run, run = x, run, path[-1]
         x = self.macros[run["macro"]]
@@ -941,7 +946,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         found = desk.find_window(name)
         if found is None:
             raise MacroError(f"there is no window {desk.window_name(name)!r}; open windows: {'; '.join(w['title'] for w in desk.windows())}")
-        return {"name": desk.window_name(name), "id": found["id"], "title": found["title"]}
+        return {"name": desk.window_name(name), "id": found["id"], "title": found["title"], "app": found["app"]}
 
     def use_window(self, ref: str, window: dict) -> None:
         """Kolejne kroki robione osobno pracują w tym oknie, jakby makro samo do niego doszło."""
@@ -983,7 +988,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             name = desk.window_name(name)
             if found is None:
                 raise MacroError(f"there is no window {name!r}; open windows: {'; '.join(w['title'] for w in desk.windows())}")
-            shared["window"] = {"name": name, "id": found["id"], "title": found["title"]}
+            shared["window"] = {"name": name, "id": found["id"], "title": found["title"], "app": found["app"]}
             desk.activate(found["id"])
             time.sleep(0.6)
         shot = desk.take(str(self.folder), shared)
@@ -1233,9 +1238,33 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
 
     def _work(self, mid: str, run: dict) -> None:
         """Wątek jednego uruchomienia."""
-        ending = self._go(mid, run, lambda: False)
+        ending = self._unclear_window(run) or self._go(mid, run, lambda: False)
         self._drop_mouse(mid, self._token(run))
         self._end(run, *ending)
+
+    def _unclear_window(self, run: dict) -> tuple | None:
+        """Zanim makro czegokolwiek dotknie, pyta o okna, do których już teraz pasuje kilka. Raz na uruchomienie."""
+        if run.get("windows_known"):
+            return None
+        from modules import _desk as desk
+        with self.lock:
+            x = copy.deepcopy(self.macros[run["macro"]])
+            names = dict(run["values"])
+        for step, _ in m.walk(x["steps"]):
+            if step["block"] != "window" or step["args"].get("several", "ask") != "ask" \
+                    or not is_graph(x) and any(m.find(x, p)["block"] == "if" for p in m.ancestors(x, step["id"])):
+                continue
+            try:
+                desk.find_window(m.fill(step["args"]["name"], names))
+            except NeedsWindow as many:
+                with self.lock:
+                    run["steps"][step["id"]] = {"state": "waiting"}
+                    run["ask"] = {"none": False, "early": True, "step": step["id"], "question": str(many), "who": "user", "window": many.name, "windows": many.windows}
+                return ("waiting",)
+            except Exception:                   # nazwa z późniejszego kroku albo brak pulpitu: wyjdzie w swoim miejscu
+                pass
+        run["windows_known"] = True
+        return None
 
     def _go(self, mid: str, run: dict, halted: Callable[[], bool]) -> tuple:
         """Krok po kroku aż do końca albo przerwy. mid to makro z wierzchu: jego dotyczy zatrzymanie."""

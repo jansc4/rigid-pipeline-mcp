@@ -98,7 +98,8 @@ macro_add(macro="Photos", inside=5, block="break")
 macro_add(macro="Photos", inside=3, block="key", args={"keys": "ctrl+pagedown"})
 ```
 
-Two windows of one browser both fit `Opera`. Give the whole title of the right one. If the
+Two windows of one browser both fit `Opera`: the run asks the user at the start. Or set `several` to `recent` (the last used one)
+or `monitor` with `monitor` counted from the left. If the
 macro will run again, ask the user to pick the window in the macro window: titles change
 with every tab, a picked window stays.
 
@@ -205,5 +206,6 @@ macro_run(macro="Photos")
 `repeat` and `go_to_tab` with `"to": "next"`. To paste a picture into an app: `window`, then `paste` with
 `"what": "image"` and `"content": "{photo.path}"`.
 
-They work in the same Chrome as your own browser tool, with the same logins, so an element you found there has the same name
+With the user's extension they also work in the user's own browser (Opera): after a `window` step with that browser, or with
+`"browser": "mine"` in `open_page`, `browser_tabs` and `go_to_tab`. Otherwise they work in the same Chrome as your own browser tool, with the same logins, so an element you found there has the same name
 here. Passwords are typed only by the user.

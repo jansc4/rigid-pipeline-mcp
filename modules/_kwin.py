@@ -32,6 +32,14 @@ return {x: pos.x, y: pos.y, under: under, active: id(root(active)), focus: id(ac
 }
 function say(what) { callDBus("%s", "/", "%s", "say", JSON.stringify(what)); }
 """
+_LAYOUT = """
+var list = workspace.stackingOrder || [], active = workspace.activeWindow || workspace.activeClient, order = [], screens = [], i;
+if (active) order.push(String(active.internalId));      // Plasma 5 nie mówi, które okno było używane wcześniej
+for (i = list.length - 1; i >= 0; i--) if (list[i].normalWindow) order.push(String(list[i].internalId));
+if (workspace.screens) for (i = 0; i < workspace.screens.length; i++) screens.push(workspace.screens[i].geometry);
+else for (i = 0; i < workspace.numScreens; i++) screens.push(workspace.clientArea(KWin.ScreenArea, i, workspace.currentDesktop));
+callDBus("%s", "/", "%s", "say", JSON.stringify({order: order, screens: screens.map(function (g) { return [g.x, g.y, g.width, g.height]; })}));
+"""
 _ONCE = _SEE + "say(see());"
 _WATCH = _SEE + """
 var still = new QTimer(), resting = false;
@@ -48,6 +56,13 @@ def look() -> dict:
     """{x, y, under, active, focus}: under i active to id okien głównych, focus to dokładnie to, co ma klawiaturę."""
     with _lock, _running(_ONCE) as hear:
         return hear(3)
+
+
+def layout() -> dict:
+    """{order: id okien od ostatnio używanego, screens: monitory [x, y, w, h] od lewej, a jeden nad drugim od góry}"""
+    with _lock, _running(_LAYOUT) as hear:
+        found = hear(3)
+    return {"order": list(dict.fromkeys(found["order"])), "screens": sorted(found["screens"])}
 
 
 def watch(tell, going) -> None:

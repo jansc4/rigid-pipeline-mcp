@@ -1,7 +1,9 @@
 """Klocki przeglądarki na prawdziwym Chrome bez okna; strony podaje mały serwer w teście."""
 
+import json
 import os
 import shutil
+import runpy
 import socket
 import subprocess
 import threading
@@ -12,9 +14,12 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
+import uvicorn
 
 from engine.core import Engine
-from modules import _chrome
+from engine.server import App
+from modules import _chrome, browser
+from modules import _extension as own
 
 CHROME = next((c for c in (os.environ.get("DSH_CHROME_BIN"), "/opt/pw-browsers/chromium", *map(
     shutil.which, ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser"))) if c and Path(c).exists()), None)
@@ -69,7 +74,15 @@ def site():
 
 @pytest.fixture(scope="module")
 def chrome(tmp_path_factory):
-    """Chrome uruchamia sam moduł, tak jak u człowieka, tylko bez okna."""
+    """Chrome uruchamia sam moduł, tak jak u człowieka, tylko bez okna. Ma też wtyczkę, więc ten sam gra obie przeglądarki."""
+    folder = tmp_path_factory.mktemp("engine")
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    own.LINK.secret, own.LINK.folder = own.install(folder, sock.getsockname()[1], usual=False)
+    server = uvicorn.Server(uvicorn.Config(App(Engine(folder), "t").asgi(), log_level="warning", ws_max_size=2**27, timeout_graceful_shutdown=1))
+    threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True).start()
+    while not server.started:
+        time.sleep(0.02)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = str(s.getsockname()[1])
@@ -78,20 +91,30 @@ def chrome(tmp_path_factory):
         patch.setenv("DSH_CHROME_PORT", port)
         patch.setenv("DSH_CHROME_PROFILE", str(profile))
         patch.setenv("DSH_CHROME_BIN", CHROME)
-        patch.setattr(_chrome, "EXTRA_ARGS", ["--headless=new", "--no-sandbox", "about:blank"])
+        patch.setattr(_chrome, "EXTRA_ARGS", ["--headless=new", "--no-sandbox", f"--load-extension={folder / 'browser-extension'}", "about:blank"])
         yield port
     subprocess.run(["pkill", "-f", f"user-data-dir={profile}"])
+    server.should_exit = True
 
 
-@pytest.fixture
-def web(chrome, site, tmp_path):
+@pytest.fixture(params=["agent", "mine"])
+def web(chrome, site, tmp_path, request, monkeypatch):
+    """Te same klocki w Chrome agenta i przez wtyczkę w przeglądarce człowieka."""
+    if request.param == "mine":
+        with _chrome.Chrome(_chrome_context()):
+            pass
+        end = time.monotonic() + 10
+        while not own.LINK.browser and time.monotonic() < end:
+            time.sleep(0.1)
+        assert own.LINK.browser == "chrom"
+        monkeypatch.setattr(browser, "running", lambda: False)
     engine = Engine(tmp_path / "engine")
     engine.op_create("user", "w")
 
     def _web(block, by="user", **args):
         out = engine.do(by, "w", {"block": block, "args": args, "save_as": "x"})
         return engine.runs["w"]["values"].get("x") if out["ok"] else "błąd: " + out["error"]
-    _web.engine, _web.site = engine, site
+    _web.engine, _web.site, _web.mine = engine, site, request.param == "mine"
     yield _web
     if _chrome._get("version"):
         with _chrome.Chrome(_chrome_context()) as c:            # następny test zaczyna od pustej przeglądarki
@@ -142,7 +165,8 @@ def test_problems_say_what_to_do(web):
     assert "it has: Polska, Czechy" in web("page_fill", element="Kraj", content="Peru")
     assert "greyed out" in web("page_click", element="Pobierz", timeout=0.3)
     assert "not a valid css selector" in web("page_click", element="css:##")
-    assert "asks a question, only the user can answer it: Na pewno?" in web("page_click", element="Alarm")
+    if not web.mine:                                            # wtyczka nie widzi treści pytania i czeka 15 s
+        assert "asks a question, only the user can answer it: Na pewno?" in web("page_click", element="Alarm")
 
 
 def test_wait(web):
@@ -196,6 +220,8 @@ def test_next_and_previous_follow_the_tab_bar(web):
 
 def test_a_tab_that_only_pretends_to_be_visible(web):
     """Tak robi agent z chrome-devtools-mcp na swojej karcie, także gdy leży w tle."""
+    if web.mine:
+        pytest.skip("dotyczy Chrome agenta")
     web("open_page", address=web.site + "/form")
     with _chrome.Chrome(_chrome_context()) as agent:
         agent.front().call("Emulation.setFocusEmulationEnabled", enabled=True)
@@ -284,6 +310,89 @@ def test_closed_tab_and_try_button(web):
     engine.op_add("user", "w", {"block": "page_text", "args": {}})
     assert engine.try_step("w", len(engine.macros["w"]["steps"]))["output"].startswith("Rozdział 1.")
     with _chrome.Chrome(_chrome_context()) as c:
-        c.call("Target.closeTarget", targetId=engine.runs["w"]["shared"]["tab"])
+        c.call("Target.closeTarget", targetId=next(t["id"] for t in c.tabs() if t["url"].endswith("/next")))
     time.sleep(0.2)
     assert "was closed" in web("page_click", element="x")
+
+
+@pytest.fixture
+def pages(web, monkeypatch):
+    """Dwie strony zbudowane tak samo, z innym autorem, i nagrywanie, które widzi mysz nad nimi."""
+    if not web.mine:
+        pytest.skip("nagrywanie elementów strony działa przez wtyczkę")
+    from modules import _live as live
+    for n, author in ((1, "silverwolf"), (2, "marta")):
+        PAGES[f"/work{n}"] = f"""<title>Praca {n}</title><style>*{{margin:0}} div,p{{height:40px}}</style>
+            <div class="top css-1a2b3c{n}"><a class=user href=/u/{author}><b>{author}</b></a></div>
+            <div><button>Obserwuj</button> <button>Kopiuj</button></div><p id=opis>Opis pracy {n}</p><img src=/kot{n}.png width=200 height=150 alt="{author} kot {n}">
+            <p><input aria-label=Szukaj value=las></p>"""
+    recorder = object.__new__(live.Live)
+    recorder.page, recorder.corners, recorder.back = None, {}, ""
+    window = {"id": "{o}", "title": "", "app": "chromium", "rect": [100, 50, 2000, 1500]}
+    monkeypatch.setattr(live.desk, "window_info", lambda uid: {**window, "title": tab()["title"] + " - Chromium"})
+    tab = lambda: own.LINK.call("front")            # noqa: E731
+    own.LINK.call("watch", on=True)
+
+    def over(x, y, shift=0):
+        """Mysz staje na stronie w x, y; strona zaczyna się na pulpicie w (100, 130)."""
+        own.LINK.call("hover")
+        with _chrome.Chrome(_chrome_context()) as c:
+            page = c.page(next(t["id"] for t in c.tabs() if t["url"] == tab()["url"]))
+            page.call("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+            page.call("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        recorder.page = None
+        return recorder._page_at({"x": x + 100 + shift, "y": y + 130, "under": "{o}"})
+    yield web, recorder, over
+    own.LINK.call("watch", on=False)
+
+
+def test_recorded_page_elements_fit_the_next_page_too(pages):
+    web, recorder, over = pages
+    web("open_page", address=web.site + "/work1")
+    author, picture_, copy, follow, field = over(20, 10), over(50, 200), over(100, 50), over(20, 50), over(30, 290)
+    assert author["place"][:2] == [100, 130] and author["place"][3] < 40
+    steps = {name: recorder._page_step(key, page) for name, key, page in
+             (("author", "f9", author), ("picture", "f9", picture_), ("follow", "f8", follow), ("wait", "f10", follow), ("field", "f9", field))}
+    assert recorder._page_step("f9", copy) is None                      # „Kopiuj” zostaje klikiem, po którym czytamy schowek
+    assert steps["author"]["title"] == "Pobierz tekst: silverwolf" and "silverwolf" not in steps["author"]["args"]["element"]
+    assert steps["picture"]["block"] == "page_image" and "silverwolf" not in steps["picture"]["args"]["element"]
+    assert (steps["follow"]["block"], steps["follow"]["args"]["element"], steps["wait"]["block"]) == ("page_click", "Obserwuj", "page_wait")
+    assert steps["field"]["args"]["what"] == "value"
+    web("open_page", address=web.site + "/work2")
+    for name, said in (("author", "marta"), ("field", "las")):
+        assert web(steps[name]["block"], **steps[name]["args"]) == said
+    assert web("page_image", **steps["picture"]["args"])["width"] == 300
+    assert "błąd" not in str(web("page_click", **steps["follow"]["args"]))
+
+
+def test_what_covers_the_page_is_not_a_page_element(pages):
+    web, recorder, over = pages
+    web("open_page", address=web.site + "/work1")
+    assert over(20, 10)
+    assert over(20, 10, shift=60) is None                               # nad stroną leży menu, mysz jest gdzie indziej
+    time.sleep(0.8)
+    recorder.page = None
+    assert recorder._page_at({"x": 120, "y": 140, "under": "{o}"}) is None      # strona dawno nie widziała myszy
+
+
+def test_only_the_extension_with_the_secret_gets_in(chrome):
+    from websockets.exceptions import ConnectionClosed, InvalidStatus
+    from websockets.sync.client import connect
+    link = json.loads((own.LINK.folder / "link.json").read_text())
+    assert (own.LINK.folder / "link.json").stat().st_mode & 0o077 == 0
+    address = f"ws://127.0.0.1:{link['port']}/extension"
+    with pytest.raises(InvalidStatus):
+        connect(address, origin="https://example.com")
+    with connect(address, origin="chrome-extension://obca") as ws:
+        ws.send(json.dumps({"nonce": "a"}))
+        ws.recv()
+        ws.send(json.dumps({"proof": "zgaduję", "browser": "opera"}))
+        with pytest.raises(ConnectionClosed):
+            ws.recv(5)
+    assert own.LINK.browser != "opera"
+
+
+def test_the_extension_has_the_newest_code():
+    built = runpy.run_path(str(own.SOURCE / "build.py"))["files"]()
+    for name, text in built.items():
+        assert (own.SOURCE / name).read_text("utf-8") == text, "run: uv run python browser-extension/build.py"

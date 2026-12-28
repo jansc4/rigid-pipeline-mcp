@@ -23,7 +23,7 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from engine.blocks import Context
@@ -32,6 +32,8 @@ from engine.core import Engine, home
 from engine.macros import MacroError, write_json
 from engine.ports import is_graph
 from engine.starts import autostart, set_autostart
+from modules import _extension
+from modules._desk import own_page
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
@@ -62,6 +64,7 @@ class App:
             Route("/api/image", guard(self.image)),
             Route("/api/call", guard(self.call), methods=["POST"]),
             Route("/api/shutdown", guard(self.shutdown), methods=["POST"]),
+            WebSocketRoute("/extension", self.extension),
             Mount("/", StaticFiles(directory=WEB, html=True)),
         ])
 
@@ -76,6 +79,13 @@ class App:
             return await handler(request)
         return checked
 
+    async def extension(self, ws):
+        """Wtyczka w przeglądarce człowieka; sama pilnuje, kto dzwoni."""
+        if (ws.url.hostname or "") in ("127.0.0.1", "localhost"):
+            await _extension.LINK.serve(ws)
+        else:
+            await ws.close(1008)
+
     async def ping(self, request: Request):
         busy = any(r["status"] == "running" for r in list(self.engine.runs.values())) or bool(self.engine.live)
         return JSONResponse({"stamp": self.stamp, "busy": busy, "pid": os.getpid()})
@@ -83,6 +93,7 @@ class App:
     async def state(self, request: Request):
         """Stan dla okna. Z since=rev czeka do 20 s na nowszą zmianę."""
         since, end = request.query_params.get("since"), time.monotonic() + 20
+        own_page(request.query_params.get("title", ""))
         while since == str(self.engine.rev) and time.monotonic() < end:
             if await request.is_disconnected() or (self.server and self.server.should_exit):
                 break
@@ -96,7 +107,8 @@ class App:
             return {"rev": e.rev, "macros": [e.brief(x) for x in sorted(e.macros.values(), key=lambda x: x["name"].casefold())],
                     "macro": e.view(chosen) if chosen else None, "text": self._steps_text(chosen),
                     "blocks": [b.view() for b in e.blocks.values() if chosen and is_graph(chosen) or not b.graph_only], "best": flow.BEST,
-                    "autostart": autostart()}
+                    "autostart": autostart(),
+                    "extension": {"browser": _extension.LINK.browser, "folder": str(_extension.LINK.folder)}}
 
     def _steps_text(self, macro: dict | None) -> str | None:
         """To, co zobaczyłby model; bez oznaczania, że je zobaczył."""
@@ -328,6 +340,8 @@ def serve() -> None:
     app = App(Engine(folder), token)
     sock = _listen()
     write_json(info, {"port": sock.getsockname()[1], "token": token, "pid": os.getpid()})
-    app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2))
+    _extension.LINK.secret, _extension.LINK.folder = _extension.install(folder, sock.getsockname()[1], usual="RIGID_ENGINE_HOME" not in os.environ)
+    _extension.LINK.changed = app.engine._touch
+    app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2, ws_max_size=128 * 2**20))
     app.engine.starts.begin()
     app.server.run(sockets=[sock])
