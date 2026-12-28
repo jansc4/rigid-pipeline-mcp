@@ -226,6 +226,7 @@ class _Fold:
         kept = [copy.deepcopy(w) for w in x["wires"] if w["from"][0] in self.inside and w["to"][0] in self.inside]
         memory = {s["id"] for s, _ in m.walk(x["steps"]) if s["block"] == "memory"}
         self.changed = list(dict.fromkeys([s["args"].get("name") for s, _ in m.walk(self.steps) if s["block"] == "change" and s["args"].get("name")]
+                                          + [s["args"]["remember"] for s, _ in m.walk(self.steps) if s["block"] == "ask" and s["args"].get("remember")]
                                           + [w["to"][1].removeprefix("var.") for w in cut["out"] if w["to"][0] in memory]))
         self.wires = kept
         self._names()
@@ -388,7 +389,7 @@ class _Fold:
         last = [sid, "ok"]
         at = self.block["x"]
         for name in self.changed:
-            variable = graph._variable(x, name)
+            variable = graph.variable(x, name)
             shown = next((s["id"] for s, _ in m.walk(x["steps"]) if s["block"] == "memory" and name in (s["args"].get("show") or [name])), None)
             if shown and variable["mode"] == "set":
                 self.wire([sid, f"result.{name}"], [shown, f"var.{name}"], "any", x["wires"])

@@ -199,7 +199,7 @@ function createGraphEditor(React, api, kit) {
       return h('div', { ...common, 'aria-label': title, className: ['rpg-node is-memory', ...cls].filter(Boolean).join(' '), style: place }, head, h('div', { className: 'rpg-body' },
         !list.length && h('p', { className: 'rpg-note rpw-soft' }, 'Nie ma jeszcze zmiennych. Zaznacz ten klocek i dodaj je po prawej.'),
         list.map((v) => { const now = v.name in values ? values[v.name] : v.value; return h('div', { key: v.name }, h('div', { className: 'rpg-row', style: { padding: 0 } }, ports.filter((p) => p.id === 'var.' + v.name).map((p) => h(React.Fragment, { key: p.side }, rows.dot(p))),
-          h('button', { type: 'button', className: 'rpg-mem', 'aria-expanded': opened.includes(v.name), onClick: () => act.current.open(v.name) }, h('b', null, v.name), h('span', { className: 'rpw-soft' }, typeName(v.type)),
+          h('button', { type: 'button', className: 'rpg-mem', 'aria-expanded': opened.includes(v.name), onClick: () => act.current.open(v.name) }, h('b', null, v.name), h('span', { className: 'rpw-soft' }, v.keep === 'session' ? 'nietrwała' : typeName(v.type)),
             now && now.pattern ? h(EngineImage, { query: { anchor: now.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' }) : h('span', { title: show(now) }, empty(now) ? '–' : shorted(show(now))))),
         opened.includes(v.name) && h('div', { className: 'rpg-hist' }, (history[v.name] || []).length ? [...history[v.name]].reverse().map(([when, what], i) => h('div', { key: i }, h('span', { className: 'rpw-soft' }, when ? `obrót ${when}` : ''), h('span', null, what))) : h('span', { className: 'rpw-soft' }, 'Historia pojawi się po uruchomieniu.'))); })));
     }
@@ -259,11 +259,38 @@ function createGraphEditor(React, api, kit) {
           h('label', null, 'Rodzaj', h(Select, { label: `Rodzaj parametru ${p.name}`, value: kind, options: [['', 'zgadnij z wartości'], ['choice', 'lista do wyboru'], ...TYPE_OPTIONS],
             onPick: (v) => (v === 'choice' ? set(i, { type: 'text', choices: [show(p.value) || 'pierwsza'], value: show(p.value) || 'pierwsza' }) : set(i, { type: v, choices: null })) })),
           p.choices && h('label', null, 'Do wyboru, po jednej w wierszu', h(Draft, { multiline: true, rows: Math.max(3, p.choices.length), value: p.choices.join('\n'), onSave: (v) => { const next = [...new Set(v.split('\n').map((s) => s.trim()).filter(Boolean))]; return next.length ? set(i, { choices: next, value: next.includes(p.value) ? p.value : next[0] }) : false; } })),
-          h('label', null, 'Wartość na start', p.choices ? h(Select, { label: `Wartość ${p.name}`, value: show(p.value), options: p.choices.map((c) => [c, c]), onPick: (v) => set(i, { value: v }) }) : h(Draft, { value: show(p.value), onSave: (v) => set(i, { value: v }) })),
+          v.keep !== 'session' && h('label', null, 'Wartość na start', p.choices ? h(Select, { label: `Wartość ${p.name}`, value: show(p.value), options: p.choices.map((c) => [c, c]), onPick: (v) => set(i, { value: v }) }) : h(Draft, { value: show(p.value), onSave: (v) => set(i, { value: v }) })),
           gates.length > 0 && h('label', null, 'Potrzebny', h(Select, { label: `Kiedy potrzebny ${p.name}`, value: gate || '', options: [['', 'zawsze'], ...gates.map((q) => [q.name, `tylko przy niektórych: ${q.name}`])], onPick: (v) => set(i, { when: v ? { [v]: [gates.find((q) => q.name === v).choices[0]] } : null }) })),
           gate && gates.find((q) => q.name === gate) && h('div', { role: 'group', 'aria-label': `Przy czym potrzebny ${p.name}` }, gates.find((q) => q.name === gate).choices.map((c) => h('label', { key: c, className: 'rpw-check' }, h('input', { type: 'checkbox', checked: p.when[gate].includes(c), onChange: (e) => set(i, { when: { [gate]: e.target.checked ? [...p.when[gate], c] : p.when[gate].filter((x) => x !== c) } }) }), c))));
       }),
       h(Btn, { className: 'rpw-add', onClick: () => save([...list, { name: free('parametr', [...list.map((p) => p.name), ...macro.memory.map((v) => v.name)]), value: '' }]) }, 'Dodaj parametr'));
+  }
+
+  /* Co jest teraz w zmiennej, która żyje dłużej niż jedno uruchomienie, i jak się tego pozbyć, np. po złym haśle. */
+  function Held({ macro, name, edit }) {
+    const now = ((macro.run && macro.run.values) || {})[name];
+    if (empty(now)) return null;
+    return h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-soft rpw-grow', style: { overflowWrap: 'anywhere' } }, `Teraz: ${shorted(show(now))}`), h(Btn, { onClick: () => edit('forget', { names: [name] }), 'aria-label': `Wyczyść teraz zmienną ${name}` }, 'Wyczyść teraz'));
+  }
+
+  const KEEP = [['run', 'tylko w jednym uruchomieniu'], ['session', 'do wyłączenia silnika, nigdy na dysku'], ['always', 'na stałe, zapisana na dysku']];
+  const lasts = (v) => (v.keep === 'session' ? 'session' : v.keep ? 'always' : 'run');
+  const NEW = '+';
+  /* „Zapytaj” raz: odpowiedź idzie do zmiennej, a gdy ona już coś ma, pytania nie ma. */
+  function Remember({ macro, step, field, edit }) {
+    const name = step.args.remember || '';
+    const kind = step.args.answer || 'text';
+    const pick = async (value) => {
+      if (value !== NEW) return edit('change', { step: step.id, args: { remember: value } });
+      const made = free({ password: 'haslo', path: 'sciezka' }[kind] || 'odpowiedz', [...macro.memory, ...macro.params].map((v) => v.name));
+      const type = { number: 'number', path: 'file', yes_no: 'yes_no' }[kind] || 'text';
+      if (await edit('memory', { variables: [...macro.memory, { name: made, type, keep: 'session' }] })) return edit('change', { step: step.id, args: { remember: made } });
+      return false;
+    };
+    const v = macro.memory.find((q) => q.name === name);
+    return h('div', { className: 'rpg-field' }, h('label', null, field.label, h('select', { value: name, onChange: (e) => pick(e.target.value) }, h('option', { value: '' }, 'nie, pytaj za każdym razem'),
+      name && !v && h('option', { value: name }, name), macro.memory.map((q) => h('option', { key: q.name, value: q.name }, `${q.name} (${KEEP.find(([k]) => k === lasts(q))[1]})`)), h('option', { value: NEW }, 'nowa zmienna, do wyłączenia silnika'))),
+    v && h('p', { className: 'rpw-soft' }, `W innych klockach wpisz {${name}}. Gdy odpowiedź okaże się zła, wyczyść ją tutaj albo w makrze klockiem „Zmień pamięć”.`), v && h(Held, { macro, name, edit }));
   }
 
   function MemoryFields({ macro, step, edit }) {
@@ -279,7 +306,8 @@ function createGraphEditor(React, api, kit) {
         h('label', null, 'Rodzaj', h(Select, { label: `Rodzaj zmiennej ${v.name}`, value: v.type, options: TYPE_OPTIONS, onPick: (type) => set(i, { type, mode: type.endsWith('[]') ? 'append' : 'set', value: '' }) })),
         h('label', null, 'Wartość na start', h(Draft, { multiline: v.type.endsWith('[]'), rows: 2, placeholder: 'pusta', value: v.value === undefined ? '' : show(v.value), onSave: (t) => set(i, { value: typedIn(v, t) }) })),
         v.type.endsWith('[]') && h('label', null, 'Linia do zmiennej', h(Select, { label: `Co robi linia do ${v.name}`, value: v.mode, options: [['append', 'dopisuje do listy'], ['set', 'zastępuje listę']], onPick: (mode) => set(i, { mode }) })),
-        h('label', { className: 'rpw-check' }, h('input', { type: 'checkbox', checked: v.keep, onChange: (e) => set(i, { keep: e.target.checked }) }), 'zostaw na następny raz'),
+        h('label', null, 'Jak długo pamiętać', h(Select, { label: `Jak długo pamiętać ${v.name}`, value: lasts(v), options: KEEP, onPick: (k) => set(i, k === 'session' ? { keep: k, value: '' } : { keep: k === 'always' }) })),
+        h(Held, { macro, name: v.name, edit }),
         h('label', { className: 'rpw-check' }, h('input', { type: 'checkbox', checked: shown.includes(v.name), onChange: (e) => { const next = names.filter((n) => (n === v.name ? e.target.checked : shown.includes(n))); if (next.length) edit('change', { step: step.id, args: { show: next.length === names.length ? '' : next } }); } }), 'pokaż w tym klocku'))),
       h(Btn, { className: 'rpw-add', onClick: () => save([...list, { name: free('zmienna', [...names, ...macro.params.map((p) => p.name)]), type: 'text' }]) }, 'Dodaj zmienną'));
   }
@@ -343,6 +371,7 @@ function createGraphEditor(React, api, kit) {
     };
     const save = (args) => edit('change', { step: step.id, args });
     const field = (f) => {
+      if (block.name === 'ask' && f.name === 'remember') return h(Remember, { key: f.name, macro, step, field: f, edit });
       const id = 'field.' + f.name; const on = wired(id);
       if (!on && !visible(f, step.args, block.fields)) return null;
       const dot = ports.some((p) => p.side === 'in' && p.id === id);

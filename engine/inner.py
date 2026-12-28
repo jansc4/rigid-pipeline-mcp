@@ -72,7 +72,7 @@ class InnerRuns:
 
     def _flat(self, run: dict) -> dict:
         """Do zapisu: to, co wspólne, zostaje tylko na wierzchu."""
-        return {**run, "below": {sid: [{k: v for k, v in self._flat(s).items() if k not in (SHARED if "way" in s else LENT)} for s in subs]
+        return {**self._off_disk(run), "below": {sid: [{k: v for k, v in self._flat(s).items() if k not in (SHARED if "way" in s else LENT)} for s in subs]
                                  for sid, subs in run.get("below", {}).items()}}
 
     def _tie(self, run: dict) -> None:
@@ -200,7 +200,7 @@ class InnerRuns:
         given = (sub.get("result") or {}) if is_graph(inner) else sub["values"]
         outs = {r["name"]: given[r["name"]] for r in self._results(inner) if r["name"] in given}
         run["steps"][sid]["output"] = outs
-        if (keep := {v["name"] for v in inner.get("memory", []) if v["keep"]}) and not self._running(inner):
+        if (keep := {v["name"] for v in inner.get("memory", []) if v["keep"] is True}) and not self._running(inner):
             own = self._any_run(inner, {p["name"]: p["value"] for p in inner["params"]})
             own["values"].update({n: v for n, v in sub["values"].items() if n in keep})
             self._save_run(own)

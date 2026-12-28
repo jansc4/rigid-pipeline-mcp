@@ -67,6 +67,7 @@ class Field:
     advanced: bool = False          # w oknie schowane pod „Zaawansowane”
     secret: bool = False            # pole umie przyjąć hasło z klocka „Zapytaj” (ctx.reveal); inne dostają błąd
     blank: bool = False             # patch: w ramce może nic nie być, bo dopiero coś się w niej pojawi
+    graph_only: bool = False        # tylko w grafie i bez kropki
     takes: str = ""                 # typ kropki w grafie, gdy inny niż wynika z type (engine/ports.py)
 
 
@@ -204,7 +205,7 @@ class Block:
             "kind": self.kind, "can_try": self.can_try, "group": self.group, "outputs": {k: label for k, (label, _) in self.outputs.items()},
             "gives": asdict(self.gives) if self.gives else None, "branches": list(self.branches),
             "exits": self.exits, "own_rows": self.own_rows, "pure": self.pure, "uses": self.uses, "graph_only": self.graph_only, "help": self.help,
-            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced, "when": f.when, "blank": f.blank,
+            "fields": [{"name": n, "label": f.label, "type": f.type, "default": f.default, "required": f.required, "advanced": f.advanced, "when": f.when, "blank": f.blank, "graph_only": f.graph_only,
                         "choices": [{"value": v, "label": t} for v, t in f.choices]}
                        for n, f in self.fields.items()],
         }

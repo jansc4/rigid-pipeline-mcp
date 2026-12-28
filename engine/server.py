@@ -9,6 +9,7 @@ Bez tego dowolna strona otwarta w przeglądarce mogłaby uruchamiać makra.
 """
 
 import asyncio
+import atexit
 import fcntl
 import hmac
 import json
@@ -37,7 +38,7 @@ from modules._desk import own_page
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
-OPS = ("graph", "link", "unlink", "place", "memory", "duplicate", "fold", "group", "ungroup", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
+OPS = ("graph", "link", "unlink", "place", "memory", "forget", "duplicate", "fold", "group", "ungroup", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
        "run", "resume", "allow", "live", "stop", "reset", "start")
 BY_USER = ("add", "change", "edit", "move", "remove", "undo", "reject")         # po tych zmianach człowieka klocek „Start” zostaje włączony
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
@@ -54,6 +55,7 @@ def stamp() -> str:
 class App:
     def __init__(self, engine: Engine, token: str):
         self.engine, self.token, self.stamp = engine, token, stamp()
+        self.again = False
         self.server: uvicorn.Server | None = None
 
     def asgi(self) -> Starlette:
@@ -63,6 +65,7 @@ class App:
             Route("/api/state", guard(self.state)),
             Route("/api/image", guard(self.image)),
             Route("/api/call", guard(self.call), methods=["POST"]),
+            Route("/api/restart", guard(self.restart), methods=["POST"]),
             Route("/api/shutdown", guard(self.shutdown), methods=["POST"]),
             WebSocketRoute("/extension", self.extension),
             Mount("/", StaticFiles(directory=WEB, html=True)),
@@ -88,7 +91,7 @@ class App:
 
     async def ping(self, request: Request):
         busy = any(r["status"] == "running" for r in list(self.engine.runs.values())) or bool(self.engine.live)
-        return JSONResponse({"stamp": self.stamp, "busy": busy, "pid": os.getpid()})
+        return JSONResponse({"stamp": self.stamp, "busy": busy, "holds": self.engine.holds(), "pid": os.getpid()})
 
     async def state(self, request: Request):
         """Stan dla okna. Z since=rev czeka do 20 s na nowszą zmianę."""
@@ -265,6 +268,11 @@ class App:
         from modules._desk import windows
         return {"windows": [{"id": w["id"], "title": w["title"], "app": w["app"]} for w in windows()]}
 
+    async def restart(self, request: Request):
+        """Nowszy kod w tym samym procesie, z tym, co ma przetrwać do wyłączenia silnika."""
+        self.again = self.server.should_exit = True
+        return JSONResponse({"ok": True})
+
     async def shutdown(self, request: Request):
         self.server.should_exit = True
         return JSONResponse({"ok": True})
@@ -346,6 +354,7 @@ def serve() -> None:
     except (OSError, ValueError, KeyError):
         token = secrets.token_urlsafe(24)
     app = App(Engine(folder), token)
+    app.engine.take_over()
     sock = _listen()
     write_json(info, {"port": sock.getsockname()[1], "token": token, "pid": os.getpid()})
     _extension.LINK.secret, _extension.LINK.folder = _extension.install(folder, sock.getsockname()[1], usual="RIGID_ENGINE_HOME" not in os.environ)
@@ -353,3 +362,6 @@ def serve() -> None:
     app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2, ws_max_size=128 * 2**20))
     app.engine.starts.begin()
     app.server.run(sockets=[sock])
+    if app.again:
+        atexit._run_exitfuncs()
+        app.engine.become_newer()

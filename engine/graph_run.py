@@ -95,8 +95,9 @@ class GraphRun:
         last = (self.runs.get(x["id"]) or {}).get("values", {})
         out = {}
         for v in x.get("memory", []):
-            if v["keep"] and v["name"] in last:
-                out[v["name"]] = last[v["name"]]
+            held = self.session.get(x["id"], {}) if v["keep"] == "session" else last if v["keep"] else {}
+            if v["name"] in held and self.secrets.knows(held[v["name"]]):       # hasła, którego już nie ma, nie udajemy
+                out[v["name"]] = held[v["name"]]
             elif "value" in v:
                 out[v["name"]] = v["value"] if isinstance(v["value"], list) or not v["type"].endswith("[]") else [v["value"]]
             elif v["type"].endswith("[]"):
@@ -104,7 +105,7 @@ class GraphRun:
         return copy.deepcopy(out)
 
     def _store(self, x: dict, run: dict, sid: str, name: str, value: Any, how: str | None = None) -> None:
-        variable = graph._variable(x, name)
+        variable = graph.variable(x, name)
         how = how or variable["mode"]
         now = run["values"].get(name)
         if how == "add":
@@ -117,6 +118,7 @@ class GraphRun:
         elif variable["type"].endswith("[]") and not isinstance(value, list):
             value = [value]
         run["values"][name] = value
+        self._keep_for_session(x, name, copy.deepcopy(value))
         frames = [run["frames"].get(s, {}) for s in reversed([sid, *m.ancestors(x, sid)])]
         rounds = " / ".join(str(f["i"]) for f in frames if "i" in f)
         shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
@@ -317,6 +319,8 @@ class GraphRun:
                 raise MacroError(f"answer with one of: {', '.join(names)}")
             run["steps"][step["id"]] = {"state": "done", "output": chosen, "way": f"case.{chosen}"}
             return self._follow(x, run, step["id"], f"case.{chosen}")
+        if name := step["args"].get("remember"):
+            self._store(x, run, step["id"], name, answer, "set")
         run["steps"][step["id"]] = {"state": "done", "output": answer}
         self._leave_block(x, run, step, answer)
 
@@ -398,8 +402,11 @@ class GraphRun:
                     row["value"] = m.rename_refs(row["value"], renamed)
             if step["block"] == "change" and step["args"].get("name") in renamed:
                 step["args"]["name"] = renamed[step["args"]["name"]]
+            if step["block"] == "ask" and step["args"].get("remember") in renamed:
+                step["args"]["remember"] = renamed[step["args"]["remember"]]
             if step["block"] == "memory" and isinstance(step["args"].get("show"), list):
                 step["args"]["show"] = [renamed.get(n, n) for n in step["args"]["show"]]
+        self._session_changed(x, renamed)
         self._save_macro(x)
         return x
 

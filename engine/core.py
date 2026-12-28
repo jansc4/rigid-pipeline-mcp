@@ -27,7 +27,8 @@ from engine.inner import InnerRuns
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
-from engine.secret import Vault, has_mark, plain
+from engine.secret import GONE, LOST, Vault, has_mark, marks, plain
+from engine.session import Session
 from engine.starts import Starts
 
 LOG_LINES = 200
@@ -44,7 +45,7 @@ def home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rigid-pipeline-mcp"
 
 
-class Engine(GraphRun, GraphEdit, InnerRuns):
+class Engine(GraphRun, GraphEdit, InnerRuns, Session):
     def __init__(self, folder: Path | None = None, blocks: dict[str, Block] | None = None):
         self.folder = folder or home()
         self.blocks = blocks or load_modules()
@@ -57,6 +58,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         self.model_saw: dict[str, int] = {}
         self.stopping: set[str] = set()
         self.secrets = Vault()
+        self.session: dict[str, dict] = {}          # makro -> zmienne do wyłączenia silnika (engine/session.py)
+        self.session_texts: dict[str, set[str]] = {}    # co z nich nie może trafić na dysk
         self.threads: dict[str, threading.Thread] = {}
         self.mouse: list[str] = []                  # kolejka do myszy, pierwszy ją trzyma (engine/inner.py)
         self.live = None        # trwające nagrywanie w programie, modules/_live.py
@@ -456,6 +459,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
         for store in (self.macros, self.runs, self.undo, self.user_edits, self.model_saw):
             store.pop(x["id"], None)
+        self.session.pop(x["id"], None)
+        self._forget_passwords(x["id"])
         self.starts.forget(x["id"])
         if self.approved.pop(x["id"], None):
             m.write_json(self.folder / "approved.json", self.approved)
@@ -634,6 +639,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             self.user_edits[x["id"]] = self.user_edits.get(x["id"], 0) + 1
         x.pop("groups", None)
         x.update(stack.pop())
+        self._session_changed(x, {})
         self._check_place(x)
         self._save_macro(x)
         return x
@@ -693,7 +699,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         if self._running(x):
             raise MacroError("this macro is already working")
         run = self._new_run(x, params, event)
-        self.secrets.forget(x["id"])
+        self._forget_passwords(x["id"])
         self.runs[x["id"]] = run
         self._launch(x, run)
         return x
@@ -849,7 +855,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         if (run := self._paused(x)) and not skip_file:
             self.starts.again(x, run)
         self.runs.pop(x["id"], None)
-        self.secrets.forget(x["id"])
+        self._forget_passwords(x["id"])
         (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
         self._touch()
         return x
@@ -1191,11 +1197,20 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             mine = args["who"] == "user"
             if args["answer"] == "password" and not mine:
                 raise MacroError("a password question is only for the user; set who to user")
+            if args["remember"]:
+                if not is_graph(x):
+                    raise MacroError("remember works only in a graph")
+                graph.variable(x, args["remember"])
+                if (known := self._known_answer(run, args, options)) is not None:
+                    self._answered(x, run, step, known)
+                    return None
             run["steps"][sid] = {"state": "waiting"}
             run["ask"] = {"step": sid, "question": plain(str(args["question"])), "who": args["who"], "answer": args["answer"],
                           "popup": args["popup"] and mine, "allows": args["allows"] and mine}
             if buttons := ["Tak", "Nie"] if args["answer"] == "yes_no" else options:
                 run["ask"]["buttons"] = buttons
+            if args["remember"] and graph.variable(x, args["remember"])["keep"] == "session":
+                run["ask"]["session"] = True
             return "waiting"
         elif kind == "note":
             rounds = [run["frames"][a] for a in m.ancestors(x, sid) if "i" in run["frames"].get(a, {})]
@@ -1208,6 +1223,16 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                           "rounds": [f"{f['i']} of {f['n']}" for f in reversed(rounds)]}
             return "waiting"
         return None
+
+    def _known_answer(self, run: dict, args: dict, options: list[str]) -> Any:
+        """Odpowiedź, która już jest w Pamięci i nadal pasuje do pytania. None: trzeba zapytać."""
+        value = run["values"].get(args["remember"])
+        if value in (None, "", []) or (args["answer"] == "password") != has_mark(value) or not self.secrets.knows(value):
+            return None
+        try:
+            return check_answer({"answer": args["answer"], "buttons": ["Tak", "Nie"] if args["answer"] == "yes_no" else options}, value)
+        except MacroError:              # np. plik zniknął albo lista odpowiedzi jest już inna
+            return None
 
     def wait(self, ref: str, seconds: float, asked: bool = False) -> dict:
         """Czeka, aż makro przestanie działać (asked: i aż człowiek odpowie na prośbę o zgodę), najwyżej seconds."""
@@ -1223,7 +1248,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         run.update(status=status, error=error)
         self.stopping.discard(run["macro"])
         if status == "done":
-            self.secrets.forget(run["macro"])
+            self._forget_passwords(run["macro"])
         self._save_run(run)
 
     def _end(self, run: dict, status: str, error: str | None = None, shot: str | None = None) -> None:
@@ -1478,6 +1503,8 @@ def _no_password(block: Block, args: dict) -> None:
     if block.module in ("logic", "graph", "talk"):
         return
     for name, value in args.items():
+        if LOST in marks(value):
+            raise MacroError(GONE)
         if name in block.fields and not block.fields[name].secret and has_mark(value):
             raise MacroError(f"{name} can't take a password; a password goes only to a paste or bash block")
 

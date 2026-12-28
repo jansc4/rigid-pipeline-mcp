@@ -7,7 +7,7 @@ zmian działają tak samo:
     steps   klocki; to, co w ramce pętli, siedzi w jej "steps". Klocek ma też x, y (ramka w, h)
     wires   [{"id", "from": [klocek, kropka], "to": [klocek, kropka], "type"}]
     groups  [{"id", "name", "steps", "closed", "gap"?}] klocki schowane pod jednym nagłówkiem; tylko wygląd, praca się nie zmienia
-    memory  [{"name", "type", "value"?, "mode": set | append, "keep"}]
+    memory  [{"name", "type", "value"?, "mode": set | append, "keep": false | true | "session"}]   session: engine/session.py
 
 Dwa rodzaje linii: kolejność (co po czym) i dane (skąd wartość). Kółko z linii jest
 niedozwolone, od powtarzania są ramki: dzięki temu zawsze wiadomo, który to obrót
@@ -81,7 +81,7 @@ def _refuse_line(x: dict, blocks: dict[str, Block], start: list, end: list) -> s
     source = blocks[m.find(x, start[0])["block"]]
     if end[1].startswith("var.") and (source.pure or source.name == "memory"):
         return "a calculation has no moment of its own; save it with the change block"
-    if m.find(x, end[0])["block"] == "memory" and _variable(x, end[1])["mode"] == "append" and not a.type.endswith("[]"):
+    if m.find(x, end[0])["block"] == "memory" and variable(x, end[1])["mode"] == "append" and not a.type.endswith("[]"):
         wanted = b.type.removesuffix("[]")
     return None if fits(a.type, wanted) else f"{a.type} doesn't fit {wanted}"
 
@@ -133,7 +133,7 @@ def _reaches(x: dict, source: str, target: str, data: bool = False) -> bool:
     return False
 
 
-def _variable(x: dict, port_id: str) -> dict:
+def variable(x: dict, port_id: str) -> dict:
     name = port_id.removeprefix("var.")
     found = next((v for v in x["memory"] if v["name"] == name), None)
     if found is None:
@@ -206,7 +206,10 @@ def check_memory(variables: Any) -> list[dict]:
         mode = v.get("mode") or ("append" if kind.endswith("[]") else "set")
         if mode not in ("set", "append") or mode == "append" and not kind.endswith("[]"):
             raise MacroError(f"mode of {name} must be set" + (" or append" if kind.endswith("[]") else "; append needs a list"))
-        out.append({"name": name, "type": kind, "mode": mode, "keep": bool(v.get("keep")),
+        keep = "session" if v.get("keep") == "session" else bool(v.get("keep"))
+        if keep == "session" and v.get("value") not in (None, ""):
+            raise MacroError(f"{name} lives only until the engine is closed, so it can't have a starting value: that one is saved on disk")
+        out.append({"name": name, "type": kind, "mode": mode, "keep": keep,
                     **({"value": v["value"]} if v.get("value") not in (None, "") else {})})
     return out
 
@@ -234,6 +237,8 @@ def scan(x: dict, blocks: dict[str, Block]) -> dict:
         for name, f in block.fields.items():
             if f.required and step["args"].get(name) in (None, "") and (step["id"], f"field.{name}") not in wired:
                 problems.append({"step": step["id"], "field": name, "text": f"{name} is empty"})
+        if (kept := step["args"].get("remember")) and block.name == "ask" and all(v["name"] != kept for v in x["memory"]):
+            problems.append({"step": step["id"], "field": "remember", "text": f"there is no {kept!r} in memory"})
         for name in (p.id.removeprefix("name.") for p in ports(x, block, step) if p.id.startswith("name.")):
             if (step["id"], f"name.{name}") not in wired:
                 problems.append({"step": step["id"], "field": None, "text": f"{{{name}}} is not in memory and has no line"})

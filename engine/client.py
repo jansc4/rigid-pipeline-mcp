@@ -52,12 +52,29 @@ def stop() -> bool:
     return False
 
 
+def _renew() -> bool:
+    """Silnik wymienia się sam na nowszy kod i zachowuje Pamięć „do wyłączenia silnika”."""
+    try:
+        with _http(_info(), 5) as http:
+            if http.post("/api/restart").status_code != 200:
+                return False
+    except httpx.HTTPError:
+        return False
+    end = time.monotonic() + 15
+    while time.monotonic() < end:
+        if (now := ping()) and now["stamp"] == stamp():
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def ensure() -> dict:
     """Adres i token działającego silnika."""
     alive = ping()
     if alive and alive["stamp"] != stamp() and not alive["busy"]:
-        stop()                      # kod się zmienił, a nic nie pracuje
-        alive = None
+        if not (alive.get("holds") and _renew()):       # kod się zmienił, a nic nie pracuje
+            stop()
+            alive = None
     if not alive:
         folder = home()
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)

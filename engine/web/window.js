@@ -271,6 +271,9 @@ function createMacroWindow(React, api) {
     [/^the macro waits for an answer.*/s, () => 'Makro czeka na odpowiedź.'],
     [/^the answer must be a number.*/s, () => 'Odpowiedź musi być liczbą.'],
     [/^there is no file or folder '(.*)'; give a full path$/s, (p) => `Nie ma takiego pliku ani folderu: ${p}. Podaj pełną ścieżkę.`],
+    [/^this was kept only until the engine was closed.*/s, () => 'Ta wartość była tylko do wyłączenia silnika i już jej nie ma. Uruchom makro od początku.'],
+    [/^(\w+) lives only until the engine is closed.*/s, (a) => `Zmienna ${a} jest tylko do wyłączenia silnika, więc nie może mieć wartości na start, bo ta zapisuje się na dysku.`],
+    [/^remember works only in a graph.*/s, () => 'Odpowiedź zapamiętuje w Pamięci tylko makro w postaci grafu.'],
     [/^the password is no longer in memory.*/s, () => 'Hasła nie ma już w pamięci. Uruchom makro od początku, a zapyta o nie jeszcze raz.'],
     [/^(\w+) can't take a password.*/s, () => 'Ten klocek nie przyjmuje hasła. Hasło można podać tylko klockom „Wklej tekst” i „Komenda bash”.'],
     [/^this block can't take a password.*/s, () => 'Ten klocek nie przyjmuje hasła, bo komenda zostaje na dysku. Wklej hasło w oknie programu.'],
@@ -368,7 +371,7 @@ function createMacroWindow(React, api) {
   const show = (value) => {
     if (value === null || value === undefined) return '';
     if (Array.isArray(value) && value.every((x) => typeof x !== 'object')) return value.join('\n');
-    return typeof value === 'object' ? JSON.stringify(value) : String(value);
+    return (typeof value === 'object' ? JSON.stringify(value) : String(value)).replace(/(••••••)‹[0-9a-f]{8}›/g, '$1');
   };
   const shorted = (text) => text.replace(/… \(the beginning only; (\d+) characters, (\d+) lines in total\)$/, '… (to tylko początek; całość: $1 znaków, linie: $2)').replace(/^(\d+) items: /, 'Pozycji: $1. ');
   const each = (steps, fn, parent) => (steps || []).forEach((s) => { fn(s, parent); each(s.steps, fn, s); each(s.else, fn, s); });
@@ -547,7 +550,7 @@ function createMacroWindow(React, api) {
       where.default && !url && h(Btn, { onClick: () => setDefault('') }, 'Szukaj automatycznie')),
     error && h('p', { className: 'rpw-soft' }, error));
   }
-  const visible = (field, args, fields) => !field.when || Object.entries(field.when).every(([name, values]) => values.includes(args[name] === undefined ? fields.find((f) => f.name === name).default : args[name]));
+  const visible = (field, args, fields) => !field.graph_only && (!field.when || Object.entries(field.when).every(([name, values]) => values.includes(args[name] === undefined ? fields.find((f) => f.name === name).default : args[name])));
   /* Próba kroku na jednym elemencie. */
   function TryStep({ macro, step }) {
     const [state, setState] = useState(null);
@@ -933,7 +936,7 @@ function createMacroWindow(React, api) {
       text = /empty/.test(a.is || '') ? `${left} ${how}` : `${left} ${how} ${right || '(puste)'}`;
     } else if (step.block === 'repeat') text = `${show(a.times === undefined ? 2 : a.times)} razy`;
     else if (step.block === 'wait') text = `${show(a.seconds === undefined ? 1 : a.seconds)} s`;
-    else text = block.fields.map((f) => (block.fields.length > 1 ? `${f.label}: ` : '') + label(f)).join(', ');
+    else text = block.fields.filter((f) => !f.graph_only).map((f) => (block.fields.length > 1 ? `${f.label}: ` : '') + label(f)).join(', ');
     if (text.length > 160) text = text.slice(0, 160) + '…';
     return text + (step.save_as ? (text ? ', ' : '') + `zapamiętaj jako {${step.save_as}}` : '');
   }
@@ -1126,7 +1129,7 @@ function createMacroWindow(React, api) {
         question.answer === 'path' && h(Btn, { onClick: () => setPicking(!picking), 'aria-expanded': picking }, 'Wybierz…'),
         h(Btn, { main: true, type: 'submit', disabled: question.answer === 'password' ? !answer : !answer.trim() }, 'Odpowiedz'), ['text', undefined].includes(question.answer) && h(React.Fragment, null, h(Btn, { onClick: () => reply('tak') }, 'Tak'), h(Btn, { onClick: () => reply('nie') }, 'Nie'))),
       status === 'waiting' && question.answer === 'path' && picking && h(FolderPicker, { files: true, many: true, start: answer, onPick: setAnswer, onClose: () => setPicking(false) }),
-      status === 'waiting' && question.answer === 'password' && h('span', { className: 'rpw-soft' }, 'Hasło zostaje tylko w pamięci do końca tego uruchomienia. Nie trafia na dysk, do schowka ani do modelu.'),
+      status === 'waiting' && question.answer === 'password' && h('span', { className: 'rpw-soft' }, `Hasło zostaje tylko w pamięci do ${question.session ? 'wyłączenia silnika' : 'końca tego uruchomienia'}. Nie trafia na dysk, do schowka ani do modelu.`),
       status === 'waiting' && question.allows && h('span', { className: 'rpw-soft' }, 'Twoja odpowiedź to też zgoda na mysz, klawiaturę i zrzuty okna do końca tego uruchomienia. Zatrzymasz je przyciskiem „Zatrzymaj” albo klawiszem Esc.'),
       h('div', { className: 'rpw-row' },
         status === 'running' && h(Btn, { onClick: () => edit('stop', {}) }, 'Zatrzymaj'),

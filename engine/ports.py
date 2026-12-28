@@ -124,7 +124,7 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
         if block.name == "each":
             out.append(Port("item", "out", item_type(x, step), inner=True))
     for name, f in block.fields.items():
-        if f.type not in SETTINGS and not f.advanced and block.name != "start":       # „Start” musi znać ustawienia, zanim makro ruszy
+        if f.type not in SETTINGS and not f.advanced and not f.graph_only and block.name != "start":       # „Start” musi znać ustawienia, zanim makro ruszy
             out.append(Port(f"field.{name}", "in", f.takes or FROM_FIELD.get(f.type, "text"), f.label))
     out += [Port(f"name.{n}", "in", "any", n) for n in holes(x, block, step)]
     if block.own_rows == "values":
