@@ -131,6 +131,9 @@ function createMacroWindow(React, api) {
     [/^nothing earlier in the macro gives \{(.*)\}/s, (a) => `Żaden wcześniejszy krok nie daje {${a}}.`],
     [/^\{(.*?)\} is given only later, in step (\d+)/s, (a, b) => `{${a}} powstaje dopiero w kroku ${b}.`],
     [/^\{(.*?)\} is (.*?), but this needs (.*)/s, (a, b, c) => `{${a}} to ${kindPl(b)}, a tu potrzebna jest ${kindPl(c)}.`],
+    [/^\{(.*?)\} is a remembered look.*/s, (a) => `{${a}} to zapamiętany wygląd, więc ten warunek nigdy nie będzie prawdziwy. Porównaj wynik klocka „Rozpoznaj” ze słowem yes, na przykład {rozpoznane} inne niż yes.`],
+    [/^the framed text is not in this place.*/s, () => 'W tym miejscu nie ma teraz zaznaczonego napisu, pewnie strona jest inaczej przewinięta. Zaznacz „Stały element obok”: coś, co na każdej stronie wygląda tak samo i przesuwa się razem z napisem.'],
+    [/^similarity must be.*/s, () => 'Zgodność to liczba od 1 do 100.'],
     [/^\{(.*?)\} is (.*?), it has no fields/s, (a, b) => `{${a}} to ${kindPl(b)}, więc nie ma pól.`],
     [/^\{(.*?)\} is (.*?); use an each block.*/s, (a, b) => `{${a}} to ${kindPl(b)}. Użyj klocka „Dla każdego”, a w nim {item}.`],
     [/^\{(.*?)\} has no field '(.*?)'; it has: (.*)/s, (a, b, c) => `{${a}} nie ma pola „${b}”. Ma: ${c}.`],
@@ -435,6 +438,20 @@ function createMacroWindow(React, api) {
       h('div', { className: 'rpw-row' }, h(Btn, { onClick: go, disabled: !!(state && state.busy) }, state && state.busy ? 'Próbuję…' : 'Wypróbuj'), h('span', { className: 'rpw-soft' }, 'Bez uruchamiania makra. W pętli na pierwszym elemencie.')),
       state && state.error && h('p', { className: 'rpw-alert' }, state.error),
       state && !state.busy && !state.error && h('pre', { className: 'rpw-out', 'aria-label': 'Wynik próby' }, state.view || shorted(show(state.output))));
+  }
+  /* „Rozpoznaj” na tym, co teraz widać: zgodność w procentach i ramka w znalezionym miejscu. */
+  function TryLook({ macro, step }) {
+    const [state, setState] = useState(null);
+    const go = () => {
+      setState({ busy: true });
+      api.call('do', { macro, step: { block: step.block, args: step.args }, save: false, back: title() })
+        .then((r) => setState(r.did.ok ? r.did : { error: polish(r.did.error) }), (e) => setState({ error: polish(e.message) }));
+    };
+    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+      h('div', { className: 'rpw-row' }, h(Btn, { onClick: go, disabled: !!(state && state.busy) }, state && state.busy ? 'Porównuję…' : 'Wypróbuj na oknie'), h('span', { className: 'rpw-soft' }, 'Porówna z tym, co teraz widać, bez uruchamiania makra.')),
+      state && state.error && h('p', { className: 'rpw-alert' }, state.error),
+      state && state.ok && h('div', { className: 'rpw-out', 'aria-label': 'Wynik próby' }, state.view),
+      state && state.shot && h(EngineImage, { query: { shot: state.shot }, alt: 'Znalezione miejsce w zielonej ramce' }));
   }
   /* Nazwy do wstawienia w ostatnio używane pole. */
   const typed = (kind) => h('span', { className: 'rpw-soft' }, ' ' + (KINDS[kind] || kind));
@@ -744,7 +761,7 @@ function createMacroWindow(React, api) {
     else if (step.block === 'scroll') text = `${label(block.fields.find((f) => f.name === 'direction'))} o ${show(a.amount === undefined ? 5 : a.amount)}`;
     else if (step.block === 'drag') text = '';
     else if (step.block === 'pattern') text = label(block.fields.find((f) => f.name === 'source'));
-    else if (step.block === 'recognize') text = show(a.pattern) + (a.scroll > 0 ? `, przewiń najwyżej ${a.scroll} razy` : '');
+    else if (step.block === 'recognize') text = show(a.pattern) + (a.similarity ? `, od ${a.similarity}%` : '') + (a.scroll > 0 ? `, przewiń najwyżej ${a.scroll} razy` : '');
     else if (step.block === 'wait_for') text = `${label(block.fields.find((f) => f.name === 'until'))}, najwyżej ${show(a.timeout === undefined ? 60 : a.timeout)} s`;
     else if (step.block === 'window') text = nameOf(a.name) + (a.name && a.name.title ? `, okno „${a.name.title.replace(/([{}])\1/g, '$1')}”` : '');
     else if (step.block === 'note') text = show(a.note) + (a.every > 1 ? `, co ${a.every} powtórzeń` : '');
@@ -813,6 +830,7 @@ function createMacroWindow(React, api) {
       h('button', { type: 'button', className: 'rpw-head', 'aria-expanded': open, onClick: () => ctx.setOpen(open ? null : step.id) },
         h(BlockIcon, { block }),
         h('span', { className: 'rpw-text' }, h('span', { className: 'rpw-title' }, title), h('span', { className: 'rpw-soft' }, subtitle(step, block))),
+        state.output && state.output.pattern && h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', style: { maxHeight: 32, maxWidth: 130 }, title: 'Zapamiętane w ostatnim uruchomieniu', alt: 'Zapamiętane w ostatnim uruchomieniu' }),
         spots.map((f) => h(React.Fragment, { key: f.name }, step.args[f.name].near && h('span', { className: 'rpw-soft' }, 'obok'), h(EngineImage, { query: { anchor: step.args[f.name].anchor }, className: 'rpw-anchor', style: { maxHeight: 32, maxWidth: 130 }, alt: f.label }))),
         places.map((f) => h('span', { key: f.name, className: 'rpw-soft' }, `miejsce ${step.args[f.name].place.join(' × ')}%`)),
         label && h('span', { className: 'rpw-state', style: { color: tone } }, label))),
@@ -839,6 +857,7 @@ function createMacroWindow(React, api) {
               h(Btn, { onClick: () => setAdding(!adding) }, 'Dodaj następny'),
               h(Btn, { danger: true, onClick: () => ctx.edit('remove', { step: step.id }) }, 'Usuń'))),
         block && block.can_try && !locked && h(TryStep, { macro: ctx.macro, step: step.id }),
+        step.block === 'recognize' && !locked && h(TryLook, { macro: ctx.macro, step }),
         state.view ? h('pre', { className: 'rpw-out', style: { maxHeight: 320 } }, state.view) : state.output && state.output.pattern ? h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-soft' }, 'Zapamiętane:'), h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' })) : state.output !== undefined && state.output !== null && h('div', { className: 'rpw-out' }, shorted(show(state.output))),
         state.shot && h(EngineImage, { query: { shot: state.shot }, alt: 'Zrzut z tego kroku' }),
         state.image && h(StepImage, { macro: ctx.macro, step: step.id, stamp: state.image + state.seconds }))),

@@ -259,11 +259,14 @@ def wait_for(ctx, until, at, timeout):
               gives=Gives("wzorzec", "pattern", "wygląd nazwy autora"), kind="screen",
               at=patch("Co zapamiętać"),
               source=choice("Skąd", {"now": "z ekranu, w trakcie makra", "marked": "z ramki, zawsze to samo"}, "now"),
-              beside=spot("Stały element obok, taki sam na każdej stronie", optional=True),
+              beside=spot("Stały element obok (zalecany: po nim znajdzie miejsce po przewinięciu)", optional=True),
               timeout=number(WAIT, 5, advanced=True))
 def make_pattern(ctx, at, source, beside, timeout):
     home = ctx.settings["home"]
     page, box = pic.load(str(desk.anchor_file(home, at["page"]))), at["box"]
+    framed = pic.whole_word(page, box)
+    text = framed is not None and framed[1] > 0     # w ramce był napis, a nie zdjęcie albo ikona
+    whole = text and not pic.cut_off(page, box)
     if beside and "place" in beside:
         raise ValueError("beside needs an element it can recognise, not a fixed place")
     away = None
@@ -291,6 +294,10 @@ def make_pattern(ctx, at, source, beside, timeout):
     word = pic.whole_word(page, box)
     if word is None:
         raise ValueError("there is nothing to remember in this place")
+    if source == "now" and (text and not word[1] or whole and pic.cut_off(page, box)):
+        ctx.shot = desk.take(home, ctx.shared, image, [wx + box[0], wy + box[1], *box[2:]])
+        raise ValueError("the framed text is not in this place now, the page is probably scrolled differently. "
+                         "Set beside to something that looks the same on every page and moves with the text")
     (x, y, w, h), margin = word
     name = desk.keep(home, page[y:y + h, x:x + w])
     _finish(ctx, park=False)
@@ -306,14 +313,16 @@ def make_pattern(ctx, at, source, beside, timeout):
               pattern=pattern("Wzorzec, np. {wzorzec}"),
               scroll=number("Ile razy najwyżej przewinąć w dół, gdy nie widać (potem wraca)", 0),
               timeout=number("Ile sekund czekać, aż się pojawi", 3, advanced=True),
-              similarity=number("Od ilu procent uznać za to samo", pic.SAME_LOOK, advanced=True))
+              similarity=number("Od ilu procent zgodności to jest to samo", pic.SAME_LOOK))
 def recognize(ctx, pattern, scroll, timeout, similarity):
+    if not 1 <= similarity <= 100:
+        raise ValueError("similarity must be from 1 to 100")
     home, beside = ctx.settings["home"], pattern.get("beside")
     wanted = pic.load(str(desk.anchor_file(home, pattern["pattern"])))
     _ask_for_hands(ctx)
     _to_front(ctx)
     _park(ctx)
-    scrolled, best = 0, 0
+    scrolled, best, seen = 0, 0, None
     while True:
         _calm(ctx)                          # zaraz po zmianie karty widać jeszcze poprzednią
         started, answer = time.monotonic(), None
@@ -322,8 +331,9 @@ def recognize(ctx, pattern, scroll, timeout, similarity):
             region = desk.clip(desk.area(ctx.shared), image)
             if beside:
                 region = _near(home, ctx.shared, pattern, wanted, region, image)
-            alike = pic.same_look(pic.crop(image, region)[0], wanted, pattern["margin"]) if region else 0
-            best = max(best, alike)
+            alike, place = pic.same_look(pic.crop(image, region)[0], wanted, pattern["margin"]) if region else (0, None)
+            if seen is None or alike > best:
+                best, seen = alike, (image, place and [region[0] + place[0], region[1] + place[1], *place[2:]])
             answer = "yes" if alike >= similarity else "no" if region else "not_visible"
             if answer == "yes" or time.monotonic() - started >= (min(timeout, 1) if beside and region else timeout):
                 break
@@ -334,9 +344,10 @@ def recognize(ctx, pattern, scroll, timeout, similarity):
     if scrolled:
         _wheel(ctx, -scrolled)
     ctx.show({"yes": "To samo", "no": "Co innego", "not_visible": "Nie widać elementu obok"}[answer] +
-             ("." if answer == "not_visible" else f", podobieństwo {best}%."))
-    ctx.tell(f"similarity {best}%")
-    _finish(ctx, park=False)
+             ("." if answer == "not_visible" else f": zgodność {best}%, a próg to {similarity:g}%."))
+    ctx.tell(f"similarity {best}%, needed {similarity:g}%" + (", the best place is in a green frame" if seen[1] else ""))
+    if not ctx.quick:                       # w oknie widać, co wzięliśmy za wzorzec
+        ctx.shot = desk.take(home, ctx.shared, *seen)
     return answer
 
 

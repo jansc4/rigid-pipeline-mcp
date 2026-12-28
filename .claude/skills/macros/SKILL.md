@@ -80,7 +80,9 @@ A photo that is different every time: `"at": {"place": [50, 50]}` clicks a fixed
 Stop a loop over tabs when the author changes: `pattern` before the loop remembers how the
 name looks, `recognize` inside it answers yes, no or not_visible, and `if` with `break` ends
 the loop. `at` is a frame tightly around the name, `beside` a button that looks the same on
-every page. Keep a limit in `repeat`: after the last tab the browser goes back to the first.
+every page and moves with the name: without it the name is looked for in one fixed place, which
+holds something else once the page is scrolled. `if` compares the answer of `recognize`, never
+the pattern itself. Wrong answers: look at the green frame and the percent before changing `similarity`. Keep a limit in `repeat`: after the last tab the browser goes back to the first.
 
 ```python
 macro_do(macro="Photos", block="pattern", args={"at": {"x": 120, "y": 246, "w": 90, "h": 18}, "beside": 7}, save_as="author")

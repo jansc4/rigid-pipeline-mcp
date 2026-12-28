@@ -148,8 +148,8 @@ def clip(region: list[int] | None, image) -> list[int]:
 
 # --- zrzuty ---------------------------------------------------------------
 
-def take(home: str, shared: dict, image=None) -> str:
-    """Zapisuje obraz wybranego okna i zwraca id zrzutu."""
+def take(home: str, shared: dict, image=None, found: list[int] | None = None) -> str:
+    """Zapisuje obraz wybranego okna i zwraca id zrzutu. found: miejsce na pulpicie do obwiedzenia przy pokazywaniu."""
     folder = Path(home) / "shots"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     image = pic.grab() if image is None else image
@@ -158,9 +158,10 @@ def take(home: str, shared: dict, image=None) -> str:
     piece = pic.crop(image, region)[0]
     shot = f"{time.time_ns():016x}"[-16:]
     pic.save(piece, folder / f"{shot}.png")
-    (folder / f"{shot}.json").write_text(json.dumps({"region": region, "window": window, **elements(piece)}))
+    (folder / f"{shot}.json").write_text(json.dumps({"region": region, "window": window, **elements(piece),
+                                                      "found": found and [found[0] - region[0], found[1] - region[1], *found[2:]]}))
     for stale in sorted(folder.glob("*.json"))[:-KEEP_SHOTS]:
-        for name in (stale, stale.with_suffix(".png"), folder / f"{stale.stem}-marks.png"):
+        for name in (stale, stale.with_suffix(".png"), folder / f"{stale.stem}-marks.png", folder / f"{stale.stem}-found.png"):
             name.unlink(missing_ok=True)
     return shot
 
@@ -183,10 +184,29 @@ def marked(home: str, shot: str) -> Path:
     if not path.is_file():
         image = pic.load(str(source))
         scale = _scale(image.shape[1])
-        image = pic.draw_marks(image, json.loads(source.with_suffix(".json").read_text())["elements"], scale)
+        info = json.loads(source.with_suffix(".json").read_text())
+        image = _circled(pic.draw_marks(image, info["elements"], scale), info.get("found"))
         if scale > 1:
             image = cv2.resize(image, None, fx=1 / scale, fy=1 / scale, interpolation=cv2.INTER_AREA)
         pic.save(image, path)
+    return path
+
+
+def _circled(image, found: list[int] | None):
+    if found:
+        x, y, w, h = found
+        cv2.rectangle(image, (x - 3, y - 3), (x + w + 2, y + h + 2), (60, 200, 60), 2)
+    return image
+
+
+def with_found(home: str, shot: str) -> Path:
+    """Zrzut z obwiedzionym miejscem, które znalazł krok. Sam zrzut zostaje czysty, bo wycina się z niego kotwice."""
+    source = shot_file(home, shot)
+    path, found = source.with_name(f"{shot}-found.png"), json.loads(source.with_suffix(".json").read_text()).get("found")
+    if not found:
+        return source
+    if not path.is_file():
+        pic.save(_circled(pic.load(str(source)), found), path)
     return path
 
 
