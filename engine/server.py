@@ -23,13 +23,14 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from engine.blocks import Context
 from engine import flow
 from engine.core import Engine, home
 from engine.macros import MacroError, write_json
+from modules import _extension
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
@@ -59,6 +60,7 @@ class App:
             Route("/api/image", guard(self.image)),
             Route("/api/call", guard(self.call), methods=["POST"]),
             Route("/api/shutdown", guard(self.shutdown), methods=["POST"]),
+            WebSocketRoute("/extension", self.extension),
             Mount("/", StaticFiles(directory=WEB, html=True)),
         ])
 
@@ -72,6 +74,13 @@ class App:
                 return JSONResponse({"error": "wrong or missing token"}, 401)
             return await handler(request)
         return checked
+
+    async def extension(self, ws):
+        """Wtyczka w przeglądarce człowieka; sama pilnuje, kto dzwoni."""
+        if (ws.url.hostname or "") in ("127.0.0.1", "localhost"):
+            await _extension.LINK.serve(ws)
+        else:
+            await ws.close(1008)
 
     async def ping(self, request: Request):
         busy = any(r["status"] == "running" for r in list(self.engine.runs.values())) or bool(self.engine.live)
@@ -311,5 +320,7 @@ def serve() -> None:
     app = App(Engine(folder), token)
     sock = _listen()
     write_json(info, {"port": sock.getsockname()[1], "token": token, "pid": os.getpid()})
-    app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2))
+    _extension.LINK.secret = _extension.install(folder, sock.getsockname()[1], usual="RIGID_ENGINE_HOME" not in os.environ)
+    _extension.LINK.changed = app.engine._touch
+    app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2, ws_max_size=128 * 2**20))
     app.server.run(sockets=[sock])

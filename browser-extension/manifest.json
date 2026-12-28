@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Makra (Rigid Pipeline)",
+  "description": "Pozwala Twoim makrom wskazywać, klikać i czytać elementy stron. Łączy się tylko z silnikiem makr na tym komputerze.",
+  "version": "1.0.57295.8675",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "scripting",
+    "tabs",
+    "alarms",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Makra: nie ma połączenia z silnikiem"
+  }
+}
