@@ -39,7 +39,7 @@ MODULE.add("message", "Komunikat", "Shows a text to the user and waits until the
 MODULE.add("ask", "Zapytaj", "Pauses the macro with a question. who=user: the person answers. who=model: a note to "
            "yourself, you check something and answer. answer: text; number; yes_no gives yes or no, ready for an if block; one_of picks "
            "from options; path gives an existing file or folder; password is typed by the user only and later steps see dots: it can go only to paste or bash. "
-           "allows=true: the user's own answer also lets this run use the mouse and keyboard. remember (graph only): name of a memory variable; when it already holds a fitting answer the question is skipped, else the answer is saved there. The answer is saved as {answer} (or under save_as).",
+           "allows=true: the user's own answer also lets this run use the mouse and keyboard. remember (graph only): name of a memory variable; when it already holds a fitting answer the question is skipped, else the answer is saved there. A line from the result to a variable kept for the session does the same; remember='-' asks every time. The answer is saved as {answer} (or under save_as).",
            gives=Gives("odpowiedz", "text", "tak"), kind="ask",
            question=text("Pytanie"), answer=choice("Rodzaj odpowiedzi", ANSWERS, "text"),
            options=items("Możliwe odpowiedzi, każda w osobnym wierszu", optional=True, when={"answer": ["one_of"]}),
@@ -49,5 +49,5 @@ MODULE.add("ask", "Zapytaj", "Pauses the macro with a question. who=user: the pe
                 "Odpowiadasz w oknie makr albo wprost w powiadomieniu.\n\n"
                 "Użyj go, gdy decyzja albo wartość zależy od Ciebie i zmienia się przy każdym uruchomieniu. W grafie „tak albo nie” ma wyjścia „tak” i „nie”, "
                 "a lista ma osobne wyjście dla każdej pozycji. Hasło widać tylko jako kropki, nie zapisuje się na dysku i przyjmą je tylko klocki „Wklej tekst” "
-                "i „Komenda bash”. W grafie możesz wskazać zmienną w Pamięci, która zapamięta odpowiedź: gdy ma już wartość, makro nie pyta. Gdy zaznaczysz zgodę na mysz, makro nie zapyta o nią drugi raz.\n\n"
+                "i „Komenda bash”. W grafie wystarczy linia z „wynik” do zmiennej „do wyłączenia silnika” w Pamięci: gdy zmienna ma już wartość, makro nie pyta. Gdy zaznaczysz zgodę na mysz, makro nie zapyta o nią drugi raz.\n\n"
                 "Przykład: zapytaj „Ile rozdziałów pobrać?” z odpowiedzią „liczba” i wstaw wynik do klocka „Powtórz”.")

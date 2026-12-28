@@ -225,8 +225,11 @@ class _Fold:
                for side in ("in", "out")}
         kept = [copy.deepcopy(w) for w in x["wires"] if w["from"][0] in self.inside and w["to"][0] in self.inside]
         memory = {s["id"] for s, _ in m.walk(x["steps"]) if s["block"] == "memory"}
+        for s, _ in m.walk(self.steps):         # w środku zmienna nie jest już do wyłączenia silnika, więc sama linia by nie wystarczyła
+            if name := graph.remembers(x, s):
+                s["args"]["remember"] = name
         self.changed = list(dict.fromkeys([s["args"].get("name") for s, _ in m.walk(self.steps) if s["block"] == "change" and s["args"].get("name")]
-                                          + [s["args"]["remember"] for s, _ in m.walk(self.steps) if s["block"] == "ask" and s["args"].get("remember")]
+                                          + [name for s, _ in m.walk(self.steps) if (name := graph.remembers(x, s))]
                                           + [w["to"][1].removeprefix("var.") for w in cut["out"] if w["to"][0] in memory]))
         self.wires = kept
         self._names()

@@ -34,6 +34,7 @@ class GraphRun:
             return {}
         run = self.runs.get(x["id"]) or {}
         return {"wires": x["wires"], "memory": x["memory"], "groups": x.get("groups", []),
+                "remembers": {s["id"]: name for s, _ in m.walk(x["steps"]) if (name := graph.remembers(x, s))},
                 "ports": {s["id"]: [p.view() for p in ports(x, self.blocks[s["block"]], s)] for s, _ in m.walk(x["steps"]) if s["block"] in self.blocks},
                 "taken": run.get("taken", []), "history": run.get("history", {}), "result": run.get("result")}
 
@@ -319,7 +320,7 @@ class GraphRun:
                 raise MacroError(f"answer with one of: {', '.join(names)}")
             run["steps"][step["id"]] = {"state": "done", "output": chosen, "way": f"case.{chosen}"}
             return self._follow(x, run, step["id"], f"case.{chosen}")
-        if name := step["args"].get("remember"):
+        if name := step["args"].get("remember", "").replace(graph.ASK_AGAIN, ""):      # linia zapisze się sama
             self._store(x, run, step["id"], name, answer, "set")
         run["steps"][step["id"]] = {"state": "done", "output": answer}
         self._leave_block(x, run, step, answer)

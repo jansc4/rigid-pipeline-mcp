@@ -146,3 +146,37 @@ def test_a_folded_question_still_asks_once(engine, tmp_path):  # noqa: F811
     run = go(g)
     assert run["status"] == "done" and engine.secrets.reveal(said(run)[0]) == f"{path} {WORD}"
     assert on_disk(engine.folder, WORD) == [] and on_disk(engine.folder, path) == []
+
+
+def wired(e, tmp_path, **args):
+    (tmp_path / "sejf-jana").mkdir(exist_ok=True)
+    g = Draw(e, memory=[MEMORY[1]])
+    g.add("path", "ask", question="Gdzie?", answer="path", popup=False, **args)
+    g.add("log", "log", text="{sciezka}")
+    g.add("bank", "memory")
+    g.link("start.start -> path.enter", "path.ok -> log.enter", "path.result -> bank.var.sciezka")
+    return g, str(tmp_path / "sejf-jana")
+
+
+def test_a_line_to_a_session_variable_is_enough(engine, tmp_path):  # noqa: F811
+    g, path = wired(engine, tmp_path)
+    assert engine.view(g.x)["remembers"] == {g.ids["path"]: "sciezka"}
+    go(g, path)
+    run = go(g)
+    assert run["status"] == "done" and said(run) == [path] and on_disk(engine.folder, path) == []
+    engine.op_change("user", "g", g.ids["path"], args={"remember": "-"})        # człowiek woli pytanie za każdym razem
+    assert engine.view(g.x)["remembers"] == {} and said(go(g, path)) == [path]
+
+
+def test_a_line_to_other_variables_still_asks(engine, tmp_path):  # noqa: F811
+    g, path = wired(engine, tmp_path)
+    for other in ({"keep": True}, {"keep": False}, {"type": "file[]"}):
+        engine.op_memory("user", "g", [{**MEMORY[1], **other}])
+        go(g, path)
+        assert go(g, path)["status"] == "done"
+
+
+def test_a_folded_question_with_a_line_still_asks_once(engine, tmp_path):  # noqa: F811
+    g, path = wired(engine, tmp_path)
+    engine.op_fold("user", "g", [g.ids["path"]], name="Dane")
+    assert go(g, path)["status"] == "done" and said(go(g)) == [path]

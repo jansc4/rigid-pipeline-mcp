@@ -1197,11 +1197,11 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             mine = args["who"] == "user"
             if args["answer"] == "password" and not mine:
                 raise MacroError("a password question is only for the user; set who to user")
-            if args["remember"]:
-                if not is_graph(x):
-                    raise MacroError("remember works only in a graph")
-                graph.variable(x, args["remember"])
-                if (known := self._known_answer(run, args, options)) is not None:
+            if args["remember"] and not is_graph(x):
+                raise MacroError("remember works only in a graph")
+            if kept := graph.remembers(x, step) if is_graph(x) else None:
+                graph.variable(x, kept)
+                if (known := self._known_answer(run, kept, args, options)) is not None:
                     self._answered(x, run, step, known)
                     return None
             run["steps"][sid] = {"state": "waiting"}
@@ -1209,7 +1209,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
                           "popup": args["popup"] and mine, "allows": args["allows"] and mine}
             if buttons := ["Tak", "Nie"] if args["answer"] == "yes_no" else options:
                 run["ask"]["buttons"] = buttons
-            if args["remember"] and graph.variable(x, args["remember"])["keep"] == "session":
+            if kept and graph.variable(x, kept)["keep"] == "session":
                 run["ask"]["session"] = True
             return "waiting"
         elif kind == "note":
@@ -1224,9 +1224,9 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             return "waiting"
         return None
 
-    def _known_answer(self, run: dict, args: dict, options: list[str]) -> Any:
+    def _known_answer(self, run: dict, kept: str, args: dict, options: list[str]) -> Any:
         """Odpowiedź, która już jest w Pamięci i nadal pasuje do pytania. None: trzeba zapytać."""
-        value = run["values"].get(args["remember"])
+        value = run["values"].get(kept)
         if value in (None, "", []) or (args["answer"] == "password") != has_mark(value) or not self.secrets.knows(value):
             return None
         try:

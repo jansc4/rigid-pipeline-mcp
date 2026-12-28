@@ -193,6 +193,26 @@ def _homes(x: dict) -> list[tuple[dict, str | None]]:
     return [(s, next(iter(m.ancestors(x, s["id"])), None)) for s, _ in m.walk(x["steps"])]
 
 
+ASK_AGAIN = "-"          # w polu remember: pytaj za każdym razem, mimo linii do zmiennej
+
+
+def saved_in(x: dict, step: dict) -> list[str]:
+    """Zmienne, do których „Zapytaj” oddaje odpowiedź: z pola i z linii."""
+    chosen = step["args"].get("remember")
+    return [*([chosen] if chosen and chosen != ASK_AGAIN else []),
+            *(w["to"][1].removeprefix("var.") for w in x["wires"] if w["from"] == [step["id"], "result"] and w["to"][1].startswith("var."))]
+
+
+def remembers(x: dict, step: dict) -> str | None:
+    """Zmienna, przez którą „Zapytaj” nie pyta drugi raz: wskazana w polu albo do wyłączenia silnika na końcu linii."""
+    if step["block"] != "ask" or step["args"].get("remember") == ASK_AGAIN:
+        return None
+    if chosen := step["args"].get("remember"):
+        return chosen
+    lasting = {v["name"] for v in x["memory"] if v["keep"] == "session" and not v["type"].endswith("[]")}      # do listy zbiera się kolejne odpowiedzi
+    return next((n for n in saved_in(x, step) if n in lasting), None)
+
+
 def check_memory(variables: Any) -> list[dict]:
     out: list[dict] = []
     for v in variables or []:
@@ -237,7 +257,7 @@ def scan(x: dict, blocks: dict[str, Block]) -> dict:
         for name, f in block.fields.items():
             if f.required and step["args"].get(name) in (None, "") and (step["id"], f"field.{name}") not in wired:
                 problems.append({"step": step["id"], "field": name, "text": f"{name} is empty"})
-        if (kept := step["args"].get("remember")) and block.name == "ask" and all(v["name"] != kept for v in x["memory"]):
+        if (kept := remembers(x, step)) and all(v["name"] != kept for v in x["memory"]):
             problems.append({"step": step["id"], "field": "remember", "text": f"there is no {kept!r} in memory"})
         for name in (p.id.removeprefix("name.") for p in ports(x, block, step) if p.id.startswith("name.")):
             if (step["id"], f"name.{name}") not in wired:

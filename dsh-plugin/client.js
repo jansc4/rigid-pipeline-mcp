@@ -151,7 +151,7 @@ function createGraphEditor(React, api, kit) {
     return h('span', { className: 'val', title: text }, text);
   }
 
-  function rowsOf(step, block, ports, wired) {
+  function rowsOf(step, block, ports, wired, remembers) {
     const at = (side, id) => ports.find((p) => p.side === side && p.id === id);
     const dot = (p) => h(Dot, { sid: step.id, port: p, wired: wired.has(key(step.id, p.side, p.id)) });
     const out = (p) => h('div', { key: 'o' + p.id, className: 'rpg-row is-out' }, h('span', { className: p.id === 'error' ? 'rpw-danger' : p.type ? 'lab' : '' }, p.label), dot(p));
@@ -172,20 +172,20 @@ function createGraphEditor(React, api, kit) {
       exits: ports.filter((p) => p.side === 'out' && !p.type && !p.inner && p.id !== 'error').map(out),
       error: ports.filter((p) => p.id === 'error').map(out),
       gives: ports.filter((p) => p.side === 'out' && p.type && !p.inner).map(out),
-      takes: [...fields,
+      takes: [...fields, remembers && h('div', { key: 'remembers', className: 'rpg-row', title: `Gdy ${remembers} ma już wartość w Pamięci, makro nie pyta.` }, h('span', { className: 'lab' }, 'Pyta raz'), h('span', { className: 'val' }, remembers)),
         ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, `{${p.label}}`, has(p) ? linked : h('span', { className: 'val is-miss' }, 'brak'))),
         ...ports.filter((p) => p.side === 'in' && /^row\./.test(p.id)).map((p) => input(p, p.label, has(p) ? linked : typed((step.rows.find((r) => r.name === p.label) || {}).value))),
         ...ports.filter((p) => p.side === 'in' && /^arg\./.test(p.id)).map((p) => { const typedIn = (step.args.values || {})[p.label]; const q = face.params.find((x) => x.name === p.label); return input(p, p.label, has(p) ? linked : typed(typedIn === undefined ? q && q.value : typedIn)); })],
     };
   }
 
-  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, act }) {
+  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, remembers, act }) {
     const place = { left: x, top: y };
     const cls = [state && 'is-' + state.state, picked && 'is-sel', target && 'is-target'];
     const common = { 'data-node': step.id, tabIndex: 0, role: 'group', onFocus: (e) => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) act.current.select(step.id); } };
     if (!block) return h('div', { ...common, className: ['rpg-node', ...cls].filter(Boolean).join(' '), style: place }, h('div', { className: 'rpg-head', 'data-head': true }, h('b', null, step.block)), h('p', { className: 'rpg-note rpw-soft' }, 'Tego klocka nie ma już w modułach.'));
     const title = step.title || (block.name === 'macro' && step.face && step.face.name) || block.title;
-    const rows = rowsOf(step, block, ports, wired);
+    const rows = rowsOf(step, block, ports, wired, remembers);
     const enter = ports.find((p) => p.id === 'enter');
     const word = state && (state.state === 'running' ? state.progress || STATES.running[0] : (STATES[state.state] || [''])[0]);
     const head = h('div', { className: 'rpg-head', 'data-head': true, style: { '--tone': kit.tone(block) } }, enter && rows.dot(enter), h(BlockIcon, { block }), h('b', { title }, title),
@@ -281,9 +281,12 @@ function createGraphEditor(React, api, kit) {
   const KEEP = [['run', 'tylko w jednym uruchomieniu'], ['session', 'do wyłączenia silnika, nigdy na dysku'], ['always', 'na stałe, zapisana na dysku']];
   const lasts = (v) => (v.keep === 'session' ? 'session' : v.keep ? 'always' : 'run');
   const NEW = '+';
+  const AGAIN = '-';
   /* „Zapytaj” raz: odpowiedź idzie do zmiennej, a gdy ona już coś ma, pytania nie ma. */
   function Remember({ macro, step, field, edit }) {
-    const name = step.args.remember || '';
+    const set = step.args.remember || '';
+    const line = !set && macro.remembers[step.id];
+    const name = set === AGAIN ? '' : set || line || '';
     const kind = step.args.answer || 'text';
     const pick = async (value) => {
       if (value !== NEW) return edit('change', { step: step.id, args: { remember: value } });
@@ -293,7 +296,7 @@ function createGraphEditor(React, api, kit) {
       return false;
     };
     const v = macro.memory.find((q) => q.name === name);
-    return h('div', { className: 'rpg-field' }, h('label', null, field.label, h('select', { value: name, onChange: (e) => pick(e.target.value) }, h('option', { value: '' }, 'nie, pytaj za każdym razem'),
+    return h('div', { className: 'rpg-field' }, h('label', null, field.label, h('select', { value: set, onChange: (e) => pick(e.target.value) }, line && h('option', { value: '' }, `tak, linia prowadzi do ${line}`), h('option', { value: line || set === AGAIN ? AGAIN : '' }, 'nie, pytaj za każdym razem'),
       name && !v && h('option', { value: name }, name), macro.memory.map((q) => h('option', { key: q.name, value: q.name }, `${q.name} (${KEEP.find(([k]) => k === lasts(q))[1]})`)), h('option', { value: NEW }, 'nowa zmienna, do wyłączenia silnika'))),
     v && h('p', { className: 'rpw-soft' }, `W innych klockach wpisz {${name}}. Gdy odpowiedź okaże się zła, wyczyść ją tutaj albo w makrze klockiem „Zmień pamięć”.`), v && h(Held, { macro, name, edit }));
   }
@@ -672,7 +675,7 @@ function createGraphEditor(React, api, kit) {
     const same = (name, value) => { const text = JSON.stringify(value); if (!cache[name] || cache[name].text !== text) cache[name] = { text, value }; return cache[name].value; };
     const setOf = (id) => { const text = wiredOf(id); const name = 'w' + id; if (!cache[name] || cache[name].text !== text) cache[name] = { text, value: new Set(text ? text.split(',') : []) }; return cache[name].value; };
     const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, states[s.id] || null), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
-      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
+      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: macro.remembers[s.id], memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
     const frames = []; const nodes = [];
     each(macro.steps, (s) => { if (!hidden[s.id]) (FRAMES.includes(s.block) ? frames : nodes).push(s); });
     const shut = groups.filter((g) => g.closed); const spread = groups.filter((g) => !g.closed);

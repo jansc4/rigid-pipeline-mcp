@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from engine import macros as m
+from engine.graph import saved_in
 from engine.macros import MacroError
 from engine.secret import LOST, SHORTEST, cover, marks
 
@@ -91,7 +92,7 @@ class Session:
             out["steps"] = {sid: {k: v if k in ("state", "way") else cover(v, pairs) for k, v in s.items()} for sid, s in out["steps"].items()}
         for step, _ in m.walk(x.get("steps", [])):      # także liczby i krótkie odpowiedzi, których nie szukamy w tekstach
             sid = step["id"]
-            if step["block"] == "ask" and step["args"].get("remember") in gone:
+            if step["block"] == "ask" and "wires" in x and gone.intersection(saved_in(x, step)):
                 if "output" in out.get("steps", {}).get(sid, {}):
                     out["steps"][sid] = {**out["steps"][sid], "output": LOST}
                 if sid in out.get("outs", {}):
