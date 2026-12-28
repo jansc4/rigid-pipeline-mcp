@@ -10,32 +10,63 @@ import json
 import secrets
 import tempfile
 import threading
+from contextlib import contextmanager
 
 from jeepney import DBusAddress, HeaderFields, MessageType, new_method_call, new_method_return
 from jeepney.io.blocking import open_dbus_connection
 from jeepney.wrappers import unwrap_msg
 
 _REPLY = "rigid.Reply"
-_SCRIPT = """
+_SEE = """
+function see() {
 var list = workspace.stackingOrder || workspace.clientList();
 var pos = workspace.cursorPos, active = workspace.activeWindow || workspace.activeClient || null, under = "";
 function root(w) { while (w && w.transientFor) w = w.transientFor; return w; }
 function id(w) { return w ? String(w.internalId) : ""; }
 for (var i = list.length - 1; i >= 0 && !under; i--) {
     var w = list[i], g = w.frameGeometry;
-    if (w.minimized || w.desktopWindow || w.dock || w.notification || w.onScreenDisplay || w.skipTaskbar && !w.transientFor) continue;
+    if (w.minimized || String(w.resourceClass) === "rigid-overlay" || w.desktopWindow || w.dock || w.notification || w.onScreenDisplay || w.skipTaskbar && !w.transientFor) continue;
     if (pos.x >= g.x && pos.x < g.x + g.width && pos.y >= g.y && pos.y < g.y + g.height) under = id(root(w));
 }
-callDBus("%s", "/", "%s", "say", JSON.stringify({x: pos.x, y: pos.y, under: under, active: id(root(active)), focus: id(active)}));
+return {x: pos.x, y: pos.y, under: under, active: id(root(active)), focus: id(active)};
+}
+function say(what) { callDBus("%s", "/", "%s", "say", JSON.stringify(what)); }
+"""
+_ONCE = _SEE + "say(see());"
+_WATCH = _SEE + """
+var still = new QTimer(), resting = false;
+still.singleShot = true;
+still.interval = 200;
+still.timeout.connect(function () { resting = true; say(see()); });
+workspace.cursorPosChanged.connect(function () { if (resting) say(null); resting = false; still.start(); });
+still.start();
 """
 _lock = threading.Lock()
 
 
 def look() -> dict:
     """{x, y, under, active, focus}: under i active to id okien głównych, focus to dokładnie to, co ma klawiaturę."""
+    with _lock, _running(_ONCE) as hear:
+        return hear(3)
+
+
+def watch(tell, going) -> None:
+    """Dopóki going(), woła tell z tym co look(), gdy mysz stanie, i tell(None), gdy znowu ruszy."""
+    with _running(_WATCH) as hear:
+        while going():
+            try:
+                said = hear(0.5)
+            except TimeoutError:
+                continue
+            tell(said)
+
+
+@contextmanager
+def _running(text: str):
+    """Skrypt działa w KWin do końca bloku; daje funkcję, która czeka na jego następne słowo."""
     name = f"rigid-{secrets.token_hex(4)}"
-    with _lock, open_dbus_connection(bus="SESSION") as bus, tempfile.NamedTemporaryFile("w", suffix=".js") as script:
-        script.write(_SCRIPT % (bus.unique_name, _REPLY))
+    with open_dbus_connection(bus="SESSION") as bus, tempfile.NamedTemporaryFile("w", suffix=".js") as script:
+        script.write(text % (bus.unique_name, _REPLY))
         script.flush()
 
         def call(path: str, interface: str, method: str, signature: str = "", body: tuple = ()):
@@ -44,7 +75,7 @@ def look() -> dict:
 
         number = call("/Scripting", "org.kde.kwin.Scripting", "loadScript", "ss", (script.name, name))[0]
         try:
-            with bus.filter(_Say(), bufsize=1) as said:
+            with bus.filter(_Say(), bufsize=16) as said:
                 for path in (f"/Scripting/Script{number}", f"/{number}"):       # Plasma 6, Plasma 5
                     try:
                         call(path, "org.kde.kwin.Script", "run")
@@ -53,9 +84,12 @@ def look() -> dict:
                         failed = problem
                 else:
                     raise ValueError(f"KWin did not run the script: {failed}")
-                message = bus.recv_until_filtered(said, timeout=3)
-                bus.send(new_method_return(message))
-                return json.loads(message.body[0])
+
+                def hear(seconds: float):
+                    message = bus.recv_until_filtered(said, timeout=seconds)
+                    bus.send(new_method_return(message))
+                    return json.loads(message.body[0])
+                yield hear
         finally:
             call("/Scripting", "org.kde.kwin.Scripting", "unloadScript", "s", (name,))
 

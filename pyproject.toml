@@ -19,6 +19,8 @@ dependencies = [
     "send2trash>=2.2.0",
     "psutil>=7.2.2",
     "websockets>=15.0",
+    "python-xlib>=0.33",
+    "pillow>=13.0.0",
 ]
 
 [tool.pytest.ini_options]

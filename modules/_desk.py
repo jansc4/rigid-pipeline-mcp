@@ -236,6 +236,17 @@ def anchor_file(home: str, name: str) -> Path:
     return path
 
 
+def element_at(boxes: list[list[int]], x: float, y: float) -> list[int] | None:
+    """Najmniejszy element pod tym punktem."""
+    hit = [b for b in reversed(boxes) if b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]]
+    return min(hit, key=lambda b: b[2] * b[3]) if hit else None
+
+
+def nothing_at(x: int, y: int) -> list[int]:
+    """Kawałek obrazu wokół punktu, w którym nie widać osobnego elementu."""
+    return [max(0, x - 20), max(0, y - 14), 40, 28]
+
+
 def pin(home: str, given, last: str | None) -> dict:
     """Wskazanie -> kotwica. Numer elementu albo {x, y} z obrazu dla modelu, {shot, x, y} z okna."""
     if isinstance(given, dict) and "place" in given:
@@ -263,8 +274,7 @@ def pin(home: str, given, last: str | None) -> dict:
         px, py = round(float(given["x"]) * scale), round(float(given["y"]) * scale)
         if not (0 <= px < image.shape[1] and 0 <= py < image.shape[0]):
             raise ValueError("this point is outside the picture")
-        hit = [b for b in reversed(info["elements"]) if b[0] <= px < b[0] + b[2] and b[1] <= py < b[1] + b[3]]
-        box = min(hit, key=lambda b: b[2] * b[3]) if hit else [max(0, px - 20), max(0, py - 14), 40, 28]
+        box = element_at(info["elements"], px, py) or nothing_at(px, py)
     else:
         if not 1 <= number <= len(info["elements"]):
             raise ValueError(f"no element {number}; the last picture has {len(info['elements'])}")
