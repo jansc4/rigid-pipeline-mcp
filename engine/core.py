@@ -27,6 +27,7 @@ from engine.inner import InnerRuns
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
+from engine.starts import Starts
 
 LOG_LINES = 200
 UNDO_STEPS = 50
@@ -64,6 +65,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         self.granted: dict[tuple[str, str], float] = {}     # (makro, klucz) -> do kiedy ważna zgoda dla macro_do
         self.last_shot: str | None = None           # obraz, który ostatnio dostał model: jego numery elementów
         self._load()
+        self.starts = Starts(self)      # co uruchamia makra spoza okna; pracuje dopiero po starts.begin()
 
     # --- dysk -------------------------------------------------------------
 
@@ -268,7 +270,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         run = self.runs.get(macro["id"])
         if not run:
             return None
-        view = {k: run.get(k) for k in ("status", "at", "ask", "error", "started", "updated", "shot")}
+        view = {k: run.get(k) for k in ("status", "at", "ask", "error", "started", "updated", "shot", "event")}
         view["log"] = [{**line, "text": _short(line["text"])} for line in run["log"]]
         view["values"] = {k: _short(v) for k, v in run["values"].items()}
         view["steps"] = {sid: {k: (_short(v) if k == "output" else v) for k, v in s.items()}
@@ -289,13 +291,17 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
     def view(self, macro: dict) -> dict:
         return {**{k: macro.get(k) for k in ("id", "name", "desc", "params", "steps", "changes", "updated")},
                 "can_undo": bool(self.undo.get(macro["id"])) and not self._running(macro),
-                **self._graph_view(macro), "run": self._run_view(macro), "live": self.live.view() if self.live and self.live.macro == macro["id"] else None, "request": self.requests.get(macro["id"]),
+                **self._graph_view(macro), "run": self._run_view(macro), "live": self.live.view() if self.live and self.live.macro == macro["id"] else None, "request": self.requests.get(macro["id"]), "start": self._start_view(macro),
                 **self._flow_view(macro)}
+
+    def _start_view(self, macro: dict) -> dict | None:
+        view = self.starts.view(macro)
+        return view and {**view, "problem": view["problem"] or self.starts.key_problem(macro)}
 
     def brief(self, macro: dict) -> dict:
         run = self.runs.get(macro["id"])
         return {"id": macro["id"], "name": macro["name"], "desc": macro["desc"], "params": macro["params"], "graph": is_graph(macro),
-                "count": sum(1 for _ in m.walk(macro["steps"])), "status": run["status"] if run else None}
+                "count": sum(1 for _ in m.walk(macro["steps"])), "status": run["status"] if run else None, "start": self.starts.brief(macro, run)}
 
     def text(self, macro: dict) -> dict:
         """Zwięzły widok dla modelu."""
@@ -306,6 +312,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                "steps": m.outline(macro, run["steps"] if run else None)}
         if problems := flow.scan(macro, self.blocks)["problems"]:
             out["problems"] = [f"step {m.number_of(macro, p['step'])}, {p['field']}: {p['text']}" for p in problems[:10]]
+        if self.starts.step(macro) and not self.starts.is_on(macro):
+            out["start"] = "the start block is off until the user turns it on in the macro window"
         if macro["id"] in self.requests:
             out["next"] = ("The user has not answered yet in the macro window. Check again with macro_show and wait_seconds=60, "
                            "then repeat your last macro_do.")
@@ -444,6 +452,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
         for store in (self.macros, self.runs, self.undo, self.user_edits, self.model_saw):
             store.pop(x["id"], None)
+        self.starts.forget(x["id"])
         if self.approved.pop(x["id"], None):
             m.write_json(self.folder / "approved.json", self.approved)
         self._touch()
@@ -455,6 +464,12 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         new = m.new_step(self.blocks, self._pinned(step), is_graph(x))
         self._check_circle(x, [new])
         steps, i, parent = self._place(x, after, before, inside, branch)
+        if new["block"] == "start":
+            if self.starts.step(x):
+                raise MacroError("this macro already has a start block; change that one")
+            if inside not in (None, "") or parent:
+                raise MacroError("the start block stays outside of loops")
+            i = i if is_graph(x) else 0
         self._name(x, new, step)
         if by == "model" and x.get("touched"):
             new["mark"] = {"kind": "added"}
@@ -657,16 +672,25 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
 
     # --- operacje: uruchamianie -------------------------------------------
 
-    def op_run(self, by: str, macro: str, params: dict | None = None) -> dict:
+    def op_start(self, by: str, macro: str, on: bool = True) -> dict:
+        """Włącza i wyłącza klocek „Start”. Tylko człowiek decyduje, czy makro może ruszać samo."""
+        x = self._macro(macro)
+        if by != "user":
+            raise MacroError("only the user can turn the start block on or off, in the macro window")
+        self.starts.switch(x, on)
+        return x
+
+    def op_run(self, by: str, macro: str, params: dict | None = None, event: dict | None = None) -> dict:
+        """event: co uruchomiło makro spoza okna, {how: key | terminal | file, paths}."""
         x = self._macro(macro)
         if self._running(x):
             raise MacroError("this macro is already working")
-        run = self._new_run(x, params)
+        run = self._new_run(x, params, event)
         self.runs[x["id"]] = run
         self._launch(x, run)
         return x
 
-    def _new_run(self, x: dict, params: dict | None) -> dict:
+    def _new_run(self, x: dict, params: dict | None, event: dict | None = None) -> dict:
         if not x["steps"]:
             raise MacroError("this macro has no steps yet")
         values = {p["name"]: p["value"] for p in x["params"]}
@@ -678,6 +702,10 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
                "values": {**self._memory_at_start(x), **values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [], "shared": {},
                "memory": {}, "below": {}, "started": time.time()}
+        if event:
+            run["event"] = {"how": str(event.get("how")), "paths": [str(p) for p in event.get("paths") or []]}
+            if self.starts.is_on(x) and self.starts.settings(x)["hands"]:
+                run["consents"] += ["screen", "browser"]
         if is_graph(x):
             self._begin(x, run)
         return run
@@ -793,10 +821,13 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         self._touch()
         return x
 
-    def op_reset(self, by: str, macro: str) -> dict:
+    def op_reset(self, by: str, macro: str, skip_file: bool = False) -> dict:
+        """Makro uruchomione przez plik wraca do niego od początku, chyba że skip_file."""
         x = self._macro(macro)
         if self._running(x):
             raise MacroError("the macro is working; stop it first")
+        if (run := self._paused(x)) and not skip_file:
+            self.starts.again(x, run)
         self.runs.pop(x["id"], None)
         (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
         self._touch()
@@ -1089,6 +1120,13 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
         """Klocki, które zmieniają kolejność. Zwraca 'waiting', gdy trzeba czekać na odpowiedź, a 'inside', gdy praca toczy się w środku klocka."""
         kind, sid = step["block"], step["id"]
         args = self._inputs(x, run, step)
+        if kind == "start":
+            output = self.starts.values(args, run.get("event"))
+            run["steps"][sid] = {"state": "done", "output": output}
+            if step.get("save_as"):
+                run["values"][step["save_as"]] = output
+            self._advance(x, run)
+            return None
         if is_graph(x) and kind not in ("ask", "note", "message"):
             return self._graph_logic(x, run, step, args)
         if kind in ("repeat", "each"):
@@ -1171,6 +1209,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             self._finish(run, status, error)
             if status == "waiting":
                 self._pop_up(run)
+            self.starts.finished(run)
 
     def _pop_up(self, run: dict) -> None:
         """Pytanie także na pulpicie, bo okno makr bywa zasłonięte. Odpowiada się tam albo w oknie."""

@@ -86,7 +86,7 @@ def test_every_installed_block_has_a_way_in_and_out(engine):
     for block in engine.blocks.values():
         step = {"id": "s", "block": block.name, "args": {}}
         found = {(p.side, p.id) for p in ports({"params": [], "memory": [], "wires": [], "steps": [step]}, block, step)}
-        assert (("in", "enter") in found) == (not block.pure and block.name not in ("input", "memory")), block.name
+        assert (("in", "enter") in found) == (not block.pure and block.name not in ("input", "memory", "start")), block.name
         assert len(found) == len(ports({"params": [], "memory": [], "wires": [], "steps": [step]}, block, step)), block.name
 
 

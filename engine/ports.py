@@ -82,7 +82,7 @@ def holes(x: dict, block: Block, step: dict) -> list[str]:
 def exits(block: Block, step: dict) -> list[Port]:
     """Którędy makro może wyjść z klocka; nazwa wyjścia to zwykle jego wynik."""
     rows = [Port(f"case.{r['name']}", "out", "", r["name"]) for r in step.get("rows", [])]
-    if block.pure or block.name in ("memory", "result"):
+    if block.pure or block.name in ("memory", "result", "start"):
         return []
     if block.own_rows == "cases":
         return rows + [Port(name, "out", "", label) for name, label in block.exits.items()]
@@ -107,7 +107,7 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
     if block.name == "memory":
         shown = args.get("show") or [v["name"] for v in x["memory"]]
         return [Port(f"var.{v['name']}", side, v["type"], v["name"]) for v in x["memory"] if v["name"] in shown for side in ("in", "out")]
-    if not block.pure and block.name != "input":
+    if not block.pure and block.name not in ("input", "start"):
         out.append(Port("enter", "in"))
     out += exits(block, step)
     if block.name == "input":
@@ -117,7 +117,7 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
         if block.name == "each":
             out.append(Port("item", "out", item_type(x, step), inner=True))
     for name, f in block.fields.items():
-        if f.type not in SETTINGS and not f.advanced:
+        if f.type not in SETTINGS and not f.advanced and block.name != "start":       # „Start” musi znać ustawienia, zanim makro ruszy
             out.append(Port(f"field.{name}", "in", f.takes or FROM_FIELD.get(f.type, "text"), f.label))
     out += [Port(f"name.{n}", "in", "any", n) for n in holes(x, block, step)]
     if block.own_rows == "values":
