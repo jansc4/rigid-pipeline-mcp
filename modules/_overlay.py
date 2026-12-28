@@ -132,7 +132,9 @@ class _Screen:
         self.lock = threading.RLock()
 
     def _window(self):
-        return self.root.create_window(0, 0, 1, 1, 0, self.display.screen().root_depth, override_redirect=True)
+        window = self.root.create_window(0, 0, 1, 1, 0, self.display.screen().root_depth, override_redirect=True)
+        window.set_wm_class("rigid-overlay", "rigid-overlay")       # po tym _kwin.py wie, że to nie okno programu
+        return window
 
     def frame(self, box: list[int], found: bool, at: list[float], size: list[int]) -> None:
         with self.lock:

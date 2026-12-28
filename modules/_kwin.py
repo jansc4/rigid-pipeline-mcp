@@ -25,7 +25,7 @@ function root(w) { while (w && w.transientFor) w = w.transientFor; return w; }
 function id(w) { return w ? String(w.internalId) : ""; }
 for (var i = list.length - 1; i >= 0 && !under; i--) {
     var w = list[i], g = w.frameGeometry;
-    if (w.minimized || w.desktopWindow || w.dock || w.notification || w.onScreenDisplay || w.skipTaskbar && !w.transientFor) continue;
+    if (w.minimized || String(w.resourceClass) === "rigid-overlay" || w.desktopWindow || w.dock || w.notification || w.onScreenDisplay || w.skipTaskbar && !w.transientFor) continue;
     if (pos.x >= g.x && pos.x < g.x + g.width && pos.y >= g.y && pos.y < g.y + g.height) under = id(root(w));
 }
 return {x: pos.x, y: pos.y, under: under, active: id(root(active)), focus: id(active)};
