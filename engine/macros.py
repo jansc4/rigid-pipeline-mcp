@@ -454,8 +454,14 @@ def check_place(block: Block, raw: dict) -> dict:
         names = [str(r["name"] if isinstance(r, dict) else r).strip() for r in raw["rows"]]
         if "" in names or len(set(names)) < len(names):
             raise MacroError("every row needs its own name")
-        out["rows"] = [{"name": n, **({"value": r["value"]} if isinstance(r, dict) and r.get("value") not in (None, "") else {})}
+        more = {"questions": ("answer", "remember"), "changes": ("how",)}.get(block.own_rows, ())
+        out["rows"] = [{"name": n, **({k: r[k] for k in ("value", *more) if r.get(k) not in (None, "")} if isinstance(r, dict) else {})}
                        for n, r in zip(names, raw["rows"])]
+        for r in out["rows"]:
+            if r.get("answer", "text") not in ("text", "number", "yes_no", "path", "password"):
+                raise MacroError(f"answer of {r['name']} must be text, number, yes_no, path or password")
+            if r.get("how", "set") not in ("set", "add", "append", "clear"):
+                raise MacroError(f"how of {r['name']} must be set, add, append or clear")
     return out
 
 

@@ -305,7 +305,7 @@ function createMacroWindow(React, api) {
     [/^an order line and a data line.*/, () => 'Gruba linia kolejności i cienka linia danych nie łączą się ze sobą.'],
     [/^a block can't be joined with itself/, () => 'Klocek nie może łączyć się sam ze sobą.'],
     [/^an order line can't cross.*/, () => 'Linia kolejności nie przechodzi przez brzeg ramki. Użyj kropek na jej krawędzi.'],
-    [/^this would run in circles.*/, () => 'To zrobiłoby pętlę bez końca. Do powtarzania służy ramka „Powtórz” albo „Dla każdego”.'],
+    [/^this would run in circles.*/, () => 'To zrobiłoby pętlę bez końca. Do powtarzania służy ramka „Powtórz” albo „Dla każdego”. Wolno wrócić do klocka „Zapytaj”, bo on czeka na Ciebie.'],
     [/^a value leaves a loop.*/, () => 'Wartość z wnętrza pętli wychodzi na zewnątrz przez Pamięć, bo w każdym obrocie jest inna.'],
     [/^these calculations would need.*/, () => 'Te obliczenia czekałyby na siebie nawzajem.'],
     [/^a calculation has no moment.*/, () => 'Obliczenie nie ma własnej chwili w makrze, więc zapisz je klockiem „Zmień pamięć”.'],
@@ -314,10 +314,14 @@ function createMacroWindow(React, api) {
     [/^one of the parallel ways can't end the round.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć obrotu. Poprowadź linię z „wszystkie gotowe”.'],
     [/^one of the parallel ways can't end the macro.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć makra. Wstaw „Wynik” za „wszystkie gotowe”.'],
     [/^a graph needs exactly one input.*/, () => 'Graf musi mieć dokładnie jeden klocek „Wejście”.'],
+    [/^\{(.+?)\} is not in memory and has no line; did you mean \{(.+?)\}.*/, (a, b) => `{${a}} nie ma w Pamięci. Czy chodziło o {${b}}?`],
     [/^\{(.+?)\} is not in memory and has no line/, (a) => `{${a}} nie ma w Pamięci ani wśród parametrów i nie prowadzi do niego linia.`],
     [/^(\w+(?:, \w+)*) is empty$/, () => 'Wymagane pole jest puste. Wpisz wartość albo podłącz linię.'],
     [/^(\w+) in memory is still empty/, (a) => `Zmienna ${a} w Pamięci jest jeszcze pusta.`],
     [/^step (\d+) \((\w+)\) has not given its result yet/, (a) => `Klocek ${a} jeszcze nie pracował, więc nie ma jego wyniku.`],
+    [/^two questions save their answers in (.+?), so.*/, (a) => `Dwa pytania zapisują odpowiedź w zmiennej ${a}, więc druga zastąpi pierwszą. Daj każdej własną zmienną: upuść linię na „nowa zmienna” w Pamięci.`],
+    [/^the exit code is always 0 here.*/, () => 'Tutaj kod wyjścia to zawsze 0, bo inny kod wychodzi z komendy przez „błąd”. Poprowadź do tego klocka linię z „błąd”.'],
+    [/^no answer yet: .*/, () => 'Odpowiedz na wszystkie pytania.'],
     [/^there is no '(.+?)' in memory.*/, (a) => `W Pamięci nie ma zmiennej „${a}”.`],
     [/^(.+?) must be one of (.*); got (.*)/s, (a, b) => `${a}: wybierz jedno z: ${b}.`],
     [/^every row needs its own name/, () => 'Każdy wiersz musi mieć własną nazwę.'],
@@ -1076,6 +1080,22 @@ function createMacroWindow(React, api) {
       h('span', { className: 'rpw-soft' }, 'W terminalu: ', h('code', null, command)));
   }
 
+  /* Kilka pytań z jednego klocka „Zapytaj”: jedno okienko, jedna odpowiedź. */
+  function Form({ ask, reply }) {
+    const [said, setSaid] = useState(() => Object.fromEntries(ask.fields.map((f) => [f.id, show(f.was)])));
+    const [picking, setPicking] = useState('');
+    const set = (id, v) => setSaid((old) => ({ ...old, [id]: v }));
+    const ready = ask.fields.every((f) => (f.answer === 'password' ? said[f.id] : said[f.id].trim()));
+    return h('form', { style: { display: 'flex', flexDirection: 'column', gap: 8 }, onSubmit: (e) => { e.preventDefault(); if (ready) reply(said); } },
+      ask.fields.map((f, i) => h('div', { key: f.id, style: { display: 'flex', flexDirection: 'column', gap: 4 } }, h('label', null, f.question, f.buttons
+        ? h('select', { value: said[f.id], onChange: (e) => set(f.id, e.target.value) }, h('option', { value: '' }, 'wybierz'), f.buttons.map((b) => h('option', { key: b, value: b }, b)))
+        : h('input', { autoFocus: i === 0, type: f.answer === 'password' ? 'password' : 'text', autoComplete: f.answer === 'password' ? 'new-password' : 'off', inputMode: f.answer === 'number' ? 'decimal' : undefined, placeholder: { number: 'Liczba', path: 'Pełna ścieżka, np. /home/…' }[f.answer], value: said[f.id], onChange: (e) => set(f.id, e.target.value) })),
+      f.answer === 'path' && h('div', { className: 'rpw-row' }, h(Btn, { onClick: () => setPicking(picking === f.id ? '' : f.id), 'aria-expanded': picking === f.id }, 'Wybierz…')),
+      picking === f.id && h(FolderPicker, { files: true, many: true, start: said[f.id], onPick: (v) => set(f.id, v), onClose: () => setPicking('') }))),
+      ask.fields.some((f) => f.answer === 'password') && h('span', { className: 'rpw-soft' }, `Hasło zostaje tylko w pamięci do ${ask.fields.filter((f) => f.answer === 'password').every((f) => f.session) ? 'wyłączenia silnika' : 'końca tego uruchomienia'}. Nie trafia na dysk, do schowka ani do modelu.`),
+      h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: !ready }, 'Odpowiedz')));
+  }
+
   function RunBar({ macro, edit: change, blocks, numbers, onStep }) {
     const run = macro.run;
     // gdy makro stoi w środku klocka „Makro”, poprawka kroku dotyczy tamtego makra
@@ -1087,7 +1107,7 @@ function createMacroWindow(React, api) {
     const [picking, setPicking] = useState(false);
     const [start, setStart] = useState('');
     const [big, setBig] = useState(true);           // obraz do wskazania od razu na całe okno
-    useEffect(() => { setAnswer(''); setStart(''); setBig(true); setPicking(false); }, [question && question.step, question && question.shot, status]);
+    useEffect(() => { setAnswer((question && show(question.was)) || ''); setStart(''); setBig(true); setPicking(false); }, [question && question.step, question && question.shot, status]);
     const earlier = (run && run.at && !macro.wires && siblingsBefore(macro.steps, run.at)) || [];
     const from = start ? { start } : {};
     const nameOfStep = (s) => { const b = blocks.find((x) => x.name === s.block); return `${numbers[s.id]}. ${s.title || (b ? b.title : s.block)}`; };
@@ -1099,7 +1119,7 @@ function createMacroWindow(React, api) {
       running: `Działa: krok ${(run && run.step) || '…'}. Esc zatrzymuje makro.`,
       failed: `Zatrzymane na kroku ${run && run.step}. ${run && polish(run.error || '')} Popraw go i wznów, wcześniejsze kroki się nie powtórzą.`,
       stopped: `Wstrzymane. Wznowienie ruszy od ${at}.`,
-      waiting: question && question.windows && question.none ? `Nie ma okna „${question.window}”. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.windows ? `Do „${question.window}” pasuje kilka okien. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + question.question,
+      waiting: question && question.windows && question.none ? `Nie ma okna „${question.window}”. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.windows ? `Do „${question.window}” pasuje kilka okien. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + (question.fields ? 'Makro ma do Ciebie pytania.' : question.question),
       done: 'Skończone.',
     }[status];
     const spot = status === 'waiting' && question.spot;
@@ -1122,8 +1142,10 @@ function createMacroWindow(React, api) {
       status === 'waiting' && question.plan && question.plan.length > 0 && h(Plan, { plan: question.plan }),
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
         h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj')),
+      status === 'waiting' && question.after && h('span', { className: 'rpw-alert' }, `Poprzednio: ${question.after}`),
+      status === 'waiting' && question.fields && h(Form, { key: question.step + run.started + (question.after || ''), ask: question, reply }),
       status === 'waiting' && question.buttons && h('div', { className: 'rpw-row' }, question.buttons.map((b, i) => h(Btn, { key: b, main: i === 0, onClick: () => reply(b) }, b))),
-      status === 'waiting' && !question.consent && !spot && !many && !question.buttons && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (question.answer === 'password' ? answer : answer.trim()) reply(answer); } },
+      status === 'waiting' && !question.consent && !spot && !many && !question.buttons && !question.fields && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (question.answer === 'password' ? answer : answer.trim()) reply(answer); } },
         h('input', { className: 'rpw-grow', 'aria-label': 'Odpowiedź', type: question.answer === 'password' ? 'password' : 'text', autoComplete: question.answer === 'password' ? 'new-password' : 'off',
           placeholder: { number: 'Liczba', path: 'Pełna ścieżka, np. /home/…', password: 'Hasło' }[question.answer] || 'Odpowiedź', inputMode: question.answer === 'number' ? 'decimal' : undefined, value: answer, onChange: (e) => setAnswer(e.target.value), style: { minWidth: 140 } }),
         question.answer === 'path' && h(Btn, { onClick: () => setPicking(!picking), 'aria-expanded': picking }, 'Wybierz…'),

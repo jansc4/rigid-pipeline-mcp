@@ -226,10 +226,12 @@ class _Fold:
         kept = [copy.deepcopy(w) for w in x["wires"] if w["from"][0] in self.inside and w["to"][0] in self.inside]
         memory = {s["id"] for s, _ in m.walk(x["steps"]) if s["block"] == "memory"}
         for s, _ in m.walk(self.steps):         # w środku zmienna nie jest już do wyłączenia silnika, więc sama linia by nie wystarczyła
-            if name := graph.remembers(x, s):
-                s["args"]["remember"] = name
+            for dot in graph.dots(s):
+                if name := graph.remembers(x, s, dot):
+                    (s["args"] if dot == "result" else next(r for r in s["rows"] if dot == f"result.{r['name']}"))["remember"] = name
         self.changed = list(dict.fromkeys([s["args"].get("name") for s, _ in m.walk(self.steps) if s["block"] == "change" and s["args"].get("name")]
-                                          + [name for s, _ in m.walk(self.steps) if (name := graph.remembers(x, s))]
+                                          + [r["name"] for s, _ in m.walk(self.steps) if s["block"] == "change" for r in s.get("rows", [])]
+                                          + [name for s, _ in m.walk(self.steps) for dot in graph.dots(s) if (name := graph.remembers(x, s, dot))]
                                           + [w["to"][1].removeprefix("var.") for w in cut["out"] if w["to"][0] in memory]))
         self.wires = kept
         self._names()
@@ -248,7 +250,7 @@ class _Fold:
                 continue
             same = next((r for r in rows if r["from"] == w["from"]), None)
             if same is None:
-                same = {"name": self._free(_plain_name(graph.port(x, self.e.blocks, w["from"], "out").label), {r["name"] for r in rows} | set(self.changed) | {WAY}), "from": w["from"]}
+                same = {"name": self._free(graph.plain_name(graph.port(x, self.e.blocks, w["from"], "out").label), {r["name"] for r in rows} | set(self.changed) | {WAY}), "from": w["from"]}
                 rows.append(same)
             outward.append((same["name"], w))
         return self._inner(ends, rows), self._outer(cut, ends, outward, entry)
@@ -293,7 +295,7 @@ class _Fold:
             return self.wire([self.start["id"], f"param.{name}"], w["to"], w["type"])
         param = next((p for p, end in self.lines.items() if end == w["from"]), None)
         if param is None:
-            param = self._param(_plain_name(graph.port(self.x, self.e.blocks, w["from"], "out").label), w["type"])
+            param = self._param(graph.plain_name(graph.port(self.x, self.e.blocks, w["from"], "out").label), w["type"])
             self.lines[param] = w["from"]
         self.wire([self.start["id"], f"param.{param}"], w["to"], w["type"])
 
@@ -419,7 +421,7 @@ class _Fold:
 
 def _blank(block) -> dict:
     return {"id": "new", "block": block.name, "args": {}, **({"steps": []} if block.name in FRAMES else {}),
-            **({"rows": [{"name": "1"}]} if block.own_rows else {})}
+            **({"rows": [{"name": "1"}]} if block.own_rows in ("cases", "values") else {})}
 
 
 def _group(x: dict, gid: str) -> dict:
@@ -436,11 +438,6 @@ def _fresh(step: dict, ids: dict[str, str], dx: float, dy: float) -> dict:
     if "steps" in step:
         new["steps"] = [_fresh(s, ids, dx, dy) for s in step["steps"]]
     return new
-
-
-def _plain_name(label: str) -> str:
-    name = "_".join(m.re.findall(r"\w+", label)).strip("_") or "wartosc"
-    return f"w_{name}" if not m.NAME.fullmatch(name) or name in ("i", "item") else name
 
 
 def _own_loop(step: dict, name: str) -> bool:

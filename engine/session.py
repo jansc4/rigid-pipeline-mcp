@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from engine import macros as m
-from engine.graph import saved_in
+from engine.graph import dots, saved_in
 from engine.macros import MacroError
 from engine.secret import LOST, SHORTEST, cover, marks
 
@@ -92,13 +92,15 @@ class Session:
             out["steps"] = {sid: {k: v if k in ("state", "way") else cover(v, pairs) for k, v in s.items()} for sid, s in out["steps"].items()}
         for step, _ in m.walk(x.get("steps", [])):      # także liczby i krótkie odpowiedzi, których nie szukamy w tekstach
             sid = step["id"]
-            if step["block"] == "ask" and "wires" in x and gone.intersection(saved_in(x, step)):
+            if step["block"] == "ask" and "wires" in x and any(gone.intersection(saved_in(x, step, dot)) for dot in dots(step)):
                 if "output" in out.get("steps", {}).get(sid, {}):
                     out["steps"][sid] = {**out["steps"][sid], "output": LOST}
                 if sid in out.get("outs", {}):
                     out["outs"] = {**out["outs"], sid: {k: LOST for k in out["outs"][sid]}}
         if out.get("ask"):
-            out["ask"] = {**out["ask"], "question": cover(out["ask"].get("question"), pairs)}
+            out["ask"] = {k: cover(v, pairs) if k in ("question", "after", "was", "known") else v for k, v in out["ask"].items()}
+            if "fields" in out["ask"]:
+                out["ask"]["fields"] = [{k: cover(v, pairs) if k in ("question", "was") else v for k, v in f.items()} for f in out["ask"]["fields"]]
         return out
 
     # --- wymiana silnika na nowszy --------------------------------------------

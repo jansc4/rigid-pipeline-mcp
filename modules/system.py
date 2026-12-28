@@ -24,7 +24,7 @@ from pathlib import Path
 
 import psutil
 
-from engine.blocks import Gives, Module, bash_command, flag, folder, long_text, number, text
+from engine.blocks import Failed, Gives, Module, bash_command, flag, folder, long_text, number, text
 from engine.secret import has_mark, plain
 
 MODULE = Module("system", "System")
@@ -191,7 +191,7 @@ def _programs() -> dict[str, int]:
               "the exact command once, and again after any change to it. No sudo, no questions, no heredocs with {name}. "
               "It waits until the command ends and at the timeout kills it with everything it started; shell aliases don't work. To open an app use start_program. "
               "Prefer the file and database blocks when they can do it.",
-              help="Uruchamia komendę bash i daje to, co wypisała, błędy oraz kod. Kod inny niż 0 to błąd klocka.\n\n"
+              help="Uruchamia komendę bash i daje to, co wypisała, błędy oraz kod. Kod inny niż 0 to błąd klocka: za „dalej” kod to zawsze 0, a inne kody sprawdzisz za kropką „błąd”, np. klockiem „Wybierz drogę”.\n\n"
                    "O zgodę na daną komendę pyta raz. Wartości wstawiaj jako {nazwa}, bez własnych cudzysłowów, a długi tekst "
                    "podaj na wejście. Bez sudo. "
                    "Czeka, aż komenda się skończy, a po limicie czasu zamyka ją razem ze wszystkim, co uruchomiła. Aliasy i funkcje z ~/.bash_aliases tu nie działają. "
@@ -224,7 +224,7 @@ def bash(ctx, command, folder, timeout, input):
     ctx.show("\n".join(t for t in (output, errors and f"--- błędy ---\n{errors}", f"kod wyjścia: {code}") if t))
     if code:
         told = _ends(errors.strip() or output.strip(), 1500)
-        raise ValueError(f"exit code {code}: {told or 'the command wrote nothing'}")
+        raise Failed(f"exit code {code}: {told or 'the command wrote nothing'}", {"output": output, "errors": errors, "code": code})
     if len(output) > 600:
         ctx.tell(_ends(output, 1500))
     return {"output": output, "errors": errors, "code": code}

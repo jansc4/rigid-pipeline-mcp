@@ -113,7 +113,7 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
     args, out = step["args"], []
     if block.name == "memory":
         shown = args.get("show") or [v["name"] for v in x["memory"]]
-        return [Port(f"var.{v['name']}", side, v["type"], v["name"]) for v in x["memory"] if v["name"] in shown for side in ("in", "out")]
+        return [Port(f"var.{v['name']}", side, v["type"], v["name"]) for v in x["memory"] if v["name"] in shown for side in ("in", "out")] + [Port("var.+", "in", "any", "nowa zmienna")]
     if not block.pure and block.name not in ("input", "start"):
         out.append(Port("enter", "in"))
     out += exits(block, step)
@@ -127,7 +127,7 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
         if f.type not in SETTINGS and not f.advanced and not f.graph_only and block.name != "start":       # „Start” musi znać ustawienia, zanim makro ruszy
             out.append(Port(f"field.{name}", "in", f.takes or FROM_FIELD.get(f.type, "text"), f.label))
     out += [Port(f"name.{n}", "in", "any", n) for n in holes(x, block, step)]
-    if block.own_rows == "values":
+    if block.own_rows in ("values", "changes"):
         out += [Port(f"row.{r['name']}", "in", "any", r["name"]) for r in step.get("rows", [])]
     if block.name == "macro":
         face = step.get("face") or {"params": [], "results": []}
@@ -138,6 +138,8 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
     if block.gives:
         out.append(Port("result", "out", known_type(block.result_kind(args)), "komunikat" if block.name == "on_error" else "całość" if any(name == "wynik" for name, _ in block.outputs.values()) else "wynik"))
         out += [Port(f"result.{k}", "out", known_type(kind), label) for k, (label, kind) in block.outputs.items()]
+    if block.own_rows == "questions":
+        out += [Port(f"result.{r['name']}", "out", {"number": "number", "path": "file"}.get(r.get("answer"), "text"), r["name"]) for r in step.get("rows", [])]
     return out
 
 

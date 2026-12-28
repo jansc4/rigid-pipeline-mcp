@@ -29,14 +29,15 @@ MODULE.add("memory", "Pamięć", "Shows the variables of the macro. A line into 
                 "{nazwa}. Kilka klocków „Pamięć” to okna na ten sam bank, więc w każdym możesz pokazać inne zmienne.\n\n"
                 "Przykład: lista z trybem „dopisz” zbiera wyniki z kolejnych obrotów pętli.",
            kind="logic", graph_only=True, show=items("Które zmienne (puste = wszystkie)", optional=True))
-MODULE.add("change", "Zmień pamięć", "Changes a variable exactly here. how: set, add (a number), append (to a list) or clear.",
+MODULE.add("change", "Zmień pamięć", "Changes a variable exactly here. how: set, add (a number), append (to a list) or clear. "
+           "Each row changes one more variable: {name, how, value}.",
            help="Zmienia zmienną dokładnie w tym miejscu makra: ustawia ją, dodaje liczbę, dopisuje do listy albo czyści.\n\n"
                 "Zwykły wynik klocka możesz zapisać samą linią do „Pamięci”. Ten klocek jest do liczników i do zapisywania "
-                "wyników obliczeń.\n\n"
+                "wyników obliczeń. Jeden klocek może zmienić kilka zmiennych naraz.\n\n"
                 "Przykład: zmienna ile, „dodaj liczbę”, wartość 1.",
-           kind="logic", graph_only=True,
+           kind="logic", graph_only=True, own_rows="changes",
            name=text("Zmienna"), how=choice("Co zrobić", {"set": "ustaw", "add": "dodaj liczbę", "append": "dopisz do listy", "clear": "wyczyść"}, "set"),
-           value=ANY(text("Wartość", "")))
+           value=replace(ANY(text("Wartość", "")), when={"how": ["set", "add", "append"]}))
 MODULE.add("on_error", "Gdy błąd", "Goes on from here when a block fails and has no error line of its own. which=all catches every such block of this loop "
            "and the loops inside it; which=wired only the error lines drawn to it. Gives the message, the text, the block's name and number.",
            help="Makro przeskakuje tutaj, gdy któryś klocek się nie uda, i idzie dalej stąd zamiast się zatrzymać. Daje treść błędu "

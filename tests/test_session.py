@@ -160,7 +160,7 @@ def wired(e, tmp_path, **args):
 
 def test_a_line_to_a_session_variable_is_enough(engine, tmp_path):  # noqa: F811
     g, path = wired(engine, tmp_path)
-    assert engine.view(g.x)["remembers"] == {g.ids["path"]: "sciezka"}
+    assert engine.view(g.x)["remembers"] == {g.ids["path"]: {"result": "sciezka"}}
     go(g, path)
     run = go(g)
     assert run["status"] == "done" and said(run) == [path] and on_disk(engine.folder, path) == []

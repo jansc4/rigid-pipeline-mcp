@@ -24,7 +24,7 @@ from engine import flow, graph, macros as m
 from engine.graph_edit import GraphEdit, grow
 from engine.graph_run import GraphRun
 from engine.inner import InnerRuns
-from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
+from engine.blocks import Failed, Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
 from engine.secret import GONE, LOST, Vault, has_mark, marks, plain
@@ -350,9 +350,13 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             out["next"] = (f"If you know which window it is, macro_change step {m.number_of(where, run['ask']['step'])} and macro_continue. If not, the user can "
                            "pick it with a button in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting":
+            if fields := run["ask"].get("fields"):
+                out["answer_with"] = "an object: " + ", ".join(f"{f.get('name', 'answer')} ({f['answer']})" for f in fields)
+            if run["ask"].get("after"):
+                out["after_error"] = run["ask"]["after"]
             out["question"] = run["ask"]["question"] + (f" (one of: {', '.join(run['ask']['buttons'])})" if run["ask"].get("buttons") else "")
             out["next"] = ("Only the user can type the password, in the macro window (macro_window gives its address). Never ask for it in the chat. "
-                           "Tell them, then check with macro_show." if run["ask"].get("answer") == "password" else
+                           "Tell them, then check with macro_show." if any(f.get("answer") == "password" for f in [run["ask"], *run["ask"].get("fields", [])]) else
                            "Only the user can allow this, with a button in the macro window (macro_window gives its "
                            "address). Tell them, then check with macro_show." if run["ask"].get("consent") else
                            "This question is for the user: ask them, then macro_continue with their answer."
@@ -762,15 +766,11 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
                 raise MacroError(f"the macro waits for an answer to: {run['ask']['question']}")
             step = m.find(x, run["at"])
             asked = run["ask"]
-            if asked.get("answer") == "password" and by != "user":
-                raise MacroError("only the user can type a password, in the macro window")
-            answer = check_answer(asked, answer)
-            if asked.get("answer") == "password":
-                answer = self.secrets.keep(outer["id"], answer)
+            answer = self._checked(outer["id"], by, asked, answer)
             if asked.get("allows") and by == "user" and "screen" not in outer_run.setdefault("consents", []):
                 outer_run["consents"].append("screen")
             if is_graph(x):
-                self._answered(x, run, step, answer)
+                self._answered(x, run, step, {"result": answer} if step["block"] == "ask" and "fields" not in asked else answer)
             elif step["block"] == "message":
                 run["steps"][run["at"]] = {"state": "done"}
                 self._advance(x, run)
@@ -787,6 +787,28 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             self._advance(x, run)
         self._launch(outer, outer_run, path)
         return outer
+
+    def _checked(self, mid: str, by: str, asked: dict, answer: Any) -> Any:
+        """Sprawdzona odpowiedź: jedna albo, gdy pytań jest kilka, {kropka: odpowiedź}. Hasła są już tylko znacznikami."""
+        fields = asked.get("fields") or [asked]
+        if by != "user" and any(f.get("answer") == "password" for f in fields):
+            raise MacroError("only the user can type a password, in the macro window")
+        if "fields" in asked:
+            names = [f.get("name", "answer") for f in fields]
+            try:
+                given = json.loads(answer) if isinstance(answer, str) else answer
+            except ValueError:
+                given = None
+            if not isinstance(given, dict):
+                raise MacroError(f"answer all the questions with an object: {', '.join(names)}")
+            said = {f["id"]: given.get(f["id"], given.get(name)) for f, name in zip(fields, names)}
+            if missing := [name for f, name in zip(fields, names) if said[f["id"]] in (None, "")]:
+                raise MacroError(f"no answer yet: {', '.join(missing)}")
+        else:
+            said = {"result": answer}
+        said = {f.get("id", "result"): check_answer(f, said[f.get("id", "result")]) for f in fields}        # najpierw wszystkie, żeby zła nie zostawiła haseł
+        said = {f.get("id", "result"): self.secrets.keep(mid, said[f.get("id", "result")]) if f.get("answer") == "password" else said[f.get("id", "result")] for f in fields}
+        return {**asked["known"], **said} if "fields" in asked else said["result"]
 
     def op_allow(self, by: str, macro: str, yes: bool = True) -> dict:
         """Odpowiedź na NeedsConsent. Tylko z okna: model nie może zgodzić się sam."""
@@ -1186,6 +1208,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             run["steps"][sid] = {"state": "done"}
             self._leave(x, run, m.find(x, loop))
         elif kind == "message":
+            if is_graph(x):
+                self._came_back(x, run, sid)
             run["steps"][sid] = {"state": "waiting"}
             run["ask"] = {"step": sid, "question": plain(str(args["text"])), "who": "user", "answer": "ok", "buttons": [args["button"] or "OK"], "popup": args["popup"],
                           "allows": args["allows"]}
@@ -1195,22 +1219,36 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             if args["answer"] == "one_of" and not options:
                 raise MacroError("this question has no possible answers; fill in options")
             mine = args["who"] == "user"
-            if args["answer"] == "password" and not mine:
+            asked = [{"id": "result", "question": args["question"], "answer": args["answer"], "options": options},
+                     *({"id": f"result.{r['name']}", "name": r["name"], "question": r["value"] or r["name"], "answer": r.get("answer", "text"), "options": []} for r in args.get("rows", []))]
+            if not mine and any(q["answer"] == "password" for q in asked):
                 raise MacroError("a password question is only for the user; set who to user")
             if args["remember"] and not is_graph(x):
                 raise MacroError("remember works only in a graph")
-            if kept := graph.remembers(x, step) if is_graph(x) else None:
-                graph.variable(x, kept)
-                if (known := self._known_answer(run, kept, args, options)) is not None:
-                    self._answered(x, run, step, known)
-                    return None
+            back = is_graph(x) and self._came_back(x, run, sid)
+            known, fields = {}, []
+            for q in asked:
+                kept = graph.remembers(x, step, q["id"]) if is_graph(x) else None
+                before = run["values"].get(kept) if kept else run.get("outs", {}).get(sid, {}).get(q["id"])
+                if kept:
+                    graph.variable(x, kept)
+                    if not back and (value := self._known_answer(run, kept, q)) is not None:
+                        known[q["id"]] = value
+                        continue
+                fields.append({"question": plain(str(q["question"])), "answer": q["answer"], **{k: q[k] for k in ("id", "name") if k in q},
+                               **({"buttons": buttons} if (buttons := _buttons(q)) else {}),
+                               **({"was": before} if back and before not in (None, "", []) and not has_mark(before) else {}),
+                               **({"session": True} if kept and graph.variable(x, kept)["keep"] == "session" else {})})
+            if not fields:
+                self._answered(x, run, step, known)
+                return None
             run["steps"][sid] = {"state": "waiting"}
-            run["ask"] = {"step": sid, "question": plain(str(args["question"])), "who": args["who"], "answer": args["answer"],
-                          "popup": args["popup"] and mine, "allows": args["allows"] and mine}
-            if buttons := ["Tak", "Nie"] if args["answer"] == "yes_no" else options:
-                run["ask"]["buttons"] = buttons
-            if kept and graph.variable(x, kept)["keep"] == "session":
-                run["ask"]["session"] = True
+            run["ask"] = {"step": sid, "who": args["who"], "popup": args["popup"] and mine, "allows": args["allows"] and mine,
+                          **(self._what_happened(run, back) if is_graph(x) else {})}
+            if len(asked) == 1:
+                run["ask"].update({k: v for k, v in fields[0].items() if k != "id"})
+            else:
+                run["ask"].update(question="\n".join(f["question"] for f in fields), answer="fields", fields=fields, known=known)
             return "waiting"
         elif kind == "note":
             rounds = [run["frames"][a] for a in m.ancestors(x, sid) if "i" in run["frames"].get(a, {})]
@@ -1224,13 +1262,13 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             return "waiting"
         return None
 
-    def _known_answer(self, run: dict, kept: str, args: dict, options: list[str]) -> Any:
+    def _known_answer(self, run: dict, kept: str, q: dict) -> Any:
         """Odpowiedź, która już jest w Pamięci i nadal pasuje do pytania. None: trzeba zapytać."""
         value = run["values"].get(kept)
-        if value in (None, "", []) or (args["answer"] == "password") != has_mark(value) or not self.secrets.knows(value):
+        if value in (None, "", []) or (q["answer"] == "password") != has_mark(value) or not self.secrets.knows(value):
             return None
         try:
-            return check_answer({"answer": args["answer"], "buttons": ["Tak", "Nie"] if args["answer"] == "yes_no" else options}, value)
+            return check_answer({"answer": q["answer"], "buttons": _buttons(q)}, value)
         except MacroError:              # np. plik zniknął albo lista odpowiedzi jest już inna
             return None
 
@@ -1284,8 +1322,10 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
                     except MacroError as e:
                         return {"number": "To musi być liczba.", "path": "Nie ma takiego pliku ani folderu."}.get(ask.get("answer"), str(e))
         text = ask["question"] + ("\nOdpowiedź to też zgoda na mysz i klawiaturę." if ask.get("allows") else "")
-        if hidden := ask.get("answer") == "password":           # pole w powiadomieniu pokazuje litery i zostaje w historii
-            text += "\nWpisz hasło w oknie makr."
+        if ask.get("after"):
+            text = f"{ask['after']}\n{text}"
+        if hidden := ask.get("answer") in ("password", "fields"):       # pole w powiadomieniu jest jedno, pokazuje litery i zostaje w historii
+            text += "\nWpisz hasło w oknie makr." if ask["answer"] == "password" else "\nOdpowiedz w oknie makr."
         Question(self.macros[mid]["name"], text, ask.get("buttons", []), reply, still, typed=not hidden).start()
 
     def _work(self, mid: str, run: dict) -> None:
@@ -1398,6 +1438,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             many = e
         except Exception as e:
             error = self.secrets.hide(_message(e))
+            if isinstance(e, Failed):
+                output = self.secrets.hide(_plain(e.output))
         with self.lock:
             x = self.macros[run["macro"]]
             ctx.window_text = self.secrets.hide(ctx.window_text)
@@ -1433,6 +1475,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
                 run["ask"] = {"none": str(many).startswith("there is no"), "step": sid, "question": str(many), "who": "user", "window": many.name, "windows": many.windows}
                 return ("waiting",)
             if error:
+                if output is not None:
+                    result["output"] = output
                 run["steps"][sid] = {**result, "error": error}
                 if is_graph(x) and self._error_way(x, run, sid, error, result):
                     return None
@@ -1472,6 +1516,10 @@ def compare(left: Any, how: str, right: Any) -> bool:
     if a is None or b is None:
         raise MacroError(f"{how} compares numbers, got {str(left)[:40]!r} and {str(right)[:40]!r}")
     return a > b if how == "greater" else a < b
+
+
+def _buttons(q: dict) -> list[str]:
+    return ["Tak", "Nie"] if q["answer"] == "yes_no" else q["options"]
 
 
 def check_answer(ask: dict, answer: Any) -> Any:

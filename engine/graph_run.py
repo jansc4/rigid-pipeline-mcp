@@ -20,7 +20,7 @@ from engine import graph, macros as m
 from engine.blocks import Block, Context
 from engine.macros import MacroError
 from engine.polish import polish
-from engine.ports import FRAMES, exits, is_graph, main_exit, ports
+from engine.ports import FRAMES, bank, exits, is_graph, main_exit, ports
 
 HISTORY = 100
 
@@ -34,7 +34,7 @@ class GraphRun:
             return {}
         run = self.runs.get(x["id"]) or {}
         return {"wires": x["wires"], "memory": x["memory"], "groups": x.get("groups", []),
-                "remembers": {s["id"]: name for s, _ in m.walk(x["steps"]) if (name := graph.remembers(x, s))},
+                "remembers": {s["id"]: found for s, _ in m.walk(x["steps"]) if (found := {d: name for d in graph.dots(s) if (name := graph.remembers(x, s, d))})},
                 "ports": {s["id"]: [p.view() for p in ports(x, self.blocks[s["block"]], s)] for s, _ in m.walk(x["steps"]) if s["block"] in self.blocks},
                 "taken": run.get("taken", []), "history": run.get("history", {}), "result": run.get("result")}
 
@@ -71,6 +71,10 @@ class GraphRun:
             raise MacroError(f"{', '.join(empty)} is empty")
         if block.name == "macro":
             args["values"] = {**args["values"], **{n: v for (kind, n), v in given.items() if kind == "arg"}}
+        if block.own_rows == "changes":
+            args["rows"] = [{**r, "value": given.get(("row", r["name"]), m.fill(r.get("value", ""), names))} for r in step.get("rows", [])]
+        if block.own_rows == "questions":
+            args["rows"] = [{**r, "value": m.fill(r.get("value", ""), names)} for r in step.get("rows", [])]
         if block.own_rows == "values":
             args["rows"] = {r["name"]: given.get(("row", r["name"]), m.fill(r.get("value"), names)) for r in step.get("rows", [])}
         return args
@@ -187,7 +191,8 @@ class GraphRun:
         for sid in inside:
             for part in ("steps", "frames", "outs"):
                 run[part].pop(sid, None)
-        run["caught"] = [c for c in run.get("caught", []) if c not in inside]
+        for part in ("caught", "asked"):
+            run[part] = [c for c in run.get(part, []) if c not in inside]
         gone = {w["id"] for w in x["wires"] if w["from"][0] in inside or w["from"] == [loop["id"], "each"]}
         run["taken"][:] = [t for t in run["taken"] if t not in gone]
         frame = run["frames"][loop["id"]]
@@ -219,6 +224,8 @@ class GraphRun:
             way = next((f"case.{r['name']}" for r in step.get("rows", []) if _same(args["value"], r["name"])), "other")
         elif kind == "change":
             self._store(x, run, sid, args["name"], args["value"], args["how"])
+            for r in args["rows"]:
+                self._store(x, run, sid, r["name"], r["value"], r.get("how", "set"))
             way = None
         elif kind == "on_error":
             fault = run.get("fault") or {"message": "", "text": "", "block": "", "number": 0}
@@ -229,8 +236,9 @@ class GraphRun:
         elif kind == "ask_way":
             if not step.get("rows"):
                 raise MacroError("this question has no buttons")
+            back = self._came_back(x, run, sid)
             run["steps"][sid] = {"state": "waiting"}
-            run["ask"] = {"step": sid, "question": str(args["question"]), "who": "user", "buttons": [r["name"] for r in step["rows"]]}
+            run["ask"] = {"step": sid, "question": str(args["question"]), "who": "user", "buttons": [r["name"] for r in step["rows"]], **self._what_happened(run, back)}
             return "waiting"
         elif kind == "result":
             if "way" in run:
@@ -245,10 +253,10 @@ class GraphRun:
         self._follow(x, run, sid, way)
         return None
 
-    def _leave_block(self, x: dict, run: dict, step: dict, output: Any) -> None:
+    def _leave_block(self, x: dict, run: dict, step: dict, output: Any, more: dict | None = None) -> None:
         """Klocek się udał: oddaje wynik i wychodzi tą drogą, którą ten wynik wskazuje."""
         block, sid = self.blocks[step["block"]], step["id"]
-        self._give(x, run, sid, _outs(block, output))
+        self._give(x, run, sid, {**_outs(block, output), **(more or {})})
         ways = [p.id for p in exits(block, step) if p.id != "error"]
         output = output["answer"] if block.ways else output
         said = str(output).strip().casefold() if isinstance(output, (str, int, float)) else None
@@ -267,6 +275,8 @@ class GraphRun:
         run["below"].pop(sid, None)
         run["steps"][sid] = {**(result or {}), "state": "failed", "error": error, "way": "error"}
         run.get("memory", {}).pop(sid, None)
+        if result and "output" in result:       # np. kod wyjścia komendy
+            self._give(x, run, sid, _outs(self.blocks[m.find(x, sid)["block"]], result["output"]))
         if wired:
             self._follow(x, run, sid, "error")
         else:
@@ -320,10 +330,37 @@ class GraphRun:
                 raise MacroError(f"answer with one of: {', '.join(names)}")
             run["steps"][step["id"]] = {"state": "done", "output": chosen, "way": f"case.{chosen}"}
             return self._follow(x, run, step["id"], f"case.{chosen}")
-        if name := step["args"].get("remember", "").replace(graph.ASK_AGAIN, ""):      # linia zapisze się sama
-            self._store(x, run, step["id"], name, answer, "set")
-        run["steps"][step["id"]] = {"state": "done", "output": answer}
-        self._leave_block(x, run, step, answer)
+        if step["block"] != "ask":
+            run["steps"][step["id"]] = {"state": "done", "output": answer}
+            return self._leave_block(x, run, step, answer)
+        for dot in graph.dots(step):
+            chosen = graph._chosen(step, dot)
+            if chosen and chosen != graph.ASK_AGAIN:        # linia zapisze się sama
+                self._store(x, run, step["id"], chosen, answer[dot], "set")
+        more = {dot: v for dot, v in answer.items() if dot != "result"}
+        run["steps"][step["id"]] = {"state": "done", "output": {"odpowiedź": answer["result"], **{k.removeprefix("result."): v for k, v in more.items()}} if more else answer["result"]}
+        self._leave_block(x, run, step, answer["result"], more)
+
+    def _what_happened(self, run: dict, back: bool) -> dict:
+        """Przy powtórzonym pytaniu widać błąd, przez który makro do niego wróciło."""
+        fault = run.get("fault") if back else None
+        run["fault"] = None
+        return {"after": fault["message"]} if fault else {}
+
+    def _came_back(self, x: dict, run: dict, sid: str) -> bool:
+        """Czy makro wróciło do pytania linią, np. po błędzie. Wtedy pyta na nowo, a to, co było dalej, zaczyna się od początku."""
+        if sid not in run.setdefault("asked", []):
+            run["asked"].append(sid)
+            return False
+        ahead = graph.onward(x, sid) - {sid}
+        inside = {s["id"] for a in ahead for s, _ in m.walk([m.find(x, a)])}
+        for gone in inside:
+            run["steps"].pop(gone, None)
+            run["frames"].pop(gone, None)
+        lines = {w["id"] for w in x["wires"] if w["from"][0] in inside and w["to"][0] != sid}
+        run["taken"][:] = [t for t in run["taken"] if t not in lines]
+        run["caught"] = []                  # między błędami był człowiek, więc „Gdy błąd” może złapać następny
+        return True
 
     # --- edycja ---------------------------------------------------------------
 
@@ -357,9 +394,27 @@ class GraphRun:
         if why := graph.refuse(x, self.blocks, start, end):
             raise MacroError(why)
         self._change(x, by, "link")
+        if end[1] == graph.NEW:
+            end = [end[0], f"var.{self._new_variable(x, start, m.find(x, end[0]))}"]
         graph.link(x, self.blocks, start, end)
         self._save_macro(x)
         return x
+
+    def _new_variable(self, x: dict, start: list, box: dict) -> str:
+        """Zmienna dla linii upuszczonej na „nowa zmienna”: nazwa i rodzaj z kropki, z której wychodzi."""
+        source, p = m.find(x, start[0]), graph.port(x, self.blocks, start, "out")
+        row = next((r for r in source.get("rows", []) if start[1] == f"result.{r['name']}"), None) if source["block"] == "ask" else None
+        kind = (row if row else source["args"]).get("answer", "text") if source["block"] == "ask" else ""
+        base = name = graph.plain_name(row["name"] if row else {"password": "haslo", "path": "sciezka", "": p.label}.get(kind, "odpowiedz"))
+        taken = set(bank(x))
+        for n in itertools.count(2):
+            if name not in taken:
+                break
+            name = f"{base}{n}"
+        x["memory"] += graph.check_memory([{"name": name, "type": p.type, "mode": "set", "keep": "session" if kind in ("password", "path") else False}])
+        if box["args"].get("show"):
+            box["args"]["show"] = [*box["args"]["show"], name]
+        return name
 
     def op_unlink(self, by: str, macro: str, wire: str) -> dict:
         x = self._graph_of(macro)
@@ -385,7 +440,7 @@ class GraphRun:
         x["steps"] = trial["steps"]
         for sid, values, renamed in ready:
             m.find(x, sid).update(values)
-            _rename(x, renamed, lambda end, sid=sid: end[0] == sid, ("case.", "row."))
+            _rename(x, renamed, lambda end, sid=sid: end[0] == sid, ("case.", "row.", "result."))
         self._save_macro(x)
         return x
 
@@ -401,10 +456,14 @@ class GraphRun:
             for row in step.get("rows", []):
                 if "value" in row:
                     row["value"] = m.rename_refs(row["value"], renamed)
-            if step["block"] == "change" and step["args"].get("name") in renamed:
-                step["args"]["name"] = renamed[step["args"]["name"]]
-            if step["block"] == "ask" and step["args"].get("remember") in renamed:
-                step["args"]["remember"] = renamed[step["args"]["remember"]]
+            if step["block"] == "change":
+                step["args"].update({"name": renamed.get(step["args"].get("name"), step["args"].get("name"))} if "name" in step["args"] else {})
+                for row in step.get("rows", []):
+                    row["name"] = renamed.get(row["name"], row["name"])
+                _rename(x, renamed, lambda end, sid=step["id"]: end[0] == sid, ("row.",))
+            for place in [step["args"], *step.get("rows", [])] if step["block"] == "ask" else []:
+                if place.get("remember") in renamed:
+                    place["remember"] = renamed[place["remember"]]
             if step["block"] == "memory" and isinstance(step["args"].get("show"), list):
                 step["args"]["show"] = [renamed.get(n, n) for n in step["args"]["show"]]
         self._session_changed(x, renamed)

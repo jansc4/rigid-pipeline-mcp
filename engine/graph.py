@@ -14,6 +14,7 @@ niedozwolone, od powtarzania są ramki: dzięki temu zawsze wiadomo, który to o
 i skąd wznowić.
 """
 
+import difflib
 import json
 import secrets
 from typing import Any
@@ -30,6 +31,11 @@ def new_id(kind: str = "w") -> str:
     return kind + secrets.token_hex(4)
 
 
+def plain_name(label: str) -> str:
+    name = "_".join(m.re.findall(r"\w+", label)).strip("_") or "wartosc"
+    return f"w_{name}" if not m.NAME.fullmatch(name) or name in ("i", "item") else name
+
+
 def port(x: dict, blocks: dict[str, Block], end: list, side: str) -> Port:
     step = m.find(x, end[0]) if m.locate(x["steps"], end[0]) else None
     if step is None:
@@ -42,6 +48,21 @@ def port(x: dict, blocks: dict[str, Block], end: list, side: str) -> Port:
         there = ", ".join(p.id for p in found if p.side == side) or "none"
         raise MacroError(f"{step['block']} has no {'input' if side == 'in' else 'output'} {end[1]!r}; it has: {there}")
     return hit
+
+
+WAITING = ("ask", "ask_way", "message")      # zawsze czekają na odpowiedź, gdy makro wróci do nich drugi raz
+NEW = "var.+"           # wejście „nowa zmienna” na klocku „Pamięć”
+
+
+def onward(x: dict, sid: str) -> set[str]:
+    """Klocki, do których makro może dojść z tego klocka, bez wchodzenia w ramki."""
+    seen, todo = set(), [sid]
+    while todo:
+        here = todo.pop()
+        fresh = {w["to"][0] for w in x["wires"] if w["from"][0] == here and not w.get("type") and w["from"][1] != "each" and w["to"][1] == "enter"} - seen
+        seen |= fresh
+        todo += fresh
+    return seen
 
 
 def scope(x: dict, end: list, p: Port) -> str | None:
@@ -69,7 +90,7 @@ def _refuse_line(x: dict, blocks: dict[str, Block], start: list, end: list) -> s
     if not a.type:
         if here != there:
             return "an order line can't cross the edge of a loop; use the dots on the edge"
-        if not b.inner and _reaches(x, end[0], start[0]):
+        if not b.inner and _reaches(x, end[0], start[0], past=WAITING):
             return "this would run in circles; put the blocks in a loop instead"
         return None
     memory = "memory" in (m.find(x, start[0])["block"], m.find(x, end[0])["block"])
@@ -78,10 +99,11 @@ def _refuse_line(x: dict, blocks: dict[str, Block], start: list, end: list) -> s
     if blocks[m.find(x, start[0])["block"]].pure and _reaches(x, end[0], start[0], data=True):
         return "these calculations would need each other's result"
     wanted = b.type
+    new = end[1] == NEW
     source = blocks[m.find(x, start[0])["block"]]
     if end[1].startswith("var.") and (source.pure or source.name == "memory"):
         return "a calculation has no moment of its own; save it with the change block"
-    if m.find(x, end[0])["block"] == "memory" and variable(x, end[1])["mode"] == "append" and not a.type.endswith("[]"):
+    if not new and m.find(x, end[0])["block"] == "memory" and variable(x, end[1])["mode"] == "append" and not a.type.endswith("[]"):
         wanted = b.type.removesuffix("[]")
     return None if fits(a.type, wanted) else f"{a.type} doesn't fit {wanted}"
 
@@ -120,8 +142,11 @@ def crossing(x: dict, blocks: dict[str, Block], wires: list[dict]) -> tuple[str,
     return None
 
 
-def _reaches(x: dict, source: str, target: str, data: bool = False) -> bool:
-    seen, todo = set(), [source]
+def _reaches(x: dict, source: str, target: str, data: bool = False, past: tuple[str, ...] = ()) -> bool:
+    """past: klocki, na których droga się zatrzymuje. Koło przez pytanie jest dozwolone, bo każdy obrót czeka na człowieka."""
+    seen, todo = {s["id"] for s, _ in m.walk(x["steps"]) if s["block"] in past}, [source]
+    if source in seen or target in seen:
+        return False
     while todo:
         if (sid := todo.pop()) == target:
             return True
@@ -163,12 +188,11 @@ def prune(x: dict, blocks: dict[str, Block]) -> None:
     """Po zmianie: znikają linie do kropek, których już nie ma albo do których już nie pasują.
     Linie klocka z niezainstalowanego modułu zostają."""
     known = {s["id"]: s["block"] in blocks for s, _ in m.walk(x["steps"])}
+    x["wires"] = [w for w in x["wires"] if w["from"][0] in known and w["to"][0] in known]
     while True:                         # typ {item} zależy od linii do listy
         before = json.dumps(x["wires"])
         kept = []
         for w in x["wires"]:
-            if not all(e[0] in known for e in (w["from"], w["to"])):
-                continue
             if all(known[e[0]] for e in (w["from"], w["to"])):
                 try:
                     if _refuse_line(x, blocks, w["from"], w["to"]):
@@ -196,21 +220,32 @@ def _homes(x: dict) -> list[tuple[dict, str | None]]:
 ASK_AGAIN = "-"          # w polu remember: pytaj za każdym razem, mimo linii do zmiennej
 
 
-def saved_in(x: dict, step: dict) -> list[str]:
+def dots(step: dict) -> list[str]:
+    """Kropki z odpowiedziami: główne pytanie i dodatkowe."""
+    return ["result", *(f"result.{r['name']}" for r in step.get("rows", []))] if step["block"] == "ask" else []
+
+
+def _chosen(step: dict, dot: str) -> str:
+    row = next((r for r in step.get("rows", []) if f"result.{r['name']}" == dot), None)
+    return (step["args"] if row is None else row).get("remember") or ""
+
+
+def saved_in(x: dict, step: dict, dot: str = "result") -> list[str]:
     """Zmienne, do których „Zapytaj” oddaje odpowiedź: z pola i z linii."""
-    chosen = step["args"].get("remember")
+    chosen = _chosen(step, dot)
     return [*([chosen] if chosen and chosen != ASK_AGAIN else []),
-            *(w["to"][1].removeprefix("var.") for w in x["wires"] if w["from"] == [step["id"], "result"] and w["to"][1].startswith("var."))]
+            *(w["to"][1].removeprefix("var.") for w in x["wires"] if w["from"] == [step["id"], dot] and w["to"][1].startswith("var."))]
 
 
-def remembers(x: dict, step: dict) -> str | None:
+def remembers(x: dict, step: dict, dot: str = "result") -> str | None:
     """Zmienna, przez którą „Zapytaj” nie pyta drugi raz: wskazana w polu albo do wyłączenia silnika na końcu linii."""
-    if step["block"] != "ask" or step["args"].get("remember") == ASK_AGAIN:
+    chosen = _chosen(step, dot)
+    if step["block"] != "ask" or chosen == ASK_AGAIN:
         return None
-    if chosen := step["args"].get("remember"):
+    if chosen:
         return chosen
     lasting = {v["name"] for v in x["memory"] if v["keep"] == "session" and not v["type"].endswith("[]")}      # do listy zbiera się kolejne odpowiedzi
-    return next((n for n in saved_in(x, step) if n in lasting), None)
+    return next((n for n in saved_in(x, step, dot) if n in lasting), None)
 
 
 def check_memory(variables: Any) -> list[dict]:
@@ -257,14 +292,39 @@ def scan(x: dict, blocks: dict[str, Block]) -> dict:
         for name, f in block.fields.items():
             if f.required and step["args"].get(name) in (None, "") and (step["id"], f"field.{name}") not in wired:
                 problems.append({"step": step["id"], "field": name, "text": f"{name} is empty"})
-        if (kept := remembers(x, step)) and all(v["name"] != kept for v in x["memory"]):
+        for kept in {k for dot in dots(step) if (k := remembers(x, step, dot)) and all(v["name"] != k for v in x["memory"])}:
             problems.append({"step": step["id"], "field": "remember", "text": f"there is no {kept!r} in memory"})
         for name in (p.id.removeprefix("name.") for p in ports(x, block, step) if p.id.startswith("name.")):
             if (step["id"], f"name.{name}") not in wired:
-                problems.append({"step": step["id"], "field": None, "text": f"{{{name}}} is not in memory and has no line"})
+                close = difflib.get_close_matches(name, bank(x), 1, 0.8)
+                problems.append({"step": step["id"], "field": None, "text": f"{{{name}}} is not in memory and has no line" + (f"; did you mean {{{close[0]}}}?" if close else "")})
+        if block.name == "change":
+            for name in [step["args"].get("name"), *(r["name"] for r in step.get("rows", []))]:
+                if name and all(v["name"] != name for v in x["memory"]):
+                    problems.append({"step": step["id"], "field": "name", "text": f"there is no {name!r} in memory"})
+        if block.name in ("if", "switch"):
+            for w in x["wires"]:
+                if w["to"][0] == step["id"] and w["from"][1] == "result.code" and step["id"] in onward(x, w["from"][0]) and not _after_error(x, w["from"][0], step["id"]):
+                    problems.append({"step": step["id"], "field": None, "text": "the exit code is always 0 here; lead the error dot of the command to this block"})
+    problems += _same_place(x)
     kinds = {v: k for k, v in {"files": "file[]", "rows": "record[]", "list": "any[]"}.items()}
     names = {n: flow.Known(kinds.get(t, "list" if t.endswith("[]") else t if t in flow.KINDS else "any")) for n, t in bank(x).items()}
     return {"names": names, "items": {}, "problems": problems}
+
+
+def _after_error(x: dict, sid: str, target: str) -> bool:
+    return any(w["to"][0] == target or target in onward(x, w["to"][0]) for w in x["wires"] if w["from"] == [sid, "error"]) \
+        or any(target in onward(x, s["id"]) for s, _ in m.walk(x["steps"]) if s["block"] == "on_error")
+
+
+def _same_place(x: dict) -> list[dict]:
+    """Dwa pytania, które zapisują się w jednej zmiennej: druga odpowiedź zastąpi pierwszą. Na osobnych drogach to nie przeszkadza."""
+    problems, lists = [], {v["name"] for v in x["memory"] if v["type"].endswith("[]")}
+    asks = [(s["id"], dot, name) for s, _ in m.walk(x["steps"]) for dot in dots(s) for name in dict.fromkeys(saved_in(x, s, dot)) if name not in lists]
+    for i, (sid, _, name) in enumerate(asks):
+        if any(other == name and (first == sid or sid in onward(x, first) or first in onward(x, sid)) for first, _, other in asks[:i]):
+            problems.append({"step": sid, "field": None, "text": f"two questions save their answers in {name}, so one replaces the other; give each its own variable"})
+    return problems
 
 
 # --- zwykłe makro -> graf --------------------------------------------------

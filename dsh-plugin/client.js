@@ -72,8 +72,11 @@ function createGraphEditor(React, api, kit) {
 .rpg-row .lab { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
 .rpg-row .val { margin-left: auto; flex: 0 1 auto; max-width: 125px; min-width: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rpg-row .val.is-miss { color: var(--amber); }
-.rpg-row.is-tall { flex-direction: column; align-items: flex-start; gap: 0; padding-block: 3px; }
+.rpg-row.is-tall { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; padding-block: 3px; }
+.rpg-row.is-tall > .lab, .rpg-row.is-tall > .val { flex: none; line-height: 18px; }
 .rpg-row.is-tall .val { margin: 0; max-width: 100%; }
+.rpg-row.is-new { padding: 0 14px; color: var(--soft); border-top: 1px dashed var(--line); }
+.rpg-row.is-new button:not(.rpg-port) { flex: 1; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 4px 0; min-height: 26px; cursor: pointer; }
 .rpg .rpg-row .rpw-anchor { display: block; min-height: 26px; max-height: 84px; max-width: 196px; object-fit: contain; border-radius: 6px; margin: 2px 0; }
 .rpg .rpg-side .rpw-anchor { max-height: 150px; max-width: 100%; }
 .rpg-pack { position: absolute; border: 1.5px dashed color-mix(in srgb, var(--blue) 60%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--blue) 5%, transparent); pointer-events: none; font-size: 13px; user-select: none; -webkit-user-select: none; }
@@ -172,9 +175,11 @@ function createGraphEditor(React, api, kit) {
       exits: ports.filter((p) => p.side === 'out' && !p.type && !p.inner && p.id !== 'error').map(out),
       error: ports.filter((p) => p.id === 'error').map(out),
       gives: ports.filter((p) => p.side === 'out' && p.type && !p.inner).map(out),
-      takes: [...fields, remembers && h('div', { key: 'remembers', className: 'rpg-row', title: `Gdy ${remembers} ma już wartość w Pamięci, makro nie pyta.` }, h('span', { className: 'lab' }, 'Pyta raz'), h('span', { className: 'val' }, remembers)),
+      takes: [...fields,
+        ...(block.own_rows === 'questions' ? step.rows || [] : []).map((r) => h('div', { key: 'q' + r.name, className: 'rpg-row' }, h('span', { className: 'lab' }, r.name), h('span', { className: 'val', title: show(r.value) }, show(r.value) || r.name))),
+        remembers && h('div', { key: 'remembers', className: 'rpg-row', title: `Gdy ${remembers} ma już wartość w Pamięci, makro o to nie pyta.` }, h('span', { className: 'lab' }, 'Pyta raz'), h('span', { className: 'val' }, remembers)),
         ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, `{${p.label}}`, has(p) ? linked : h('span', { className: 'val is-miss' }, 'brak'))),
-        ...ports.filter((p) => p.side === 'in' && /^row\./.test(p.id)).map((p) => input(p, p.label, has(p) ? linked : typed((step.rows.find((r) => r.name === p.label) || {}).value))),
+        ...ports.filter((p) => p.side === 'in' && /^row\./.test(p.id)).map((p) => input(p, p.label, has(p) ? linked : typed(((r) => (r.how === 'clear' ? 'wyczyść' : r.value))(step.rows.find((r) => r.name === p.label) || {})))),
         ...ports.filter((p) => p.side === 'in' && /^arg\./.test(p.id)).map((p) => { const typedIn = (step.args.values || {})[p.label]; const q = face.params.find((x) => x.name === p.label); return input(p, p.label, has(p) ? linked : typed(typedIn === undefined ? q && q.value : typedIn)); })],
     };
   }
@@ -202,11 +207,12 @@ function createGraphEditor(React, api, kit) {
     if (block.name === 'memory') {
       const list = memory.filter((v) => ports.some((p) => p.id === 'var.' + v.name));
       return h('div', { ...common, 'aria-label': title, className: ['rpg-node is-memory', ...cls].filter(Boolean).join(' '), style: place }, head, h('div', { className: 'rpg-body' },
-        !list.length && h('p', { className: 'rpg-note rpw-soft' }, 'Nie ma jeszcze zmiennych. Zaznacz ten klocek i dodaj je po prawej.'),
         list.map((v) => { const now = v.name in values ? values[v.name] : v.value; return h('div', { key: v.name }, h('div', { className: 'rpg-row', style: { padding: 0 } }, ports.filter((p) => p.id === 'var.' + v.name).map((p) => h(React.Fragment, { key: p.side }, rows.dot(p))),
           h('button', { type: 'button', className: 'rpg-mem', 'aria-expanded': opened.includes(v.name), onClick: () => act.current.open(v.name) }, h('b', null, v.name), h('span', { className: 'rpw-soft' }, v.keep === 'session' ? 'nietrwała' : typeName(v.type)),
             now && now.pattern ? h(EngineImage, { query: { anchor: now.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' }) : h('span', { title: show(now) }, empty(now) ? '–' : shorted(show(now))))),
-        opened.includes(v.name) && h('div', { className: 'rpg-hist' }, (history[v.name] || []).length ? [...history[v.name]].reverse().map(([when, what], i) => h('div', { key: i }, h('span', { className: 'rpw-soft' }, when ? `obrót ${when}` : ''), h('span', null, what))) : h('span', { className: 'rpw-soft' }, 'Historia pojawi się po uruchomieniu.'))); })));
+        opened.includes(v.name) && h('div', { className: 'rpg-hist' }, (history[v.name] || []).length ? [...history[v.name]].reverse().map(([when, what], i) => h('div', { key: i }, h('span', { className: 'rpw-soft' }, when ? `obrót ${when}` : ''), h('span', null, what))) : h('span', { className: 'rpw-soft' }, 'Historia pojawi się po uruchomieniu.'))); }),
+        memory.length > list.length && h('p', { className: 'rpg-note rpw-soft' }, `Ukryte tutaj: ${memory.filter((v) => !list.includes(v)).map((v) => v.name).join(', ')}`),
+        h('div', { className: 'rpg-row is-new' }, ports.filter((p) => p.id === 'var.+').map((p) => h(React.Fragment, { key: p.id }, rows.dot(p))), h('button', { type: 'button', title: 'Upuść tu linię z wynikiem albo kliknij', onClick: () => act.current.newVariable(step.id) }, '+ nowa zmienna'))));
     }
     return h('div', { ...common, 'aria-label': title, className: ['rpg-node', ...cls].filter(Boolean).join(' '), style: place }, head,
       h('div', { className: 'rpg-body' }, rows.exits, rows.gives, rows.takes, rows.error,
@@ -285,7 +291,7 @@ function createGraphEditor(React, api, kit) {
   /* „Zapytaj” raz: odpowiedź idzie do zmiennej, a gdy ona już coś ma, pytania nie ma. */
   function Remember({ macro, step, field, edit }) {
     const set = step.args.remember || '';
-    const line = !set && macro.remembers[step.id];
+    const line = !set && (macro.remembers[step.id] || {}).result;
     const name = set === AGAIN ? '' : set || line || '';
     const kind = step.args.answer || 'text';
     const pick = async (value) => {
@@ -321,6 +327,36 @@ function createGraphEditor(React, api, kit) {
   }
 
   const ROWS = { switch: ['Drogi', 'Dodaj drogę'], ask_way: ['Przyciski', 'Dodaj przycisk'], together: ['Drogi, które pracują naraz', 'Dodaj drogę'], result: ['Co makro oddaje', 'Dodaj wynik'], perceptron: ['Wejścia: na co patrzy', 'Dodaj wejście', 'wejscie'] };
+  const ANSWERS = [['text', 'tekst'], ['number', 'liczba'], ['yes_no', 'tak albo nie'], ['path', 'ścieżka pliku albo folderu'], ['password', 'hasło (kropki)']];
+  /* „Zapytaj”: kolejne pytania w tym samym okienku. */
+  function Questions({ step, edit }) {
+    const rows = step.rows || [];
+    const names = rows.map((r) => r.name);
+    const save = (next, renamed) => edit('place', { places: [{ step: step.id, rows: next, ...(renamed ? { renamed } : {}) }] });
+    const set = (i, more, renamed) => save(rows.map((q, j) => (j === i ? { ...q, ...more } : q)), renamed);
+    return h('div', { className: 'rpg-sep' }, h('h3', null, 'Więcej pytań naraz'), h('p', { className: 'rpw-soft' }, 'Wszystkie pojawią się w jednym okienku. Każde ma na klocku własną kropkę z odpowiedzią.'),
+      rows.map((r, i) => h('div', { key: i, className: 'rpw-box' },
+        h('div', { className: 'rpg-line' }, h('label', null, 'Nazwa', h(Draft, { value: r.name, onSave: (t) => { const name = clean(t); return name && !names.includes(name) ? set(i, { name }, { [r.name]: name }) : false; } })), h(Btn, { square: true, 'aria-label': `Usuń pytanie ${r.name}`, onClick: () => save(rows.filter((q) => q !== r)) }, '×')),
+        h('label', null, 'Pytanie', h(Draft, { value: show(r.value), placeholder: r.name, onSave: (value) => set(i, { value }) })),
+        h('label', null, 'Rodzaj odpowiedzi', h(Select, { label: `Rodzaj odpowiedzi ${r.name}`, value: r.answer || 'text', options: ANSWERS, onPick: (answer) => set(i, { answer }) })))),
+      h(Btn, { className: 'rpw-add', onClick: () => save([...rows, { name: free('pytanie', names) }]) }, 'Dodaj pytanie'));
+  }
+
+  /* „Zmień pamięć”: kolejne zmienne w tym samym miejscu makra. */
+  function Changes({ macro, step, block, wires, link, edit }) {
+    const rows = step.rows || [];
+    const save = (next, renamed) => edit('place', { places: [{ step: step.id, rows: next, ...(renamed ? { renamed } : {}) }] });
+    const set = (i, more, renamed) => save(rows.map((q, j) => (j === i ? { ...q, ...more } : q)), renamed);
+    const left = macro.memory.map((v) => v.name).filter((n) => n !== step.args.name && !rows.some((r) => r.name === n));
+    const hows = block.fields.find((f) => f.name === 'how').choices.map((c) => [c.value, c.label]);
+    return h('div', { className: 'rpg-sep' }, h('h3', null, 'Więcej zmiennych'),
+      rows.map((r, i) => h('div', { key: r.name, className: 'rpw-box' },
+        h('div', { className: 'rpg-line' }, h('label', null, 'Zmienna', h(Select, { label: `Zmienna ${i + 2}`, value: r.name, options: [r.name, ...left].map((n) => [n, n]), onPick: (name) => set(i, { name }, { [r.name]: name }) })), h(Btn, { square: true, 'aria-label': `Usuń zmianę ${r.name}`, onClick: () => save(rows.filter((q) => q !== r)) }, '×')),
+        h('label', null, 'Co zrobić', h(Select, { label: `Co zrobić z ${r.name}`, value: r.how || 'set', options: hows, onPick: (how) => set(i, { how }) })),
+        r.how !== 'clear' && h(React.Fragment, null, !wires.some((w) => w.to[0] === step.id && w.to[1] === 'row.' + r.name) && h('label', null, 'Wartość', h(Draft, { value: show(r.value), placeholder: 'linia albo {nazwa}', onSave: (value) => set(i, { value }) })), link('in', 'row.' + r.name, r.name)))),
+      left.length > 0 ? h(Btn, { className: 'rpw-add', onClick: () => save([...rows, { name: left[0], how: step.args.how === 'clear' ? 'clear' : 'set' }]) }, 'Dodaj zmienną') : h('p', { className: 'rpw-soft' }, 'Wszystkie zmienne z Pamięci już tu są.'));
+  }
+
   function RowFields({ macro, step, block, wires, edit }) {
     const rows = step.rows || [];
     const values = block.own_rows === 'values';
@@ -401,8 +437,9 @@ function createGraphEditor(React, api, kit) {
         block.name === 'start' && h(Outside, { macro, edit, send: ctx.send, autostart: ctx.autostart }),
         !own && block.fields.filter((f) => !f.advanced).map(field),
         block.name === 'macro' && h(MacroFields, { step, macros: ctx.macros, wired, link, edit, open: ctx.open }),
-        ports.filter((p) => p.side === 'in' && /^(name|row)\./.test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? `{${p.label}} w treści` : p.label), link('in', p.id, p.label))),
-        block.own_rows && h(RowFields, { macro, step, block, wires, edit }),
+        ports.filter((p) => p.side === 'in' && (block.own_rows === 'changes' ? /^name\./ : /^(name|row)\./).test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? `{${p.label}} w treści` : p.label), link('in', p.id, p.label))),
+        block.own_rows === 'questions' && h(Questions, { step, edit }), block.own_rows === 'changes' && h(Changes, { macro, step, block, wires, link, edit }),
+        ['cases', 'values'].includes(block.own_rows) && h(RowFields, { macro, step, block, wires, edit }),
         block.name === 'input' && h(Params, { macro, edit }),
         block.name === 'memory' && h(MemoryFields, { macro, step, edit }),
         !own && block.fields.some((f) => f.advanced) && h('details', null, h('summary', null, 'Zaawansowane'), h('div', { className: 'rpg-field', style: { marginTop: 8, gap: 10 } }, block.fields.filter((f) => f.advanced).map(field))),
@@ -565,7 +602,13 @@ function createGraphEditor(React, api, kit) {
     const pickGroup = (g) => { setGrp(g && g.id); setPicked(g ? g.steps : []); setLine(null); setHelp(null); };
     const toggle = (g) => { setMoved({}); edit('group', { group: g.id, closed: !g.closed }).then((ok) => ok && pickGroup(g)); };
     const makeGroup = () => { const ids = tops(sel); if (!ids.length) return; const had = groups.map((g) => g.id); send('group', { macro: macro.id, steps: ids, name: ids.length > 1 ? `${nameAt(ids[0])} … ${nameAt(ids[ids.length - 1])}` : nameAt(ids[0]), closed: true }).then((r) => { const made = r && (r.macro.groups || []).find((g) => !had.includes(g.id)); if (made) pickGroup(made); }); };
-    act.current = { toggle, group: pickGroup, select: (id) => { setPicked([id]); setGrp(null); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
+    const newVariable = async (sid) => {
+      const name = free('zmienna', [...macro.memory, ...macro.params].map((v) => v.name));
+      const shown = steps[sid].args.show;
+      if (await edit('memory', { variables: [...macro.memory, { name, type: 'text' }] }) && !empty(shown)) await edit('change', { step: sid, args: { show: [...shown, name] } });
+      act.current.select(sid);
+    };
+    act.current = { toggle, newVariable, group: pickGroup, select: (id) => { setPicked([id]); setGrp(null); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
 
     // --- mysz na płótnie ---
     const down = (e) => {
@@ -675,7 +718,7 @@ function createGraphEditor(React, api, kit) {
     const same = (name, value) => { const text = JSON.stringify(value); if (!cache[name] || cache[name].text !== text) cache[name] = { text, value }; return cache[name].value; };
     const setOf = (id) => { const text = wiredOf(id); const name = 'w' + id; if (!cache[name] || cache[name].text !== text) cache[name] = { text, value: new Set(text ? text.split(',') : []) }; return cache[name].value; };
     const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, states[s.id] || null), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
-      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: macro.remembers[s.id], memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
+      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: Object.values(macro.remembers[s.id] || {}).join(', '), memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
     const frames = []; const nodes = [];
     each(macro.steps, (s) => { if (!hidden[s.id]) (FRAMES.includes(s.block) ? frames : nodes).push(s); });
     const shut = groups.filter((g) => g.closed); const spread = groups.filter((g) => !g.closed);
@@ -1070,7 +1113,7 @@ function createMacroWindow(React, api) {
     [/^an order line and a data line.*/, () => 'Gruba linia kolejności i cienka linia danych nie łączą się ze sobą.'],
     [/^a block can't be joined with itself/, () => 'Klocek nie może łączyć się sam ze sobą.'],
     [/^an order line can't cross.*/, () => 'Linia kolejności nie przechodzi przez brzeg ramki. Użyj kropek na jej krawędzi.'],
-    [/^this would run in circles.*/, () => 'To zrobiłoby pętlę bez końca. Do powtarzania służy ramka „Powtórz” albo „Dla każdego”.'],
+    [/^this would run in circles.*/, () => 'To zrobiłoby pętlę bez końca. Do powtarzania służy ramka „Powtórz” albo „Dla każdego”. Wolno wrócić do klocka „Zapytaj”, bo on czeka na Ciebie.'],
     [/^a value leaves a loop.*/, () => 'Wartość z wnętrza pętli wychodzi na zewnątrz przez Pamięć, bo w każdym obrocie jest inna.'],
     [/^these calculations would need.*/, () => 'Te obliczenia czekałyby na siebie nawzajem.'],
     [/^a calculation has no moment.*/, () => 'Obliczenie nie ma własnej chwili w makrze, więc zapisz je klockiem „Zmień pamięć”.'],
@@ -1079,10 +1122,14 @@ function createMacroWindow(React, api) {
     [/^one of the parallel ways can't end the round.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć obrotu. Poprowadź linię z „wszystkie gotowe”.'],
     [/^one of the parallel ways can't end the macro.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć makra. Wstaw „Wynik” za „wszystkie gotowe”.'],
     [/^a graph needs exactly one input.*/, () => 'Graf musi mieć dokładnie jeden klocek „Wejście”.'],
+    [/^\{(.+?)\} is not in memory and has no line; did you mean \{(.+?)\}.*/, (a, b) => `{${a}} nie ma w Pamięci. Czy chodziło o {${b}}?`],
     [/^\{(.+?)\} is not in memory and has no line/, (a) => `{${a}} nie ma w Pamięci ani wśród parametrów i nie prowadzi do niego linia.`],
     [/^(\w+(?:, \w+)*) is empty$/, () => 'Wymagane pole jest puste. Wpisz wartość albo podłącz linię.'],
     [/^(\w+) in memory is still empty/, (a) => `Zmienna ${a} w Pamięci jest jeszcze pusta.`],
     [/^step (\d+) \((\w+)\) has not given its result yet/, (a) => `Klocek ${a} jeszcze nie pracował, więc nie ma jego wyniku.`],
+    [/^two questions save their answers in (.+?), so.*/, (a) => `Dwa pytania zapisują odpowiedź w zmiennej ${a}, więc druga zastąpi pierwszą. Daj każdej własną zmienną: upuść linię na „nowa zmienna” w Pamięci.`],
+    [/^the exit code is always 0 here.*/, () => 'Tutaj kod wyjścia to zawsze 0, bo inny kod wychodzi z komendy przez „błąd”. Poprowadź do tego klocka linię z „błąd”.'],
+    [/^no answer yet: .*/, () => 'Odpowiedz na wszystkie pytania.'],
     [/^there is no '(.+?)' in memory.*/, (a) => `W Pamięci nie ma zmiennej „${a}”.`],
     [/^(.+?) must be one of (.*); got (.*)/s, (a, b) => `${a}: wybierz jedno z: ${b}.`],
     [/^every row needs its own name/, () => 'Każdy wiersz musi mieć własną nazwę.'],
@@ -1841,6 +1888,22 @@ function createMacroWindow(React, api) {
       h('span', { className: 'rpw-soft' }, 'W terminalu: ', h('code', null, command)));
   }
 
+  /* Kilka pytań z jednego klocka „Zapytaj”: jedno okienko, jedna odpowiedź. */
+  function Form({ ask, reply }) {
+    const [said, setSaid] = useState(() => Object.fromEntries(ask.fields.map((f) => [f.id, show(f.was)])));
+    const [picking, setPicking] = useState('');
+    const set = (id, v) => setSaid((old) => ({ ...old, [id]: v }));
+    const ready = ask.fields.every((f) => (f.answer === 'password' ? said[f.id] : said[f.id].trim()));
+    return h('form', { style: { display: 'flex', flexDirection: 'column', gap: 8 }, onSubmit: (e) => { e.preventDefault(); if (ready) reply(said); } },
+      ask.fields.map((f, i) => h('div', { key: f.id, style: { display: 'flex', flexDirection: 'column', gap: 4 } }, h('label', null, f.question, f.buttons
+        ? h('select', { value: said[f.id], onChange: (e) => set(f.id, e.target.value) }, h('option', { value: '' }, 'wybierz'), f.buttons.map((b) => h('option', { key: b, value: b }, b)))
+        : h('input', { autoFocus: i === 0, type: f.answer === 'password' ? 'password' : 'text', autoComplete: f.answer === 'password' ? 'new-password' : 'off', inputMode: f.answer === 'number' ? 'decimal' : undefined, placeholder: { number: 'Liczba', path: 'Pełna ścieżka, np. /home/…' }[f.answer], value: said[f.id], onChange: (e) => set(f.id, e.target.value) })),
+      f.answer === 'path' && h('div', { className: 'rpw-row' }, h(Btn, { onClick: () => setPicking(picking === f.id ? '' : f.id), 'aria-expanded': picking === f.id }, 'Wybierz…')),
+      picking === f.id && h(FolderPicker, { files: true, many: true, start: said[f.id], onPick: (v) => set(f.id, v), onClose: () => setPicking('') }))),
+      ask.fields.some((f) => f.answer === 'password') && h('span', { className: 'rpw-soft' }, `Hasło zostaje tylko w pamięci do ${ask.fields.filter((f) => f.answer === 'password').every((f) => f.session) ? 'wyłączenia silnika' : 'końca tego uruchomienia'}. Nie trafia na dysk, do schowka ani do modelu.`),
+      h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: !ready }, 'Odpowiedz')));
+  }
+
   function RunBar({ macro, edit: change, blocks, numbers, onStep }) {
     const run = macro.run;
     // gdy makro stoi w środku klocka „Makro”, poprawka kroku dotyczy tamtego makra
@@ -1852,7 +1915,7 @@ function createMacroWindow(React, api) {
     const [picking, setPicking] = useState(false);
     const [start, setStart] = useState('');
     const [big, setBig] = useState(true);           // obraz do wskazania od razu na całe okno
-    useEffect(() => { setAnswer(''); setStart(''); setBig(true); setPicking(false); }, [question && question.step, question && question.shot, status]);
+    useEffect(() => { setAnswer((question && show(question.was)) || ''); setStart(''); setBig(true); setPicking(false); }, [question && question.step, question && question.shot, status]);
     const earlier = (run && run.at && !macro.wires && siblingsBefore(macro.steps, run.at)) || [];
     const from = start ? { start } : {};
     const nameOfStep = (s) => { const b = blocks.find((x) => x.name === s.block); return `${numbers[s.id]}. ${s.title || (b ? b.title : s.block)}`; };
@@ -1864,7 +1927,7 @@ function createMacroWindow(React, api) {
       running: `Działa: krok ${(run && run.step) || '…'}. Esc zatrzymuje makro.`,
       failed: `Zatrzymane na kroku ${run && run.step}. ${run && polish(run.error || '')} Popraw go i wznów, wcześniejsze kroki się nie powtórzą.`,
       stopped: `Wstrzymane. Wznowienie ruszy od ${at}.`,
-      waiting: question && question.windows && question.none ? `Nie ma okna „${question.window}”. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.windows ? `Do „${question.window}” pasuje kilka okien. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + question.question,
+      waiting: question && question.windows && question.none ? `Nie ma okna „${question.window}”. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.windows ? `Do „${question.window}” pasuje kilka okien. Które wybrać? Makro zapamięta to okno, także gdy zmienisz w nim kartę.` : question && question.spot ? polish(question.question) : question && question.note ? `Notatka modelu do siebie${question.rounds.length ? ` (powtórzenie ${question.rounds.join(', ').replace(/ of /g, ' z ')})` : ''}: ${question.question}` : question && question.consent ? (CONSENTS[question.consent] || (() => question.question))(question.subject) : question && (question.who === 'model' ? 'Pytanie do modelu, ale możesz odpowiedzieć sam: ' : '') + (question.fields ? 'Makro ma do Ciebie pytania.' : question.question),
       done: 'Skończone.',
     }[status];
     const spot = status === 'waiting' && question.spot;
@@ -1887,8 +1950,10 @@ function createMacroWindow(React, api) {
       status === 'waiting' && question.plan && question.plan.length > 0 && h(Plan, { plan: question.plan }),
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
         h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj')),
+      status === 'waiting' && question.after && h('span', { className: 'rpw-alert' }, `Poprzednio: ${question.after}`),
+      status === 'waiting' && question.fields && h(Form, { key: question.step + run.started + (question.after || ''), ask: question, reply }),
       status === 'waiting' && question.buttons && h('div', { className: 'rpw-row' }, question.buttons.map((b, i) => h(Btn, { key: b, main: i === 0, onClick: () => reply(b) }, b))),
-      status === 'waiting' && !question.consent && !spot && !many && !question.buttons && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (question.answer === 'password' ? answer : answer.trim()) reply(answer); } },
+      status === 'waiting' && !question.consent && !spot && !many && !question.buttons && !question.fields && h('form', { className: 'rpw-row', onSubmit: (e) => { e.preventDefault(); if (question.answer === 'password' ? answer : answer.trim()) reply(answer); } },
         h('input', { className: 'rpw-grow', 'aria-label': 'Odpowiedź', type: question.answer === 'password' ? 'password' : 'text', autoComplete: question.answer === 'password' ? 'new-password' : 'off',
           placeholder: { number: 'Liczba', path: 'Pełna ścieżka, np. /home/…', password: 'Hasło' }[question.answer] || 'Odpowiedź', inputMode: question.answer === 'number' ? 'decimal' : undefined, value: answer, onChange: (e) => setAnswer(e.target.value), style: { minWidth: 140 } }),
         question.answer === 'path' && h(Btn, { onClick: () => setPicking(!picking), 'aria-expanded': picking }, 'Wybierz…'),

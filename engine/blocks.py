@@ -45,6 +45,14 @@ class NeedsSpot(Exception):
         self.field, self.shot = field, shot
 
 
+class Failed(ValueError):
+    """Klocek się nie udał, ale ma wynik, np. kod wyjścia komendy. W grafie jest dostępny za kropką „błąd”."""
+
+    def __init__(self, text: str, output: dict):
+        super().__init__(text)
+        self.output = output
+
+
 class NeedsWindow(ValueError):
     """Do nazwy pasuje kilka okien albo żadne, więc człowiek wskaże jedno z listy, a krok ruszy od nowa."""
 
@@ -186,7 +194,7 @@ class Block:
     outputs: dict[str, tuple[str, str]] = field(default_factory=dict)   # pola wyniku: nazwa -> (etykieta, rodzaj)
     gives: Gives | None = None          # None: klocek nic nie zwraca
     exits: dict[str, str] = field(default_factory=dict)     # wyjścia w grafie: wynik klocka -> etykieta; puste = jedno „dalej”
-    own_rows: str = ""                  # wiersze dodawane przez człowieka: cases (wyjścia) | values (wejścia)
+    own_rows: str = ""                  # wiersze dodawane przez człowieka: cases (wyjścia) | values (wejścia) | questions („Zapytaj”) | changes („Zmień pamięć”)
     ways: str = ""                      # pole z listą, której każda pozycja jest osobnym wyjściem; wynik ma wtedy pole answer
     pure: bool = False                  # tylko liczy, więc w grafie nie ma kolejności
     uses: str = ""                      # „mouse”: potrzebuje myszy albo okna
