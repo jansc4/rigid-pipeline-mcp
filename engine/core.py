@@ -203,7 +203,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             macro["touched"] = True     # od teraz zmiany modelu są oznaczane do przejrzenia
             self.user_edits[macro["id"]] = self.user_edits.get(macro["id"], 0) + 1
         stack = self.undo.setdefault(macro["id"], [])
-        stack.append(copy.deepcopy({k: macro[k] for k in ("name", "desc", "params", "steps", "wires", "memory") if k in macro}))
+        stack.append(copy.deepcopy({k: macro[k] for k in ("name", "desc", "params", "steps", "wires", "memory", "groups") if k in macro}))
         del stack[:-UNDO_STEPS]
         macro.setdefault("changes", []).append({"by": by, "text": text, "at": time.time()})
         del macro["changes"][:-30]
@@ -492,6 +492,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                 self.undo[x["id"]].pop()
                 x["changes"].pop()
                 raise
+            if after not in (None, "") and not link:
+                self._join_group(x, steps[i - 1], new)
         self._save_macro(x)
         return x
 
@@ -626,6 +628,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
             raise MacroError("nothing to undo")
         if by == "user":
             self.user_edits[x["id"]] = self.user_edits.get(x["id"], 0) + 1
+        x.pop("groups", None)
         x.update(stack.pop())
         self._check_place(x)
         self._save_macro(x)
@@ -1364,6 +1367,12 @@ class Engine(GraphRun, GraphEdit, InnerRuns):
                               "consent": consent.what, "subject": consent.subject,
                               "key": consent.key, "plan": consent.plan, "lasting": consent.lasting}
                 return ("waiting",)
+            # komu poprowadzono drogę dla błędów, tego nie pytamy o brakujący element ani okno
+            if (lost and step["args"].get(lost.field) or many and str(many).startswith("there is no")) and self._takes_error(x, run, sid):
+                if lost:
+                    result["shot"] = lost.shot
+                self._error_way(x, run, sid, _message(lost or many), result)
+                return None
             if lost:
                 run["steps"][sid] = {"state": "waiting"}
                 run["ask"] = {"step": sid, "question": str(lost), "who": "user", "spot": lost.field, "shot": lost.shot}

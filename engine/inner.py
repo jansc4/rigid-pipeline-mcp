@@ -178,12 +178,11 @@ class InnerRuns:
             work(todo[0])
         with self.lock:
             x = self.macros[run["macro"]]
+            broken = next((s for s in subs if s["status"] == "failed"), None)
+            if broken and mid not in self.stopping and self._error_way(x, run, sid, broken["error"]):
+                return None
             if first := self._first(subs):
                 if not ways and first["status"] == "failed":
-                    if any(w["from"] == [sid, "error"] for w in x["wires"]):
-                        run["below"].pop(sid)
-                        self._error_way(x, run, sid, first["error"])
-                        return None
                     run["steps"][sid] = {"state": "failed", "error": first["error"]}
                 run["ask"] = first["ask"]
                 return first["status"], first["error"], first.get("shot")

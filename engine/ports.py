@@ -136,7 +136,7 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
         out += [Port(f"arg.{p['name']}", "in", p["type"], p["name"]) for p in face["params"] if m.needed(p, [], values)]
         out += [Port(f"result.{r['name']}", "out", r["type"], r["name"]) for r in face["results"]]
     if block.gives:
-        out.append(Port("result", "out", known_type(block.result_kind(args)), "wynik"))
+        out.append(Port("result", "out", known_type(block.result_kind(args)), "komunikat" if block.name == "on_error" else "całość" if any(name == "wynik" for name, _ in block.outputs.values()) else "wynik"))
         out += [Port(f"result.{k}", "out", known_type(kind), label) for k, (label, kind) in block.outputs.items()]
     return out
 

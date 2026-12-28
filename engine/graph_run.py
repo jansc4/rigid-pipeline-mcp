@@ -6,6 +6,8 @@ Uruchomienie grafu trzyma dodatkowo:
     taken    [linia]                      którędy szło makro (w tym obrocie)
     history  {zmienna: [[obrót, wartość]]}
     result   to, co oddał klocek „Wynik”
+    fault    ostatni błąd, który poszedł dalej zamiast zatrzymać makro
+    caught   [klocek „Gdy błąd”]          które już złapały błąd; każdy łapie raz na uruchomienie albo obrót
 Zgody, zatrzymywanie, wskazywanie elementów i wznawianie są wspólne ze zwykłymi makrami.
 """
 
@@ -17,6 +19,7 @@ from typing import Any
 from engine import graph, macros as m
 from engine.blocks import Block, Context
 from engine.macros import MacroError
+from engine.polish import polish
 from engine.ports import FRAMES, exits, is_graph, main_exit, ports
 
 HISTORY = 100
@@ -30,7 +33,7 @@ class GraphRun:
         if not is_graph(x):
             return {}
         run = self.runs.get(x["id"]) or {}
-        return {"wires": x["wires"], "memory": x["memory"],
+        return {"wires": x["wires"], "memory": x["memory"], "groups": x.get("groups", []),
                 "ports": {s["id"]: [p.view() for p in ports(x, self.blocks[s["block"]], s)] for s, _ in m.walk(x["steps"]) if s["block"] in self.blocks},
                 "taken": run.get("taken", []), "history": run.get("history", {}), "result": run.get("result")}
 
@@ -135,7 +138,7 @@ class GraphRun:
             raise MacroError("a graph needs exactly one input block")
         if crossed := graph.crossing(x, self.blocks, x["wires"]):
             raise MacroError(crossed[1])
-        run.update(outs={}, taken=[], history={}, result=None)
+        run.update(outs={}, taken=[], history={}, result=None, fault=None, caught=[])
         for s in x["steps"]:
             if s["block"] == "start":
                 output = self.starts.values(self._inputs(x, run, s), run.get("event"))
@@ -181,6 +184,7 @@ class GraphRun:
         for sid in inside:
             for part in ("steps", "frames", "outs"):
                 run[part].pop(sid, None)
+        run["caught"] = [c for c in run.get("caught", []) if c not in inside]
         gone = {w["id"] for w in x["wires"] if w["from"][0] in inside or w["from"] == [loop["id"], "each"]}
         run["taken"][:] = [t for t in run["taken"] if t not in gone]
         frame = run["frames"][loop["id"]]
@@ -213,6 +217,12 @@ class GraphRun:
         elif kind == "change":
             self._store(x, run, sid, args["name"], args["value"], args["how"])
             way = None
+        elif kind == "on_error":
+            fault = run.get("fault") or {"message": "", "text": "", "block": "", "number": 0}
+            run["steps"][sid] = {"state": "done", "output": fault["message"]}
+            self._give(x, run, sid, {"result": fault["message"], **{f"result.{k}": fault[k] for k in ("text", "block", "number")}})
+            self._follow(x, run, sid, "ok")
+            return None
         elif kind == "ask_way":
             if not step.get("rows"):
                 raise MacroError("this question has no buttons")
@@ -245,14 +255,59 @@ class GraphRun:
         self._follow(x, run, sid, way)
 
     def _error_way(self, x: dict, run: dict, sid: str, error: str, result: dict | None = None) -> bool:
-        """Błąd ma swoje wyjście; bez linii zatrzymuje makro jak zawsze."""
-        if not any(w["from"] == [sid, "error"] for w in x["wires"]):
+        """Błąd idzie swoją linią, a bez niej do klocka „Gdy błąd”. Gdy nie ma żadnego z nich, zatrzymuje makro."""
+        wired = any(w["from"] == [sid, "error"] for w in x["wires"])
+        catcher = None if wired else self._catcher(x, run, sid)
+        if not wired and catcher is None:
             return False
+        run["fault"] = self._fault(x, run, sid, error)
+        run["below"].pop(sid, None)
         run["steps"][sid] = {**(result or {}), "state": "failed", "error": error, "way": "error"}
         run.get("memory", {}).pop(sid, None)
-        self._follow(x, run, sid, "error")
+        if wired:
+            self._follow(x, run, sid, "error")
+        else:
+            home = next(iter(m.ancestors(x, catcher)), None)
+            for loop in m.ancestors(x, sid):        # pętle między błędem a klockiem „Gdy błąd” kończą się tutaj
+                if loop == home:
+                    break
+                run["frames"].pop(loop, None)
+                run["steps"][loop] = {"state": "failed", "error": error}
+            run["caught"] = [*run.get("caught", []), catcher]
+            run["at"] = catcher
         self._save_run(run)
         return True
+
+    def _catcher(self, x: dict, run: dict, sid: str) -> str | None:
+        """Klocek „Gdy błąd” z tej samej ramki albo z najbliższej dookoła. Droga klocka „Naraz” nie wychodzi poza siebie:
+        błąd łapie dopiero makro, gdy pozostałe drogi staną."""
+        around: list[str | None] = [*m.ancestors(x, sid), None]
+        if "way" in run:
+            around = around[:around.index(run["scope"])]
+        for home in around:
+            for s in m.find(x, home)["steps"] if home else x["steps"]:
+                if s["block"] == "on_error" and s["args"].get("which", "all") == "all" and s["id"] not in run.get("caught", []):
+                    return s["id"]
+        return None
+
+    def _takes_error(self, x: dict, run: dict, sid: str) -> bool:
+        return is_graph(x) and (any(w["from"] == [sid, "error"] for w in x["wires"]) or self._catcher(x, run, sid) is not None)
+
+    def _fault(self, x: dict, run: dict, sid: str, error: str) -> dict:
+        """Co się stało i gdzie, słowami dla człowieka. Błąd z wnętrza innego makra podaje też tamten klocek."""
+        names, deepest = [], None
+        for place in [{"macro": run["macro"], "at": sid}, *(p for p in self._path(run)[1:])]:
+            inner = self.macros[place["macro"]]
+            if not place["at"] or not m.locate(inner["steps"], place["at"]):
+                continue
+            step = m.find(inner, place["at"])
+            title = step.get("title") or (step.get("face") or {}).get("name") or (self.blocks[step["block"]].title if step["block"] in self.blocks else step["block"])
+            if step["block"] != "together":
+                names.append(title)
+            if place["macro"] == run["macro"]:
+                deepest = place["at"]
+        block, number, text = " → ".join(names), m.number_of(x, deepest or sid), polish(error)
+        return {"message": f"{block} (klocek {number}): {text}", "text": text, "block": block, "number": number}
 
     def _answered(self, x: dict, run: dict, step: dict, answer: Any) -> None:
         if step["block"] == "ask_way":

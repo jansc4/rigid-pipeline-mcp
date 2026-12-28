@@ -96,14 +96,84 @@ class GraphEdit:
         for w in list(x["wires"]):
             if w["to"][0] in ids and (w["from"][0] in ids or w.get("type")):
                 x["wires"].append({**w, "id": graph.new_id(), "from": [ids.get(w["from"][0], w["from"][0]), w["from"][1]], "to": [ids[w["to"][0]], w["to"][1]]})
+        for g in list(x.get("groups", [])):
+            if set(g["steps"]) <= set(ids):
+                x["groups"].append({**g, "id": graph.new_id("g"), "steps": [ids[s] for s in g["steps"]]})
         self._save_macro(x)
         return x
+
+    # --- grupy ----------------------------------------------------------------
+
+    def op_group(self, by: str, macro: str, steps: list | None = None, group: str = "", name: str | None = None,
+                 closed: bool | None = None, add: list | None = None, take: list | None = None) -> dict:
+        """Nowa grupa z podanych klocków albo zmiana istniejącej: nazwa, zamknięcie, dołożone i wyjęte klocki."""
+        x = self._graph_of(macro)
+        g = _group(x, group) if group else {"id": graph.new_id("g"), "name": "Grupa", "steps": self._several(x, steps), "closed": False}
+        joining = self._several(x, add) if add else []
+        leaving = {m.step_id(x, s) for s in take or []}
+        homes = {next(iter(m.ancestors(x, s)), None) for s in [*g["steps"], *joining]}
+        if len(homes) > 1:
+            raise MacroError("the selected blocks must be in the same loop or all outside of loops")
+        if name is not None and not str(name).strip():
+            raise MacroError("a group needs a name")
+        self._change(x, by, "group")
+        groups = x.setdefault("groups", [])
+        if group:
+            g = _group(x, group)
+        else:
+            joining = g["steps"]
+            groups.append(g)
+        for other in groups:
+            other["steps"] = [s for s in other["steps"] if s not in leaving and not (other is not g and s in joining)]
+        g["steps"] += [s for s in joining if s not in g["steps"]]
+        if name is not None:
+            g["name"] = str(name).strip()
+        if closed is not None and bool(closed) != g["closed"]:
+            self._close(x, g, bool(closed))
+        self._save_macro(x)
+        return x
+
+    def op_ungroup(self, by: str, macro: str, group: str) -> dict:
+        """Znika sama grupa, klocki zostają."""
+        x = self._graph_of(macro)
+        g = _group(x, group)
+        self._change(x, by, "ungroup")
+        g = _group(x, group)
+        if g["closed"]:
+            self._close(x, g, False)
+        x["groups"].remove(g)
+        self._save_macro(x)
+        return x
+
+    def _close(self, x: dict, g: dict, closed: bool) -> None:
+        """Po zamknięciu klocki stojące dalej w tym samym rzędzie podsuwają się bliżej, a po otwarciu wracają."""
+        inside = [m.find(x, s) for s in g["steps"]]
+        left, top = min(s.get("x", 0) for s in inside), min(s.get("y", 0) for s in inside)
+        right = max(s.get("x", 0) + s.get("w", WIDTH) for s in inside)
+        bottom = max(s.get("y", 0) + s.get("h", 220) for s in inside)
+        gap = max(0, right - left - WIDTH) if closed else g.pop("gap", 0)
+        for s in m.locate(x["steps"], g["steps"][0])[0]:
+            beyond = s.get("x", 0) >= (right if closed else left + WIDTH) - 20
+            if s not in inside and s["block"] != "memory" and beyond and top - 200 < s.get("y", 0) < bottom:
+                for one, _ in m.walk([s]):
+                    one["x"] = one.get("x", 0) + (-gap if closed else gap)
+        g["closed"] = closed
+        if closed:
+            g["gap"] = gap
+
+    def _join_group(self, x: dict, old: dict, new: dict) -> None:
+        """Klocek dodany za klockiem z otwartej grupy należy do niej. Za zamkniętą staje obok."""
+        g = next((g for g in x.get("groups", []) if old["id"] in g["steps"]), None)
+        if g and not g["closed"]:
+            g["steps"].append(new["id"])
+        elif g:
+            new["x"] = min(m.find(x, s).get("x", 0) for s in g["steps"]) + graph.GAP
 
     # --- zwijanie -------------------------------------------------------------
 
     def op_fold(self, by: str, macro: str, steps: list, name: str) -> dict:
         x = self._graph_of(macro)
-        chosen = [s for s in self._several(x, steps) if m.find(x, s)["block"] not in ("input", "start", "memory", "result")]
+        chosen = [s for s in self._several(x, steps) if m.find(x, s)["block"] not in ("input", "start", "memory", "result", "on_error")]
         if not chosen:
             raise MacroError("select the blocks to fold first")
         homes = {next(iter(m.ancestors(x, s)), None) for s in chosen}
@@ -346,6 +416,13 @@ class _Fold:
 def _blank(block) -> dict:
     return {"id": "new", "block": block.name, "args": {}, **({"steps": []} if block.name in FRAMES else {}),
             **({"rows": [{"name": "1"}]} if block.own_rows else {})}
+
+
+def _group(x: dict, gid: str) -> dict:
+    found = next((g for g in x.get("groups", []) if g["id"] == gid), None)
+    if found is None:
+        raise MacroError("there is no such group")
+    return found
 
 
 def _fresh(step: dict, ids: dict[str, str], dx: float, dy: float) -> dict:

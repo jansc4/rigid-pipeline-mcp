@@ -37,6 +37,17 @@ MODULE.add("change", "Zmień pamięć", "Changes a variable exactly here. how: s
            kind="logic", graph_only=True,
            name=text("Zmienna"), how=choice("Co zrobić", {"set": "ustaw", "add": "dodaj liczbę", "append": "dopisz do listy", "clear": "wyczyść"}, "set"),
            value=ANY(text("Wartość", "")))
+MODULE.add("on_error", "Gdy błąd", "Goes on from here when a block fails and has no error line of its own. which=all catches every such block of this loop "
+           "and the loops inside it; which=wired only the error lines drawn to it. Gives the message, the text, the block's name and number.",
+           help="Makro przeskakuje tutaj, gdy któryś klocek się nie uda, i idzie dalej stąd zamiast się zatrzymać. Daje treść błędu "
+                "i nazwę klocka.\n\n"
+                "Wystarczy jeden na całe makro i nie trzeba do niego prowadzić linii: łapie błędy wszystkich klocków, które nie mają "
+                "własnej linii z kropki „błąd”. Łapie też to, że nie widać elementu albo nie ma okna. Wstawiony do ramki pętli łapie "
+                "błędy tylko w niej, a potem rusza następny obrót. Kolejny błąd, już po złapaniu pierwszego, zatrzymuje makro.\n\n"
+                "Przykład: poprowadź „komunikat” do pola „Treść” w klocku „Powiadomienie”, a „dalej” do jego wejścia.",
+           kind="logic", graph_only=True, gives=Gives("komunikat", "text", "Kliknij (klocek 5): Nie widzę tego elementu."),
+           outputs={"text": ("sama treść", "text"), "block": ("nazwa klocka", "text"), "number": ("numer klocka", "number")},
+           which=choice("Które błędy", {"all": "wszystkie bez własnej linii", "wired": "tylko z podłączonych linii"}, "all"))
 MODULE.add("result", "Wynik", "Ends the macro and gives its results, one per row.",
            help="Kończy makro i oddaje jego wyniki, po jednym w wierszu.\n\n"
                 "Gdy to makro jest klockiem w innym makrze, każdy wiersz staje się jego wyjściem. Wiersz, którego klocek nie "

@@ -17,7 +17,7 @@ function createGraphEditor(React, api, kit) {
   --t-text: light-dark(#1b7f3b, #62cf85); --t-number: light-dark(#2f5fe0, #7fa2ff); --t-yes_no: light-dark(#a85f00, #f0b04a); --t-file: light-dark(#00798a, #4fd0df);
   --t-image: light-dark(#b0287f, #ff8fd0); --t-pattern: light-dark(#6a48c8, #b49cff); --t-element: light-dark(#8a4b00, #e3b98a); --t-record: light-dark(#b23a16, #ff9b73); --t-any: light-dark(#6d7380, #a6acb8); }
 .rpg.has-palette { grid-template-columns: 220px minmax(0, 1fr) 330px; }
-.rpg.is-looking { grid-template-columns: minmax(0, 1fr) min(56%, 860px); }
+.rpg.is-looking { grid-template-columns: minmax(0, 1fr) min(72%, 1500px); }
 .rpg.is-looking .is-left { display: none; }
 .rpg-side { overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); min-width: 0; }
 .rpg-side > * { flex: none; }
@@ -69,7 +69,12 @@ function createGraphEditor(React, api, kit) {
 .rpg-row .val.is-miss { color: var(--amber); }
 .rpg-row.is-tall { flex-direction: column; align-items: flex-start; gap: 0; padding-block: 3px; }
 .rpg-row.is-tall .val { margin: 0; max-width: 100%; }
-.rpg .rpg-row .rpw-anchor { max-height: 24px; max-width: 110px; border-radius: 4px; }
+.rpg .rpg-row .rpw-anchor { display: block; min-height: 26px; max-height: 84px; max-width: 196px; object-fit: contain; border-radius: 6px; margin: 2px 0; }
+.rpg .rpg-side .rpw-anchor { max-height: 150px; max-width: 100%; }
+.rpg-pack { position: absolute; border: 1.5px dashed color-mix(in srgb, var(--blue) 60%, transparent); border-radius: 18px; background: color-mix(in srgb, var(--blue) 5%, transparent); pointer-events: none; font-size: 13px; user-select: none; -webkit-user-select: none; }
+.rpg-pack > .rpg-head { pointer-events: auto; border: 0; border-radius: 16px 16px 0 0; --tone: var(--blue); }
+.rpg-node.is-pack { box-shadow: 0 2px 8px #0002, 5px 5px 0 -1px var(--card), 5px 5px 0 0 var(--line); }
+.rpg .rpg-open { flex: none; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 2px 8px; font-size: 12px; min-height: 26px; }
 .rpg-note { padding: 2px 14px 6px; overflow-wrap: anywhere; }
 .rpg .rpg-port { position: absolute; top: 50%; width: 26px; height: 26px; margin-top: -13px; padding: 0; border: 0; background: none; cursor: crosshair; display: grid; place-items: center; border-radius: 50%; }
 .rpg-port::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--c); }
@@ -154,7 +159,7 @@ function createGraphEditor(React, api, kit) {
       const p = at('in', 'field.' + f.name);
       const on = p && has(p);
       if (!on && !visible(f, step.args, block.fields)) return null;
-      const long = !on && ['long', 'sql', 'bash'].includes(f.type) && !empty(step.args[f.name]);
+      const long = !on && !empty(step.args[f.name]) && (['long', 'sql', 'bash'].includes(f.type) || (['spot', 'patch'].includes(f.type) && !!step.args[f.name].anchor));
       return h('div', { key: f.name, className: 'rpg-row' + (long ? ' is-tall' : '') }, p && dot(p), h('span', { className: 'lab', title: f.label }, f.label.replace(/ \(.*\)$/, '')), on ? linked : h(Value, { field: f, value: step.args[f.name] }));
     });
     return {
@@ -202,6 +207,15 @@ function createGraphEditor(React, api, kit) {
       h('div', { className: 'rpg-body' }, rows.exits, rows.gives, rows.takes, rows.error,
         word && !['done', 'inside'].includes(state.state) && h('p', { className: 'rpg-note', style: { color: (STATES[state.state] || [])[1] } }, state.error ? polish(state.error).slice(0, 160) : word)));
   });
+
+  /* Zamknięta grupa: jeden klocek, a na nim tylko te kropki środka, które łączą się z resztą albo na coś czekają. */
+  function Pack({ group, at, dots, wired, state, word, picked, target, act }) {
+    const row = ({ sid, port, label }) => h('div', { key: key(sid, port.side, port.id), className: 'rpg-row' + (port.side === 'out' ? ' is-out' : '') },
+      port.side === 'in' && h(Dot, { sid, port, wired }), h('span', { className: port.id === 'error' ? 'rpw-danger' : port.type ? 'lab' : '', title: label, style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, label), port.side === 'out' && h(Dot, { sid, port, wired }));
+    return h('div', { 'data-group': group.id, tabIndex: 0, role: 'group', 'aria-label': `Grupa ${group.name}`, className: ['rpg-node is-pack', state && 'is-' + state, picked && 'is-sel', target && 'is-target'].filter(Boolean).join(' '), style: { left: at.x, top: at.y }, onDoubleClick: () => act.current.toggle(group), onFocus: (e) => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) act.current.group(group); } },
+      h('div', { className: 'rpg-head', 'data-head': true, style: { '--tone': 'var(--blue)' } }, h('b', { title: group.name }, group.name), h('small', null, `${group.steps.length} kl.`), h('button', { type: 'button', className: 'rpg-open', tabIndex: -1, onClick: () => act.current.toggle(group) }, 'Rozwiń')),
+      h('div', { className: 'rpg-body' }, [(p) => p.id === 'enter', (p) => p.side === 'out', (p) => p.side === 'in' && p.id !== 'enter'].map((which) => dots.filter((d) => which(d.port)).map(row)), word && h('p', { className: 'rpg-note', style: { color: (STATES[state] || [])[1] } }, word)));
+  }
 
   // --- lista klocków ----------------------------------------------------------
 
@@ -321,7 +335,7 @@ function createGraphEditor(React, api, kit) {
       const mine = side === 'in' ? wired(id) : wires.find((w) => w.from[0] === step.id && w.from[1] === id);
       const other = mine && (side === 'in' ? mine.from : mine.to);
       if (!options.length && !mine) return null;
-      const none = side === 'in' ? 'wpisana wartość' : id === 'error' ? 'zatrzymaj makro' : ctx.parents[step.id] || id === 'each' ? 'koniec obrotu' : 'koniec makra';
+      const none = side === 'in' ? 'wpisana wartość' : id === 'error' ? (ctx.catches(step.id) ? 'idź do „Gdy błąd”' : 'zatrzymaj makro') : ctx.parents[step.id] || id === 'each' ? 'koniec obrotu' : 'koniec makra';
       const all = other && !options.some((o) => code(o) === code(other)) ? [other, ...options] : options;
       return h('select', { className: 'is-line', 'aria-label': side === 'in' ? `Skąd wartość: ${label}` : `Co po: ${label}`, value: other ? code(other) : '',
         onChange: (e) => { if (!e.target.value) edit('unlink', { wire: mine.id }); else { const end = JSON.parse(e.target.value); edit('link', side === 'in' ? { start: end, end: [step.id, id] } : { start: [step.id, id], end }); } } },
@@ -340,6 +354,7 @@ function createGraphEditor(React, api, kit) {
     const wrong = macro.problems.filter((p) => p.step === step.id);
     const exits = ports.filter((p) => p.side === 'out' && !p.type);
     return h('div', { className: 'rpg-side-block', style: { display: 'flex', flexDirection: 'column', gap: 12 }, onFocus: last.onFocus },
+      ctx.pack && h('div', { className: 'rpw-row' }, h(Btn, { onClick: () => ctx.pickGroup(ctx.pack) }, `W grupie: ${ctx.pack.name}`), h(Btn, { onClick: () => edit('group', { group: ctx.pack.id, take: [step.id] }) }, 'Wyjmij')),
       h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('h2', { className: 'rpw-grow' }, block ? block.title : step.block)),
       block && h(Help, { block }),
       wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))),
@@ -357,7 +372,7 @@ function createGraphEditor(React, api, kit) {
         !own && block.fields.length > 0 && h(Hints, { hints: ctx.hints(step.id), field: last, fields: block.fields, best: ctx.best }),
         exits.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Co potem'), exits.map((p) => h('label', { key: p.id }, p.id === 'each' ? 'początek obrotu' : p.label, link('out', p.id, p.label) || h('span', null, 'nie ma jeszcze dokąd')))),
         h('div', { className: 'rpg-sep' }, h('label', null, 'Własna nazwa', h(Draft, { value: step.title || '', placeholder: block.title, onSave: (v) => edit('change', { step: step.id, title: v }) }))),
-        block.name !== 'input' && h('div', { className: 'rpw-row' }, block.name !== 'start' && h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result', 'start'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zwiń w blok'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
+        block.name !== 'input' && h('div', { className: 'rpw-row' }, block.name !== 'start' && h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result', 'start', 'on_error'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zrób z niego makro'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
       !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
       block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
       (state.view || (!empty(state.output) && !state.output.pattern)) && h('div', { className: 'rpg-sep' }, h('h3', null, 'Ostatni wynik'), h('pre', { className: 'rpw-out' }, state.view || shorted(show(state.output)))),
@@ -370,10 +385,19 @@ function createGraphEditor(React, api, kit) {
   function Fold({ count, onFold, onClose }) {
     const [name, setName] = useState('');
     return h('form', { className: 'rpw-box', onSubmit: (e) => { e.preventDefault(); if (name.trim()) onFold(name.trim()); } },
-      h('strong', null, count > 1 ? `Zwiń klocki (${count}) w jeden` : 'Zwiń w jeden klocek'),
+      h('strong', null, `Osobne makro z klocków: ${count}`),
       h('p', { className: 'rpw-soft' }, 'Powstanie osobne makro, a tutaj zostanie jeden klocek. Wstawisz go też w innych makrach.'),
       h('label', null, 'Nazwa bloku', h('input', { value: name, autoFocus: true, onChange: (e) => setName(e.target.value) })),
-      h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: !name.trim() }, 'Zwiń'), h(Btn, { onClick: onClose }, 'Anuluj')));
+      h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: !name.trim() }, 'Zrób makro'), h(Btn, { onClick: onClose }, 'Anuluj')));
+  }
+
+  function GroupPanel({ group, macro, numbers, nameAt, edit, act, pickGroup, fold, duplicate, remove }) {
+    return h(React.Fragment, null, h('h2', null, 'Grupa'),
+      h('p', { className: 'rpw-soft' }, 'Służy tylko do porządku: schowane klocki działają tak samo.'),
+      h('label', null, 'Nazwa', h(Draft, { value: group.name, onSave: (name) => (name.trim() ? edit('group', { group: group.id, name }) : false) })),
+      h(Btn, { main: true, onClick: () => act.current.toggle(group) }, group.closed ? 'Rozwiń' : 'Zwiń'),
+      h('div', { className: 'rpg-sep' }, h('h3', null, 'W środku'), group.steps.map((id) => h(Btn, { key: id, style: { justifyContent: 'flex-start', textAlign: 'left' }, onClick: () => act.current.select(id) }, `${numbers[id]}. ${nameAt(id)}`))),
+      h('div', { className: 'rpg-sep' }, h('div', { className: 'rpw-row' }, h(Btn, { onClick: () => edit('ungroup', { group: group.id }).then((ok) => ok && pickGroup(null)) }, 'Rozgrupuj'), h(Btn, { onClick: duplicate }, 'Powiel'), h(Btn, { onClick: fold }, 'Zrób z niej makro'), h(Btn, { danger: true, onClick: remove }, 'Usuń z klockami'))));
   }
 
   // --- cały edytor ----------------------------------------------------------------
@@ -383,6 +407,8 @@ function createGraphEditor(React, api, kit) {
     const [view, setView] = useState(views[macro.id] || null);
     const [picked, setPicked] = useState([]);
     const [line, setLine] = useState(null);             // zaznaczona linia
+    const [grp, setGrp] = useState(null);               // zaznaczona grupa
+    const [, redraw] = useState(0);
     const [moved, setMoved] = useState({});             // miejsca, których silnik jeszcze nie odesłał
     const [drag, setDrag] = useState(null);             // {kind: move | size | pan | box | wire, …}
     const [pop, setPop] = useState(null);               // lista klocków w miejscu upuszczenia linii
@@ -401,6 +427,10 @@ function createGraphEditor(React, api, kit) {
     each(macro.steps, (s, parent) => { steps[s.id] = s; parents[s.id] = parent && parent.id; numbers[s.id] = ++count; });
     const inside = (id) => { const out = []; each(steps[id] ? [steps[id]] : [], (s) => out.push(s.id)); return out; };
     const sel = picked.filter((id) => steps[id]);
+    const groups = macro.groups || [];
+    const packOf = {};              // klocek najwyżej w grupie -> grupa
+    const hidden = {};              // klocek niewidoczny, także ten w schowanej ramce -> zamknięta grupa
+    groups.forEach((g) => g.steps.forEach((id) => { packOf[id] = g; if (g.closed) inside(id).forEach((x) => { hidden[x] = g; }); }));
     const tops = (ids) => ids.filter((id) => { for (let p = parents[id]; p; p = parents[p]) if (ids.includes(p)) return false; return true; });
     const states = run ? run.steps : {};
     const running = !!run && run.status === 'running';
@@ -424,11 +454,15 @@ function createGraphEditor(React, api, kit) {
       if (drag && drag.kind === 'size' && drag.id === s.id) return { ...at, w: Math.max(380, at.w + drag.dx), h: Math.max(230, at.h + drag.dy) };
       return at;
     };
-    const boxOf = (id) => { const at = spot(steps[id]); if (FRAMES.includes(steps[id].block)) return at; const e = world.current.querySelector(`[data-node="${id}"]`); return { ...at, w: e ? e.offsetWidth : WIDTH, h: e ? e.offsetHeight : 120 }; };
+    const corner = (g) => { const all = g.steps.map((id) => spot(steps[id])); return { x: Math.min(...all.map((b) => b.x)), y: Math.min(...all.map((b) => b.y)) }; };
+    const packBox = (g) => { const e = world.current && world.current.querySelector(`[data-group="${g.id}"]`); return { ...corner(g), w: WIDTH, h: e ? e.offsetHeight : 120 }; };
+    /** Ramka wokół otwartej grupy. */
+    const around = (g) => { const all = g.steps.map(boxOf); const x = Math.min(...all.map((b) => b.x)) - 26; const y = Math.min(...all.map((b) => b.y)) - 62; return { x, y, w: Math.max(...all.map((b) => b.x + b.w)) + 26 - x, h: Math.max(...all.map((b) => b.y + b.h)) + 24 - y }; };
+    const boxOf = (id) => { if (hidden[id]) return packBox(hidden[id]); const at = spot(steps[id]); if (FRAMES.includes(steps[id].block)) return at; const e = world.current && world.current.querySelector(`[data-node="${id}"]`); return { ...at, w: e ? e.offsetWidth : WIDTH, h: e ? e.offsetHeight : 120 }; };
     /** Najgłębsza ramka pod tym punktem. */
     const frameAt = (x, y, without = []) => {
       let found = null;
-      each(macro.steps, (s) => { if (FRAMES.includes(s.block) && !without.includes(s.id)) { const b = spot(s); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) found = s.id; } });
+      each(macro.steps, (s) => { if (FRAMES.includes(s.block) && !hidden[s.id] && !without.includes(s.id)) { const b = spot(s); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) found = s.id; } });
       return found;
     };
     const toWorld = (e) => { const r = stage.current.getBoundingClientRect(); return [(e.clientX - r.left - v.x) / v.z, (e.clientY - r.top - v.y) / v.z]; };
@@ -467,6 +501,7 @@ function createGraphEditor(React, api, kit) {
       });
     };
     useLayoutEffect(lines);
+    useLayoutEffect(() => { if (groups.length) redraw((n) => n + 1); }, [macro.updated]);        // wysokość klocków znamy dopiero po narysowaniu
 
     // --- zmiany ---
     const place = (places, then) => {
@@ -490,7 +525,10 @@ function createGraphEditor(React, api, kit) {
     const duplicate = () => { if (sel.length) send('duplicate', { macro: macro.id, steps: sel }).then(chooseNew); };
     const fold = (name) => send('fold', { macro: macro.id, steps: sel, name }).then((r) => { const made = fresh(r).find((s) => s.block === 'macro'); if (made) { act.current.select(made.id); setFolding(false); } });
     live.current = { known: Object.keys(steps) };
-    act.current = { select: (id) => { setPicked([id]); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
+    const pickGroup = (g) => { setGrp(g && g.id); setPicked(g ? g.steps : []); setLine(null); setHelp(null); };
+    const toggle = (g) => { setMoved({}); edit('group', { group: g.id, closed: !g.closed }).then((ok) => ok && pickGroup(g)); };
+    const makeGroup = () => { const ids = tops(sel); if (!ids.length) return; const had = groups.map((g) => g.id); send('group', { macro: macro.id, steps: ids, name: ids.length > 1 ? `${nameAt(ids[0])} … ${nameAt(ids[ids.length - 1])}` : nameAt(ids[0]), closed: true }).then((r) => { const made = r && (r.macro.groups || []).find((g) => !had.includes(g.id)); if (made) pickGroup(made); }); };
+    act.current = { toggle, group: pickGroup, select: (id) => { setPicked([id]); setGrp(null); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
 
     // --- mysz na płótnie ---
     const down = (e) => {
@@ -513,11 +551,20 @@ function createGraphEditor(React, api, kit) {
       if (grip) { hold({ kind: 'size', id: grip.dataset.grip }); return; }
       const wire = e.target.closest('[data-wire]');
       if (wire) { setLine(wire.dataset.wire); setPicked([]); setHelp(null); stage.current.focus({ preventScroll: true }); return; }
+      const pack = e.target.closest('[data-group]');
+      if (pack && !e.button) {
+        const g = groups.find((x) => x.id === pack.dataset.group);
+        if (e.shiftKey) { setGrp(null); setPicked([...new Set([...sel, ...g.steps])]); return; }
+        const more = g.steps.every((id) => sel.includes(id)) && sel.length > g.steps.length ? sel : g.steps;
+        if (more === sel) { setLine(null); setHelp(null); } else pickGroup(g);
+        hold({ kind: 'move', group: g.id, ids: tops(more), all: [...new Set(more.flatMap(inside))] });
+        return;
+      }
       const node = e.target.closest('[data-node]');
       if (node && !e.button && (node.classList.contains('rpg-node') || e.target.closest('[data-head]'))) {
         const id = node.dataset.node;
         const next = e.shiftKey ? (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]) : sel.includes(id) ? sel : [id];
-        setPicked(next); setLine(null); setHelp(null);
+        setPicked(next); setGrp(null); setLine(null); setHelp(null);
         if (!e.shiftKey) hold({ kind: 'move', id, ids: tops(next), all: [...new Set(next.flatMap(inside))] });
         return;
       }
@@ -536,10 +583,14 @@ function createGraphEditor(React, api, kit) {
       const d = drag; setDrag(null);
       if (d.kind === 'pan' && !d.far) { setPicked([]); setLine(null); setHelp(null); }
       else if (d.kind === 'size' && d.far) { const b = spot(steps[d.id]); place([{ step: d.id, w: Math.round(b.w), h: Math.round(b.h) }]); }
-      else if (d.kind === 'move' && !d.far) setPicked((old) => (old.length > 1 ? [d.id] : old));
+      else if (d.kind === 'move' && !d.far) { if (d.group) pickGroup(groups.find((g) => g.id === d.group)); else setPicked((old) => (old.length > 1 ? [d.id] : old)); }
       else if (d.kind === 'move') {
-        const over = frameAt(...toWorld(e), d.all);
-        place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && !['input', 'start'].includes(steps[id].block) ? { inside: over || '' } : {}) }; }));
+        const [px, py] = toWorld(e);
+        const over = frameAt(px, py, d.all);
+        // klocek upuszczony na otwartą grupę wchodzi do niej
+        const into = !d.group && groups.find((g) => { if (g.closed || d.ids.some((id) => g.steps.includes(id)) || (parents[g.steps[0]] || null) !== over) return false; const b = around(g); return px > b.x && px < b.x + b.w && py > b.y && py < b.y + b.h; });
+        const joining = d.ids.filter((id) => !packOf[id]);
+        place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && !['input', 'start'].includes(steps[id].block) ? { inside: over || '' } : {}) }; }), into && joining.length ? () => edit('group', { group: into.id, add: joining }) : undefined);
       } else if (d.kind === 'box') {
         const [x1, x2] = [d.from[0], d.to[0]].sort((a, b) => a - b); const [y1, y2] = [d.from[1], d.to[1]].sort((a, b) => a - b);
         const hit = Object.keys(steps).filter((id) => { const b = boxOf(id); return FRAMES.includes(steps[id].block) ? b.x >= x1 && b.x + b.w <= x2 && b.y >= y1 && b.y + b.h <= y2 : b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1; });
@@ -571,6 +622,7 @@ function createGraphEditor(React, api, kit) {
       if (e.key === 'Delete' || e.key === 'Backspace') removeNow();
       else if (mod && k === 'z') edit('undo', {});
       else if (mod && k === 'd') duplicate();
+      else if (mod && k === 'g') makeGroup();
       else if (mod && k === 'a') setPicked(tops(Object.keys(steps)));
       else if (e.key === 'Escape' && (pop || drag)) { setPop(null); setDrag(null); } else if (/^arrow/.test(k) && sel.length) {
         const d = { arrowleft: [-20, 0], arrowright: [20, 0], arrowup: [0, -20], arrowdown: [0, 20] }[k];
@@ -588,7 +640,19 @@ function createGraphEditor(React, api, kit) {
     const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, states[s.id] || null), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
       x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
     const frames = []; const nodes = [];
-    each(macro.steps, (s) => (FRAMES.includes(s.block) ? frames : nodes).push(s));
+    each(macro.steps, (s) => { if (!hidden[s.id]) (FRAMES.includes(s.block) ? frames : nodes).push(s); });
+    const shut = groups.filter((g) => g.closed); const spread = groups.filter((g) => !g.closed);
+    const isPicked = (g) => g.steps.every((id) => sel.includes(id));
+    const pack = (g) => {
+      const ids = g.steps.flatMap(inside); const outside = (id) => hidden[id] !== g;
+      const out = new Set(wires.filter((w) => outside(w.to[0]) !== outside(w.from[0])).map((w) => (outside(w.to[0]) ? key(w.from[0], 'out', w.from[1]) : key(w.to[0], 'in', w.to[1]))));
+      const dots = ids.flatMap((id) => (macro.ports[id] || []).filter((p) => { const k = key(id, p.side, p.id); return out.has(k) || (g.steps.includes(id) && !p.type && !p.inner && p.id !== 'error' && !wired.has(k) && !(steps[id].block === 'on_error' && p.side === 'in')); }).map((port) => ({ sid: id, port, label: port.id === 'enter' ? nameAt(id) : port.id === 'ok' ? `${nameAt(id)}: dalej` : `${nameAt(id)}: ${port.label}` })));
+      const of = (state) => ids.find((id) => states[id] && states[id].state === state && states[id].way !== 'error');
+      const now = ['failed', 'waiting', 'running'].find(of); const at = now && of(now); const done = !now && ids.some((id) => states[id]);
+      return h(Pack, { key: g.id, group: g, at: corner(g), dots, wired, state: now || (done ? 'done' : null), word: at && `${nameAt(at)}: ${states[at].error ? polish(states[at].error).slice(0, 120) : (STATES[now] || [''])[0]}`, picked: isPicked(g), act });
+    };
+    const ring = (g) => { const b = around(g); return h('div', { key: g.id, className: 'rpg-pack', style: { left: b.x, top: b.y, width: b.w, height: b.h } },
+      h('div', { className: 'rpg-head', 'data-head': true, 'data-group': g.id }, h('b', null, g.name), h('button', { type: 'button', className: 'rpg-open', onClick: () => toggle(g) }, 'Zwiń'))); };
     const taken = macro.taken || []; const hot = running ? taken[taken.length - 1] : null;
     const near = (w) => sel.includes(w.from[0]) || sel.includes(w.to[0]) || line === w.id;
     const path = (w) => h('g', { key: w.id, 'data-wire': w.id, 'data-from': key(w.from[0], 'out', w.from[1]), 'data-to': key(w.to[0], 'in', w.to[1]), style: w.type ? tint(w.type) : undefined,
@@ -610,7 +674,9 @@ function createGraphEditor(React, api, kit) {
     };
     const macros = data.macros.filter((x) => x.id !== macro.id);
     const palettable = macro.start ? data.blocks.filter((b) => b.name !== 'start') : data.blocks;
-    const ctx = { macro, wires, edit, send, autostart: data.autostart, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true) };
+    const ctx = { macro, wires, edit, send, autostart: data.autostart, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true), pack: alone && packOf[alone], pickGroup,
+      catches: (id) => { const homes = [null]; for (let p = parents[id]; p; p = parents[p]) homes.push(p); return Object.values(steps).some((s) => s.block === 'on_error' && (s.args.which || 'all') === 'all' && homes.includes(parents[s.id] || null)); } };
+    const group = grp && groups.find((g) => g.id === grp);
     const chosenLine = line && wires.find((w) => w.id === line);
     const tail = () => {        // nagrane kroki dołączają się na końcu głównej drogi
       let at = (macro.steps.find((s) => s.block === 'input') || {}).id;
@@ -623,8 +689,9 @@ function createGraphEditor(React, api, kit) {
     const panel = help && byName[help] ? h(React.Fragment, null, h('div', { className: 'rpw-row' }, h(BlockIcon, { block: byName[help] }), h('h2', { className: 'rpw-grow' }, byName[help].title), h(Btn, { onClick: () => setHelp(null) }, 'Zamknij')), h(Help, { block: byName[help], open: true }))
       : folding && sel.length ? h(Fold, { count: sel.length, onFold: fold, onClose: () => setFolding(false) })
         : chosenLine ? h(React.Fragment, null, h('h2', null, chosenLine.type ? 'Linia danych' : 'Linia kolejności'), h('p', null, `Z: ${numbers[chosenLine.from[0]]}. ${nameAt(chosenLine.from[0])}`), h('p', null, `Do: ${numbers[chosenLine.to[0]]}. ${nameAt(chosenLine.to[0])}`), chosenLine.type && h('p', { className: 'rpw-soft' }, `Rodzaj: ${typeName(chosenLine.type)}`), h(Btn, { danger: true, onClick: removeNow }, 'Usuń linię'))
+          : group && isPicked(group) && sel.length === group.steps.length ? h(GroupPanel, { group, macro, numbers, nameAt, edit, act, pickGroup, fold: () => setFolding(true), duplicate, remove: removeNow })
           : alone ? h(BlockPanel, { key: alone, ctx, step: steps[alone], block: byName[steps[alone].block] })
-            : sel.length ? h('div', { className: 'rpw-box' }, h('strong', { role: 'status' }, `Zaznaczone klocki: ${sel.length}`), h(Btn, { main: true, onClick: () => setFolding(true) }, 'Zwiń w jeden klocek'), h(Btn, { onClick: duplicate }, 'Powiel'), h(Btn, { danger: true, onClick: removeNow }, 'Usuń'))
+            : sel.length ? h('div', { className: 'rpw-box' }, h('strong', { role: 'status' }, `Zaznaczone klocki: ${sel.length}`), h(Btn, { main: true, onClick: makeGroup }, 'Zwiń w grupę'), h('p', { className: 'rpw-soft' }, 'Schowa je tutaj pod jednym nagłówkiem, tylko dla czytelności.'), h(Btn, { onClick: () => setFolding(true) }, 'Zrób z nich osobne makro'), h('p', { className: 'rpw-soft' }, 'Wstawisz je potem też gdzie indziej.'), h(Btn, { onClick: duplicate }, 'Powiel'), h(Btn, { danger: true, onClick: removeNow }, 'Usuń'))
               : h(React.Fragment, null,
                 h('div', null, h(Draft, { className: 'rpw-plain rpw-name', 'aria-label': 'Nazwa makra', value: macro.name, onSave: (t) => edit('edit', { name: t }) }),
                   h(Draft, { className: 'rpw-plain rpw-soft', 'aria-label': 'Opis makra', multiline: true, value: macro.desc, onSave: (t) => edit('edit', { desc: t }), placeholder: 'Dopisz jedno zdanie, po którym rozpoznasz to makro.' })),
@@ -632,20 +699,20 @@ function createGraphEditor(React, api, kit) {
                 h(Outside, { macro, edit, send, autostart: data.autostart }),
                 run && run.log.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Dziennik'), h('div', { className: 'rpw-out' }, run.log.map((l) => shorted(l.text)).join('\n'))),
                 macro.result && h('div', { className: 'rpg-sep' }, h('h3', null, 'Wynik makra'), h('div', { className: 'rpw-out' }, Object.entries(macro.result).map(([k, x]) => `${k}: ${show(x)}`).join('\n'))),
-                h('div', { className: 'rpg-sep rpw-soft' }, h('p', null, 'Przeciągnij linię z kropki na kropkę. Upuszczona w pustym miejscu pokaże pasujące klocki.'), h('p', null, 'Shift i przeciąganie zaznacza wiele klocków, Delete usuwa, Ctrl+D powiela, Ctrl+Z cofa. Kółko myszy przybliża.')),
+                h('div', { className: 'rpg-sep rpw-soft' }, h('p', null, 'Przeciągnij linię z kropki na kropkę. Upuszczona w pustym miejscu pokaże pasujące klocki.'), h('p', null, 'Shift i przeciąganie zaznacza wiele klocków, Delete usuwa, Ctrl+D powiela, Ctrl+G zwija w grupę, Ctrl+Z cofa. Kółko myszy przybliża.')),
                 h('details', { className: 'rpg-sep' }, h('summary', null, 'Co widzi model'), h('pre', { className: 'rpw-out rpw-model' }, data.text)),
                 h('div', { className: 'rpw-row' }, sure ? h(React.Fragment, null, h('span', null, 'Usunąć całe makro?'), h(Btn, { danger: true, onClick: remove }, 'Usuń'), h(Btn, { onClick: () => setSure(false) }, 'Zostaw')) : h(Btn, { danger: true, onClick: () => setSure(true) }, 'Usuń makro')));
     const canRecord = byName.window && !recording && !macro.live && !running;
     const box = drag && drag.kind === 'box' && { left: Math.min(drag.from[0], drag.to[0]) * v.z + v.x, top: Math.min(drag.from[1], drag.to[1]) * v.z + v.y, width: Math.abs(drag.from[0] - drag.to[0]) * v.z, height: Math.abs(drag.from[1] - drag.to[1]) * v.z };
     const center = () => { const r = stage.current.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
-    return h('div', { className: ['rpg', palette && 'has-palette', wide && (recording || (run && run.ask && run.ask.spot)) && 'is-looking', !wide && 'is-narrow'].filter(Boolean).join(' ') }, h('style', null, CSS),
+    return h('div', { className: ['rpg', palette && 'has-palette', wide && recording && 'is-looking', !wide && 'is-narrow'].filter(Boolean).join(' ') }, h('style', null, CSS),
       palette && h('div', { className: 'rpg-side is-left', role: 'region', 'aria-label': 'Klocki' }, h(Palette, { blocks: palettable, macros, onPick: (g) => { pickBlock(g); if (!wide) setPalette(false); }, onHelp: setHelp })),
       h('div', { ref: stage, className: ['rpg-stage', drag && drag.kind === 'pan' && 'is-pan', drag && drag.kind === 'wire' && 'is-wiring'].filter(Boolean).join(' '), tabIndex: 0, role: 'application', 'aria-label': 'Graf makra', onPointerDown: down, onMouseDown: (e) => { if (!e.target.closest('button, input, select, textarea, .rpg-pop')) e.preventDefault(); }, onPointerMove: move, onPointerUp: up, onPointerCancel: () => setDrag(null), onKeyDown: keys, onDragOver: (e) => { if (e.dataTransfer.types.includes('text/rpg')) e.preventDefault(); }, onDrop: drop,
         style: { backgroundPosition: `${v.x}px ${v.y}px` } },
-      h('div', { ref: world, className: 'rpg-world', style: { transform: `translate(${v.x}px, ${v.y}px) scale(${v.z})` } }, frames.map(node),
+      h('div', { ref: world, className: 'rpg-world', style: { transform: `translate(${v.x}px, ${v.y}px) scale(${v.z})` } }, spread.filter((g) => !parents[g.steps[0]]).map(ring), frames.map(node), spread.filter((g) => parents[g.steps[0]]).map(ring),
         h('svg', { ref: svg, className: 'rpg-wires', 'aria-hidden': true }, wires.filter((w) => !w.type || !quiet || near(w)).map(path),
           drag && drag.kind === 'wire' && h('g', { className: drag.type ? 'd' : 'o', style: drag.type ? tint(drag.type) : undefined, 'data-from': drag.side === 'out' ? key(drag.sid, 'out', drag.id) : 'mouse', 'data-to': drag.side === 'out' ? 'mouse' : key(drag.sid, 'in', drag.id) }, h('path', { className: 'w' }))),
-        nodes.map(node)),
+        nodes.map(node), shut.map(pack)),
       box && h('div', { className: 'rpg-box', style: box }),
       h('div', { className: 'rpg-tools' }, h(Btn, { onClick: back }, h(Icon, { d: 'M10 3L5 8l5 5' }), backTo || 'Biblioteka'), h(Btn, { 'aria-pressed': palette, onClick: () => setPalette(!palette) }, palette ? 'Ukryj klocki' : 'Klocki'),
         h(Btn, { disabled: !macro.can_undo, onClick: () => edit('undo', {}) }, 'Cofnij'),

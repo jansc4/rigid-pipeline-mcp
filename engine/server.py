@@ -37,7 +37,7 @@ from modules._desk import own_page
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
-OPS = ("graph", "link", "unlink", "place", "memory", "duplicate", "fold", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
+OPS = ("graph", "link", "unlink", "place", "memory", "duplicate", "fold", "group", "ungroup", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
        "run", "resume", "allow", "live", "stop", "reset", "start")
 BY_USER = ("add", "change", "edit", "move", "remove", "undo", "reject")         # po tych zmianach człowieka klocek „Start” zostaje włączony
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")

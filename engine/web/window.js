@@ -104,6 +104,10 @@ function createMacroWindow(React, api) {
 .rpw-look { position: relative; display: block; width: 100%; padding: 0; border: 0; background: none; cursor: crosshair; }
 .rpw-look[disabled] { cursor: progress; opacity: .55; }
 .rpw .rpw-look img { width: 100%; border-radius: 6px; }
+.rpw-big { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; background: var(--bg); color: var(--ink); }
+.rpw-big > .rpw-big-view { flex: 1; min-height: 0; overflow: auto; display: flex; }
+.rpw .rpw-big .rpw-look { width: auto; flex: none; margin: auto; align-self: center; }
+.rpw .rpw-big .rpw-look img { display: block; width: var(--w, auto); max-width: var(--mw, none); max-height: var(--mh, none); }
 .rpw-look i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid var(--red); pointer-events: none; }
 .rpw-frame { position: absolute; border: 2px solid var(--red); pointer-events: none; }
 .rpw .rpw-anchor { max-height: 46px; max-width: 220px; width: auto; border-radius: 6px; }
@@ -118,7 +122,7 @@ function createMacroWindow(React, api) {
   const ICONS = {
     perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
     start: 'M5 3l8 5-8 5z',
-    input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
+    on_error: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.4', input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
     switch: 'M2 8h4M6 8l4-5h4M6 8h8M6 8l4 5h4', together: 'M2 8h3M5 3v10M5 3h9M5 8h9M5 13h9', macro: 'M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6', compare: 'M3 6h10M3 10h10', calc: 'M8 3v10M3 8h10', compose: 'M3 3h10M8 3v10', from_list: 'M2 4h6M2 8h6M2 12h6M11 5l3 3-3 3',
     browser: 'M8 2a6 6 0 100 12A6 6 0 008 2zM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12',
     repeat: 'M3 8a5 5 0 019-3l1 1M13 3v3h-3M13 8a5 5 0 01-9 3l-1-1M3 13v-3h3', each: 'M2 4h2M2 8h2M2 12h2M7 4h7M7 8h7M7 12h7',
@@ -131,6 +135,8 @@ function createMacroWindow(React, api) {
 
   // Silnik pisze błędy po angielsku, bo czyta je też model. Najczęstsze tłumaczymy.
   const ERRORS = [
+    [/^another on_error block already catches.*/, () => 'Drugi klocek „Gdy błąd” w tym samym miejscu nic nie złapie. Zostaw jeden albo ustaw „tylko z podłączonych linii”.'],
+    [/^a group needs a name/, () => 'Grupa potrzebuje nazwy.'],
     [/^the perceptron needs at least 2 outputs/, () => 'Perceptron potrzebuje co najmniej dwóch wyjść.'],
     [/^the perceptron has no inputs/, () => 'Perceptron nie ma na co patrzeć. Dodaj mu wejście.'],
     [/^an output can't be named unsure/, () => 'Wyjście nie może nazywać się unsure, bo tak nazywa się „nie wiem”.'],
@@ -203,7 +209,7 @@ function createMacroWindow(React, api) {
     [/^no model is loaded.*/, () => 'Serwer nie ma załadowanego modelu. Załaduj go albo wybierz model w tym klocku.'],
     [/^the list is empty.*/, () => 'Lista jest pusta, więc nie ma na czym próbować.'],
     [/^exit code (\d+): (.*)/s, (a, b) => `Komenda skończyła się błędem ${a}: ${b === 'the command wrote nothing' ? 'nic nie wypisała' : b.replace(/ characters left out/, ' znaków pominięto')}`],
-    [/^the command did not finish within (.*) s.*/s, (a) => `Komenda nie skończyła się w ${a} s, więc ją zatrzymałem.`],
+    [/^the command did not finish within (.*?) s.*/s, (a) => `Komenda nie skończyła się w ${a} s, więc ją zatrzymałem.`],
     [/^the command wrote (\d+) MB.*/s, (a) => `Komenda wypisała ${a} MB. Zapisz wynik do pliku przez >.`],
     [/^(sudo|su|pkexec|doas) is not available.*/s, (a) => `Klocek nie obsługuje ${a}, bo nie może podać hasła.`],
     [/^there is no folder (.*)/s, (a) => `Nie ma folderu ${a}.`],
@@ -696,6 +702,17 @@ function createMacroWindow(React, api) {
     return h('button', { type: 'button', className: 'rpw-look', disabled: busy, 'aria-label': label, onClick: click }, h(EngineImage, { query: { shot }, alt: '' }),
       mark && h('i', { style: { left: mark.x * 100 + '%', top: mark.y * 100 + '%' } }));
   }
+  /* Obraz na całe okno, bo w panelu małych elementów nie da się trafić. */
+  function Big({ title, hint, onClose, children }) {
+    const [zoom, setZoom] = useState(0);            // 0 = cały obraz widoczny
+    const box = useRef(null);
+    useEffect(() => { box.current.focus(); }, []);
+    useEffect(() => { const img = box.current.querySelector('.rpw-look img'); if (img) img.parentElement.style.setProperty('--w', zoom ? `${img.naturalWidth * zoom}px` : 'auto'); }, [zoom]);
+    return h('div', { ref: box, className: 'rpw-big', role: 'dialog', 'aria-modal': true, 'aria-label': title, tabIndex: -1, onKeyDown: (e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); },
+      style: zoom ? {} : { '--mw': 'calc(100vw - 40px)', '--mh': 'calc(100vh - 100px)' } },
+    h('div', { className: 'rpw-row' }, h('strong', null, title), h('span', { className: 'rpw-soft rpw-grow' }, hint), [[0, 'Całość'], [1, '100%'], [2, '200%'], [3, '300%']].map(([z, t]) => h(Btn, { key: z, 'aria-pressed': zoom === z, onClick: () => setZoom(z) }, t)), h(Btn, { onClick: onClose }, 'Zamknij')),
+    h('div', { className: 'rpw-big-view' }, children));
+  }
   /* Zrzut, na którym przeciągasz ramkę. */
   function Frame({ shot, label, onPoint }) {
     const [box, setBox] = useState(null);
@@ -730,7 +747,8 @@ function createMacroWindow(React, api) {
       h('div', { className: 'rpw-row' }, place && value.place && h(PlaceField, { value, onPick }), value && value.near && h('span', { className: 'rpw-soft' }, 'Pole obok:'), value && value.anchor ? h(EngineImage, { query: { anchor: value.anchor }, className: 'rpw-anchor', alt: 'Wskazany element' }) : value && !value.place && !image ? h('span', null, value.fixed ? 'Miejsce wskazane na obrazie' : 'Wskazany') : null,
         h(Btn, { onClick: look, disabled: busy }, busy ? 'Robię zrzut…' : value && !place && !image ? 'Wskaż inny' : 'Wskaż na obrazie'),
         value && !field.required && h(Btn, { onClick: () => onPick('') }, 'Usuń wskazanie'), shot && h(Btn, { onClick: () => setShot(null) }, 'Zamknij obraz')),
-      error && h('p', { className: 'rpw-alert' }, error), shot && frame && h('p', { className: 'rpw-soft' }, field.blank ? 'Przeciągnij myszą ramkę wokół miejsca, na które makro ma patrzeć.' : 'Przeciągnij myszą ramkę wokół napisu. Nie musi być dokładna, ale bez sąsiednich słów.'), shot && h(frame ? Frame : Look, { shot, label: frame ? 'Zaznacz ramką na obrazie' : 'Kliknij element na obrazie', onPoint: point }));
+      error && h('p', { className: 'rpw-alert' }, error), shot && h(Big, { title: field.label, hint: !frame ? 'Kliknij element na obrazie.' : field.blank ? 'Przeciągnij myszą ramkę wokół miejsca, na które makro ma patrzeć.' : 'Przeciągnij myszą ramkę wokół napisu. Nie musi być dokładna, ale bez sąsiednich słów.', onClose: () => setShot(null) },
+        h(frame ? Frame : Look, { shot, label: frame ? 'Zaznacz ramką na obrazie' : 'Kliknij element na obrazie', onPoint: point })));
   }
   /* Zdjęcie na każdej karcie jest inne, więc zamiast obrazu można zapamiętać miejsce w oknie. */
   function PlaceField({ value, onPick }) {
@@ -1052,11 +1070,13 @@ function createMacroWindow(React, api) {
     const [answer, setAnswer] = useState('');
     const question = run && run.ask;
     const [start, setStart] = useState('');
-    useEffect(() => { setAnswer(''); setStart(''); }, [question && question.step, status]);
+    const [big, setBig] = useState(true);           // obraz do wskazania od razu na całe okno
+    useEffect(() => { setAnswer(''); setStart(''); setBig(true); }, [question && question.step, question && question.shot, status]);
     const earlier = (run && run.at && !macro.wires && siblingsBefore(macro.steps, run.at)) || [];
     const from = start ? { start } : {};
     const nameOfStep = (s) => { const b = blocks.find((x) => x.name === s.block); return `${numbers[s.id]}. ${s.title || (b ? b.title : s.block)}`; };
     const reply = (text) => edit('resume', { answer: text });
+    const point = (at) => { setBig(false); edit('change', { step: question.step, args: { [question.spot]: at } }).then((ok) => ok && edit('resume', from)); };
     const at = run && run.step ? `kroku ${run.step}` : 'następnego miejsca';
     const text = {
       idle: macro.steps.length ? 'Gotowe do uruchomienia.' : 'Dodaj pierwszy klocek.',
@@ -1077,7 +1097,8 @@ function createMacroWindow(React, api) {
     h('div', { className: 'rpw-status rpw-' + status, role: 'status' },
       h('span', null, text), file && status !== 'done' && h('span', { className: 'rpw-soft' }, `Plik: ${file}`),
       ['idle', 'done'].includes(status) && macro.problems.length > 0 && h('div', { className: 'rpw-warn' }, h('strong', null, 'Zanim uruchomisz:'), macro.problems.map((p, i) => h('div', { key: i }, onStep && p.step ? h('button', { type: 'button', className: 'rpw-plain', style: { textAlign: 'left', textDecoration: 'underline', width: '100%' }, onClick: () => onStep(p.step) }, `krok ${p.n}: ${polish(p.text)}`) : `krok ${p.n}: ${polish(p.text)}`))),
-      spot && h(Look, { shot: question.shot, label: 'Kliknij szukany element na obrazie', onPoint: (at) => edit('change', { step: question.step, args: { [question.spot]: at } }).then((ok) => ok && edit('resume', from)) }),
+      spot && (big ? h(Big, { title: 'Nie widzę tego elementu', hint: 'Kliknij go na obrazie, a makro ruszy dalej. Gdy go tu nie ma, zamknij obraz.', onClose: () => setBig(false) }, h(Look, { shot: question.shot, label: 'Kliknij szukany element na obrazie', onPoint: point }))
+        : h(Btn, { main: true, onClick: () => setBig(true) }, 'Wskaż na obrazie')),
       ['waiting', 'failed', 'stopped'].includes(status) && earlier.length > 0 && !question?.consent && h('label', { style: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' } }, 'Zacznij od kroku',
         h('select', { value: start, onChange: (e) => setStart(e.target.value) }, h('option', { value: '' }, 'tego samego'), earlier.map((s) => h('option', { key: s.id, value: s.id }, nameOfStep(s)))),
         spot && h('span', { className: 'rpw-soft' }, 'Jeśli element był w okienku, które się zamknęło, wybierz krok, który je otwiera.')),

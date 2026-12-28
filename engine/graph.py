@@ -6,6 +6,7 @@ zmian działają tak samo:
 
     steps   klocki; to, co w ramce pętli, siedzi w jej "steps". Klocek ma też x, y (ramka w, h)
     wires   [{"id", "from": [klocek, kropka], "to": [klocek, kropka], "type"}]
+    groups  [{"id", "name", "steps", "closed", "gap"?}] klocki schowane pod jednym nagłówkiem; tylko wygląd, praca się nie zmienia
     memory  [{"name", "type", "value"?, "mode": set | append, "keep"}]
 
 Dwa rodzaje linii: kolejność (co po czym) i dane (skąd wartość). Kółko z linii jest
@@ -179,7 +180,17 @@ def prune(x: dict, blocks: dict[str, Block]) -> None:
             kept.append(w)
         x["wires"] = kept
         if json.dumps(kept) == before:
-            return
+            break
+    for g in x.get("groups", []):       # grupa trzyma klocki z jednego miejsca
+        homes = {s["id"]: parent for s, parent in _homes(x)}
+        g["steps"] = [s for s in g["steps"] if s in homes]
+        g["steps"] = [s for s in g["steps"] if homes[s] == homes[g["steps"][0]]]
+    if "groups" in x:
+        x["groups"] = [g for g in x["groups"] if g["steps"]]
+
+
+def _homes(x: dict) -> list[tuple[dict, str | None]]:
+    return [(s, next(iter(m.ancestors(x, s["id"])), None)) for s, _ in m.walk(x["steps"])]
 
 
 def check_memory(variables: Any) -> list[dict]:
@@ -209,6 +220,12 @@ def scan(x: dict, blocks: dict[str, Block]) -> dict:
         problems.append({"step": starts[1]["id"] if starts else None, "field": None, "text": "a graph needs exactly one input block"})
     if crossed := crossing(x, blocks, x["wires"]):
         problems.append({"step": crossed[0], "field": None, "text": crossed[1]})
+    caught = set()
+    for step, home in _homes(x):
+        if step["block"] == "on_error" and step["args"].get("which", "all") == "all":
+            if home in caught:
+                problems.append({"step": step["id"], "field": None, "text": "another on_error block already catches these errors"})
+            caught.add(home)
     for step, _ in m.walk(x["steps"]):
         block = blocks.get(step["block"])
         if block is None:
