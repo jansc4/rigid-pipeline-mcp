@@ -102,6 +102,12 @@ def scan(macro: dict, blocks: dict[str, Block]) -> dict:
                 if name in block.fields:
                     for text in _check(block.fields[name].type, value, here, later, bool(loops)):
                         problems.append({"step": step["id"], "field": name, "text": text})
+            if step["block"] == "if":
+                for name in ("left", "right"):
+                    ref = m.whole_ref(step["args"].get(name))
+                    if ref and ref in here and here[ref].kind == "pattern":
+                        problems.append({"step": step["id"], "field": name, "text":
+                                         f"{{{ref}}} is a remembered look, not an answer; compare the result of recognize with yes"})
             if step["block"] in ("ask", "note"):
                 names["answer"] = Known("text")
             inner = dict(loops)

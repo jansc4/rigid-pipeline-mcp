@@ -792,7 +792,7 @@ class Engine:
                 self._save_run(run)
         if error:
             return {"ok": False, "error": error, "macro": x, **result}
-        return {"ok": True, "output": _short(output), "text": ctx.model_text, "saved": save, "macro": x, **result}
+        return {"ok": True, "output": _short(output), "text": ctx.model_text, "view": ctx.window_text, "saved": save, "macro": x, **result}
 
     def _any_run(self, x: dict, names: dict) -> dict:
         """Ostatnie uruchomienie albo puste: tu kroki robione osobno trzymają okno i wyniki."""

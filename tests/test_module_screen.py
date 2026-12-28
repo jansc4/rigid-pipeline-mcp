@@ -504,8 +504,9 @@ def test_similar_names_are_told_apart(name, other):
     (x, y, w, h), margin = pic.whole_word(label(name), [122, 12, 20, 16])       # ramka nie musi objąć całego napisu
     wanted = label(name)[y:y + h, x:x + w]
     blue = (30 + (label(name) - 30.0) / 190 * np.float32([170, 90, 10])).round().astype(np.uint8)       # odwiedzony link
-    assert pic.same_look(label(name), wanted, margin) >= 95 and pic.same_look(blue, wanted, margin) >= pic.SAME_LOOK
-    assert pic.same_look(label(other), wanted, margin) < pic.SAME_LOOK
+    alike, place = pic.same_look(label(name), wanted, margin)
+    assert alike >= 95 and place == [x, y, w, h] and pic.same_look(blue, wanted, margin)[0] >= pic.SAME_LOOK
+    assert pic.same_look(label(other), wanted, margin)[0] < pic.SAME_LOOK
 
 
 @pytest.fixture
@@ -573,7 +574,58 @@ def test_marked_pattern_and_wrong_settings(engine, do, pc, tabs, monkeypatch):
     assert do("recognize", pattern="{wzorzec}", timeout=0.2)["output"] == "no"
     pc.tab = 0
     assert do("recognize", pattern="{wzorzec}", timeout=0.2)["output"] == "yes"
+    pc.tab, pc.names[2] = 2, "anne"         # niższy próg przepuszcza podobną nazwę i widać, co znalazł
+    done = do("recognize", pattern="{wzorzec}", timeout=0.2, similarity=5)
+    assert done["output"] == "yes" and "próg to 5%" in done["view"]
+    home = str(engine.folder)
+    assert (desk.with_found(home, done["shot"]) != desk.shot_file(home, done["shot"])) and desk.with_found(home, shot) == desk.shot_file(home, shot)
+    out = engine.do("user", "w", {"block": "recognize", "args": {"pattern": "{wzorzec}", "similarity": 0}})
+    assert "from 1 to 100" in out["error"]
     with pytest.raises(MacroError, match="nothing in this frame"):
         do("pattern", at={"shot": shot, "x": 300, "y": 220, "w": 40, "h": 20})
     with pytest.raises(MacroError, match="result of a pattern block"):
         do("recognize", pattern="anna")
+
+
+def test_pattern_from_a_scrolled_page_is_not_background(engine, do, pc, tabs, monkeypatch):
+    """Ramka to miejsce w oknie, więc po przewinięciu pod nią jest co innego niż napis."""
+    lines = [0]
+
+    def grab():
+        image = tabs()
+        image[60:84, 136:260] = 240
+        cv2.putText(image, "anna", (140, 78 + lines[0]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (20, 20, 20), 1, cv2.LINE_AA)
+        return image
+    monkeypatch.setattr(pic, "grab", grab)
+    shot = do("window", name="opera")["shot"]
+    place = {"shot": shot, "x": 118, "y": 40, "w": 30, "h": 22}
+    assert do("pattern", at=place)["output"]["margin"]
+    for moved in (8, -14):
+        lines[0] = moved
+        out = engine.do("user", "w", {"block": "pattern", "args": {"at": place}})
+        assert not out["ok"] and "scrolled differently" in out["error"] and out["shot"]
+
+
+def test_comparing_a_pattern_with_an_answer_is_a_problem(engine, do, pc, tabs, monkeypatch):
+    monkeypatch.setattr(pic, "grab", tabs)
+    shot = do("window", name="opera")["shot"]
+    do("pattern", at=frame(shot))
+    for left, wrong in (("{wzorzec}", 1), ("{rozpoznane}", 0)):
+        engine.op_add("user", "w", {"block": "recognize", "args": {"pattern": "{wzorzec}"}, "save_as": "rozpoznane"})
+        x = engine.op_add("user", "w", {"block": "if", "args": {"left": left, "is": "equals", "right": "{rozpoznane}" if wrong else "yes"}})
+        found = [p for p in engine.view(x)["problems"] if p["step"] == x["steps"][-1]["id"]]
+        assert len(found) == wrong and all("remembered look" in p["text"] for p in found)
+
+
+def test_tight_frame_between_avatar_and_buttons_takes_the_whole_word():
+    """Tło bierzemy z ramki, bo obok są duże kolorowe rzeczy."""
+    def page(name):
+        image = np.full((60, 700, 3), 30, np.uint8)
+        image[8:52, 28:72] = (205, 90, 106)
+        image[10:50, 270:690] = 235
+        cv2.putText(image, name, (86, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (220, 220, 220), 1, cv2.LINE_AA)
+        return image
+    (x, y, w, h), margin = pic.whole_word(page("silverwolf"), [86, 21, 88, 21])
+    wanted = page("silverwolf")[y:y + h, x:x + w]
+    assert margin and pic.same_look(page("silverwolf"), wanted, margin)[0] >= 95
+    assert all(pic.same_look(page(n), wanted, margin)[0] < pic.SAME_LOOK for n in ("silverwolf_", "silverwolf92", "silverwolves"))

@@ -110,10 +110,10 @@ class App:
         run = self.engine.runs.get(request.query_params.get("macro", ""), {})
         query = request.query_params
         if "shot" in query or "anchor" in query:
-            from modules._desk import anchor_file, shot_file
+            from modules._desk import anchor_file, with_found
             home = str(self.engine.folder)
             try:
-                return FileResponse(shot_file(home, query["shot"]) if "shot" in query else anchor_file(home, query["anchor"]))
+                return FileResponse(with_found(home, query["shot"]) if "shot" in query else anchor_file(home, query["anchor"]))
             except ValueError as e:
                 return JSONResponse({"error": str(e)}, 404)
         path = run.get("steps", {}).get(request.query_params.get("step", ""), {}).get("image")

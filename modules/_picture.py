@@ -110,10 +110,12 @@ def locate(screen: np.ndarray, anchor: str | list[str], region=None,
 
 SAME_LOOK = 84          # od tylu procent wygląd jest ten sam; litery różniące się kreską mają do 81
 
+LONGER_WORD = 0.6       # tyle najwyżej dostaje słowo, które ciągnie się dalej
 
-def _ink(image: np.ndarray) -> np.ndarray:
-    """Jak bardzo piksel różni się od tła (najczęstszego koloru)."""
-    back = np.median(image[::2, ::2].reshape(-1, 3), axis=0)
+
+def _ink(image: np.ndarray, around: np.ndarray | None = None) -> np.ndarray:
+    """Jak bardzo piksel różni się od tła (najczęstszego koloru w around albo w całym obrazie)."""
+    back = np.median((image if around is None else around)[::2, ::2].reshape(-1, 3), axis=0)
     return np.abs(image.astype(np.float32) - back.astype(np.float32)).max(axis=2)
 
 
@@ -133,7 +135,8 @@ def whole_word(image: np.ndarray, box: list[int]) -> tuple[list[int], int] | Non
     Zdjęcie albo ikona zostaje w swojej ramce (margines 0). None: nic tu nie ma."""
     height, width = image.shape[:2]
     x, y, w, h = box
-    ink = _ink(image[y:y + h, max(0, x - 12 * h):x + w + 12 * h])
+    # tło z samej ramki, bo obok może być kolorowy awatar i przyciski
+    ink = _ink(image[y:y + h, max(0, x - 12 * h):x + w + 12 * h], image[y:y + h, x:x + w])
     left = x - max(0, x - 12 * h)
     inside = ink[:, left:left + w]
     if inside.max() < 30:
@@ -158,30 +161,40 @@ def whole_word(image: np.ndarray, box: list[int]) -> tuple[list[int], int] | Non
     return [x0, y0, min(width, last + 1 + gap) - x0, min(height, y + int(rows[-1]) + 1 + around) - y0], gap
 
 
-def same_look(area: np.ndarray, wanted: np.ndarray, margin: int = 0) -> int:
-    """Na ile procent najlepsze miejsce w area wygląda jak wanted."""
+def cut_off(image: np.ndarray, box: list[int]) -> bool:
+    """Czy napis wystaje z ramki górą albo dołem."""
+    x, y, w, h = box
+    ink = _ink(image[y:y + h, x:x + w])
+    return bool(max(ink[0].max(), ink[-1].max()) > max(30, ink.max() * 0.25))
+
+
+def same_look(area: np.ndarray, wanted: np.ndarray, margin: int = 0) -> tuple[int, list[int] | None]:
+    """Na ile procent najlepsze miejsce w area wygląda jak wanted i gdzie ono jest (x, y, w, h)."""
     h, w = wanted.shape[:2]
     area = cv2.copyMakeBorder(area, 3, 3, 3, 3, cv2.BORDER_REPLICATE)
     if area.shape[0] < h or area.shape[1] < w:
-        return 0
+        return 0, None
     level = _level(wanted)
     scores = np.nan_to_num(cv2.matchTemplate(_ink(area), level, cv2.TM_CCOEFF_NORMED))
-    level, best = _soft(level), 0.0
+    level, best, place = _soft(level), 0.0, None
     for _ in range(4):
         _, near, _, (px, py) = cv2.minMaxLoc(scores)
         if near < 0.5:
             break
         scores[max(0, py - 3):py + 4, max(0, px - 3):px + 4] = -1
         now = _level(area[py:py + h, px:px + w])
-        if margin and max(now[:, :margin - 1].max(), now[:, w - margin + 1:].max()) > 0.3:
-            continue                        # słowo ciągnie się dalej: „anna” w „anna_k”
+        longer = margin and max(now[:, :margin - 1].max(), now[:, w - margin + 1:].max()) > 0.3      # „anna” w „anna_k”
+        place = place or [px - 3, py - 3, w, h]
         now = _soft(now)
         for shift in np.arange(-0.8, 0.81, 0.2):
             move = np.float32([[1, 0, shift], [0, 1, 0]])
             for a, b in ((now, level), (level, now)):
                 moved = cv2.warpAffine(a, move, (w, h), borderMode=cv2.BORDER_REPLICATE)
-                best = max(best, 1 - float(cv2.blur(np.abs(moved - b), (3, 3)).max()))
-    return round(100 * best)
+                alike = 1 - float(cv2.blur(np.abs(moved - b), (3, 3)).max())
+                alike = min(alike, LONGER_WORD) if longer else alike
+                if alike > best:
+                    best, place = alike, [px - 3, py - 3, w, h]
+    return round(100 * best), place
 
 
 def elements(image: np.ndarray) -> list[list[int]]:
