@@ -17,6 +17,7 @@ from engine.blocks import (Gives, Module, NeedsSpot, NeedsWindow, choice, flag, 
                            window)
 from modules import _desk as desk
 from modules import _picture as pic
+from modules._extension import MARK, matches
 from modules._portal import parse_chord
 from modules.llm import ANSWERS, connect, question
 
@@ -29,27 +30,37 @@ REOPEN_WAIT = 15        # okienko otwarte na nowo bywa puste, dopóki program ni
 # --- klocki ---------------------------------------------------------------
 
 @MODULE.block("window", "Okno", "Finds a window by a part of its title or by its app's name and brings it to the front. "
-              "The screen blocks after it work only inside this window. Start with it. Returns the title.",
+              "The screen blocks after it work only inside this window. Start with it. several: what to do when a few windows fit "
+              "(ask the user, take the most recently used one, or the one on a monitor counted from the left). Returns the title.",
               help="Znajduje okno programu i wysuwa je na wierzch. Następne klocki ekranu pracują tylko w nim.\n\n"
                    "Zacznij od niego każde makro, które klika w programie. Wybierz okno z listy, to makro pozna je także po "
-                   "zmianie karty.\n\n"
+                   "zmianie karty. "
+                   "Dwa okna tego samego programu: makro zapyta na starcie, zanim ruszy myszą, i zapamięta wybór. Możesz też "
+                   "ustawić, że bierze ostatnio używane albo to na wybranym monitorze.\n\n"
                    "Przykład: okno Obsidian, a potem „Wklej tekst”.",
               gives=Gives("okno", "text", "Kokoro TTS - Opera", auto=False),
               kind="screen",
-              name=window("Nazwa okna"), timeout=number("Ile sekund czekać na okno", 10, advanced=True))
-def choose_window(ctx, name, timeout):
+              name=window("Nazwa okna"),
+              several=choice("Gdy pasuje kilka okien", {"ask": "zapytaj na starcie i zapamiętaj wybór", "recent": "weź ostatnio używane",
+                                                        "monitor": "weź to na wybranym monitorze"}, "ask"),
+              monitor=number("Numer monitora, licząc od lewej", 1, when={"several": ["monitor"]}),
+              timeout=number("Ile sekund czekać na okno", 10, advanced=True))
+def choose_window(ctx, name, several, monitor, timeout):
     wanted, name = name, desk.window_name(name)
     if not name.strip():
         raise ValueError("give a part of the window's title")
     _ask_for_hands(ctx, name)
     start = time.monotonic()
-    while (found := desk.find_window(wanted, loose=time.monotonic() - start >= min(timeout, LOOSE_WAIT))) is None:
+    while (found := desk.find_window(wanted, loose=time.monotonic() - start >= min(timeout, LOOSE_WAIT),
+                                         several=several, screen=int(monitor))) is None:
         if time.monotonic() - start >= timeout:
-            raise NeedsWindow(name, [w for w in desk.windows() if not w["title"].startswith(desk.OWN_TITLE)], none=True)
+            raise NeedsWindow(name, [w for w in desk.windows() if not desk.is_own(w)], none=True)
         ctx.sleep(0.4)
     ctx.shared.pop("menu", None)
     ctx.shared.pop("chain", None)
-    ctx.shared["window"] = {"name": name, "id": found["id"], "title": found["title"]}
+    ctx.shared["window"] = {"name": name, "id": found["id"], "title": found["title"], "app": found["app"]}
+    if matches(found):
+        ctx.shared.pop("tab", None)                 # klocki przeglądarki pracują teraz w tym oknie
     desk.activate(found["id"], always=True)         # zaczynamy bez okienek z poprzedniego razu
     ctx.sleep(0.4)
     _finish(ctx)
@@ -463,6 +474,8 @@ def _wheel(ctx, turns: int) -> bool:
 
 def _ask_for_hands(ctx, name: str = "") -> None:
     """Jedna zgoda na uruchomienie: mysz, klawiatura i zrzuty okna."""
+    if str(ctx.shared.get("tab", "")).startswith(MARK):
+        ctx.shared.pop("tab")                       # mysz i skróty zmieniają kartę, więc potem liczy się ta, którą widać
     ctx.need_consent("screen", name or ctx.shared.get("window", {}).get("name", ""))
 
 

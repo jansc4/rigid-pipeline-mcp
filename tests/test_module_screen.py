@@ -37,7 +37,7 @@ class Desktop:
         return image
 
     def info(self, uid):
-        return next(({**w, "normal": True, "rect": self.window} for w in self.open if w["id"] == uid), None)
+        return next(({"rect": self.window, **w, "normal": True} for w in self.open if w["id"] == uid), None)
 
     def __enter__(self):
         return self
@@ -92,6 +92,8 @@ def pc(monkeypatch, tmp_path):
     monkeypatch.setattr(desk, "window_info", fake.info)
     monkeypatch.setattr(desk, "activate", lambda uid, always=False: fake.events.append(("front", uid)) or True)
     monkeypatch.setattr(desk, "PortalInput", lambda: fake)
+    monkeypatch.setattr(desk, "_pages", {})
+    monkeypatch.setattr(desk, "layout", lambda: {"order": [w["id"] for w in reversed(fake.open)], "screens": [[0, 0, 200, 300], [200, 0, 200, 300]]})
     monkeypatch.setattr(desk, "EscapeKey", lambda pressed: Escape(pressed, fake))
     monkeypatch.setattr(desk, "hands", desk._Hands())
     monkeypatch.setattr(desk, "clip_types", lambda: ["image/png"] if fake.clip[:4] == b"\x89PNG" else ["text/plain"] if fake.clip else [""])
@@ -325,14 +327,14 @@ def test_windows_of_one_browser(engine, do, pc):
     engine.op_create("user", "o", steps=[{"block": "window", "args": {"name": "Opera"}}])
     engine.op_run("user", "o")
     engine.wait("o", 3)
-    engine.op_allow("user", "o")
-    engine.wait("o", 3)
     ask = engine.runs["o"]["ask"]
-    assert [w["title"] for w in ask["windows"]] == ["Poczta – Opera", "Rozdział {1} – Opera"], ask
+    assert {w["title"] for w in ask["windows"]} == {"Poczta – Opera", "Rozdział {1} – Opera"}, ask
     assert "pick it with a button" in engine.text(engine.macros["o"])["next"]
     pick = {"name": "Opera", "id": "3", "title": "Rozdział {{1}} – Opera"}
     engine.op_change("user", "o", 1, args={"name": pick})
     engine.op_resume("user", "o")
+    engine.wait("o", 3)
+    engine.op_allow("user", "o")
     engine.wait("o", 5)
     assert engine.runs["o"]["status"] == "done" and "window picked by the user" in engine.text(engine.macros["o"])["steps"]
     assert next(iter(engine.runs["o"]["steps"].values()))["output"] == "Rozdział {1} – Opera"
@@ -344,6 +346,38 @@ def test_windows_of_one_browser(engine, do, pc):
     pc.open[1]["title"] = "Opera"
     pc.open[2]["title"] = "Zupełnie inna – Opera"
     assert "2 windows match" in do("window", name=pick)["error"]            # nie zgaduje
+
+
+def test_which_of_two_windows(engine, do, pc):
+    """Dwie Opery: pytanie na starcie, ostatnio używana albo ta na wybranym monitorze."""
+    pc.open = [{"id": "{1}", "title": "Poczta – Opera", "app": "Opera GX", "rect": [0, 0, 150, 200]},
+               {"id": "{2}", "title": "Zdjęcia – Opera", "app": "Opera GX", "rect": [210, 0, 150, 200]}]
+    assert do("window", name="Opera", several="recent")["output"] == "Zdjęcia – Opera"
+    pc.open.reverse()
+    assert do("window", name="Opera", several="recent")["output"] == "Poczta – Opera"
+    assert do("window", name="Opera", several="monitor", monitor=2)["output"] == "Zdjęcia – Opera"
+    picked = {"name": "Opera", "id": "2", "title": "Zdjęcia – Opera", "app": "Opera GX"}
+    assert do("window", name=picked, several="recent")["output"] == "Poczta – Opera"       # wskazane jest tylko po to, żeby znać program
+    assert "2 windows match" in do("window", name="Opera", several="monitor", monitor=3)["error"]
+
+    desk.own_page("DeepSeek")                       # okno makr jako karta DeepSeek Harness, z niej ruszyło makro
+    pc.open.append({"id": "{3}", "title": "DeepSeek – Opera", "app": "Opera GX", "rect": [0, 0, 150, 200]})
+    assert do("window", name="Opera", several="recent")["output"] == "Poczta – Opera"
+
+    pc.events.clear()
+    engine.op_create("user", "o", steps=[{"block": "log", "args": {"text": "start"}}, {"block": "window", "args": {"name": "Opera"}}])
+    engine.op_run("user", "o")
+    engine.wait("o", 3)
+    run = engine.runs["o"]
+    assert run["status"] == "waiting" and not run["log"] and not pc.events, run     # pyta, zanim cokolwiek zrobi
+    assert [(w["title"], w["monitor"]) for w in run["ask"]["windows"]] == [("Poczta – Opera", 1), ("Zdjęcia – Opera", 2)]
+    assert "macro_change step 2" in engine.text(engine.macros["o"])["next"]
+    engine.op_change("user", "o", 2, args={"name": picked})
+    engine.op_resume("user", "o")
+    engine.wait("o", 3)
+    engine.op_allow("user", "o")
+    engine.wait("o", 5)
+    assert run["status"] == "done" and len(run["log"]) == 1 and ("front", "{2}") in pc.events, run
 
 
 def test_invisible_characters_in_titles():
@@ -375,8 +409,8 @@ def press(engine, pc, monkeypatch):
             self.said.append((last, bool(picture), alert))
             self.shown = True
 
-        def frame(self, box, found, at, size):
-            self.frames.append((box, found))
+        def frame(self, box, color, at, size):
+            self.frames.append((box, color == live.FOUND))
 
         def hide(self):
             self.shown = False

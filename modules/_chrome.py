@@ -7,6 +7,7 @@ kilka połączeń naraz, a makro trzyma się swojej karty po jej id, więc agent
 może w tym czasie patrzeć na inną kartę.
 """
 
+import base64
 import itertools
 import json
 import os
@@ -19,7 +20,7 @@ import httpx
 from websockets.exceptions import WebSocketException
 from websockets.sync.client import connect
 
-SCRIPT = Path(__file__).with_name("_page.js")
+SCRIPT, TEXT = (Path(__file__).with_name(name) for name in ("_page.js", "_text.js"))
 EXTRA_ARGS: list[str] = []          # testy dokładają tu --headless=new
 SKIP = ("chrome://", "chrome-untrusted://", "devtools://", "chrome-extension://", "chrome-search://")
 
@@ -61,6 +62,10 @@ def start(ctx) -> dict:
         if version := _get("version"):
             return version
     raise ValueError(f"Chrome did not open its port {port()} within 30 s; if it is open without the port, close it and try again")
+
+
+def running() -> bool:
+    return _get("version") is not None
 
 
 class Lost(ValueError):
@@ -133,6 +138,32 @@ class Chrome:
                     return page
         return None
 
+    def beside(self, page: "Page", to: str) -> "Page":
+        """Chrome nie podaje kolejności kart, więc przełącza je tak jak człowiek: Ctrl+PageDown, ale wysłane prosto do karty."""
+        window, start = self.window(page.id), page.id
+        page.front()
+        pages = {t["id"] for t in self.tabs()}
+        for _ in range(20):             # po drodze mogą być karty bez strony, np. nowa karta
+            page.key(*(("PageDown", 34) if to == "next" else ("PageUp", 33)), modifiers=2)
+            for _ in range(20):
+                self.ctx.sleep(0.1)
+                if (shown := self.front(window)) and shown.id != page.id:
+                    break
+            else:
+                break
+            if shown.id in pages or shown.id == start:
+                break
+            page = shown
+        if not shown or shown.id == start or shown.id not in pages:
+            raise ValueError(f"there is no {to} tab in this window")
+        return shown
+
+    def open(self, url: str, page: "Page | None", seconds: float) -> "Page":
+        page = page or self.page(self.call("Target.createTarget", url="about:blank")["targetId"])
+        if problem := page.call("Page.navigate", seconds, url=url).get("errorText"):
+            raise ValueError(f"can't open {url}: {problem}")
+        return page
+
     def page(self, tab: str) -> "Page":
         try:
             session = self.call("Target.attachToTarget", targetId=tab, flatten=True)["sessionId"]
@@ -182,6 +213,47 @@ class Page:
             raise ValueError("Chrome did not bring the tab to the front; is its window minimized?")
         # pola działają, choć okno Chrome nie jest na wierzchu; dopiero tu, bo potem karta zawsze wygląda na widoczną
         self.call("Emulation.setFocusEmulationEnabled", enabled=True)
+
+    show = front
+
+    def title(self) -> str:
+        return self.js("document.title")
+
+    def url(self) -> str:
+        return self.js("location.href")
+
+    def text(self) -> str:
+        return self.js(f"({TEXT.read_text('utf-8')}\n)()")
+
+    def insert(self, text: str) -> None:
+        if text:
+            self.call("Input.insertText", 60, text=text)
+        else:
+            self.key("Delete", 46)
+
+    def enter(self) -> None:
+        self.key("Enter", 13, text="\r")
+
+    def original(self, url: str) -> bytes:
+        """Z pamięci przeglądarki albo pobrany jeszcze raz przez stronę."""
+        try:
+            frame = self.call("Page.getFrameTree")["frameTree"]["frame"]["id"]
+            out = self.call("Page.getResourceContent", 30, frameId=frame, url=url)
+            data = base64.b64decode(out["content"]) if out["base64Encoded"] else out["content"].encode()
+            if data:
+                return data
+        except Lost:
+            raise
+        except ValueError:
+            pass
+        return base64.b64decode(self.js(f"""fetch({json.dumps(url)}).then((r) => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then((b) => new Promise((done) => {{
+            const r = new FileReader(); r.onload = () => done(r.result.split(',')[1]); r.readAsDataURL(b); }}))""", wait=True, seconds=30) or "")
+
+    def crop(self, found: dict) -> bytes:
+        self.front()
+        clip = {"x": found["x"] + found["sx"], "y": found["y"] + found["sy"], "width": found["w"], "height": found["h"], "scale": 1}
+        self.ctx.sleep(0.2)
+        return base64.b64decode(self.call("Page.captureScreenshot", format="png", clip=clip, captureBeyondViewport=True)["data"])
 
     def loaded(self, seconds: float) -> None:
         """Czeka na całą stronę; po 5 s wystarczy sama treść, bo reklamy potrafią ładować się bez końca."""
