@@ -7,7 +7,7 @@ import pytest
 from engine.blocks import NeedsSpot
 from engine.macros import MacroError, walk
 from engine.polish import _table, polish
-from test_engine import said, until
+from test_engine import said
 from test_graph import Draw, engine  # noqa: F401
 
 

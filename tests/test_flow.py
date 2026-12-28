@@ -25,7 +25,7 @@ def test_every_block_says_what_it_gives(engine):
     for b in engine.blocks.values():
         if b.gives:
             assert b.gives.kind in flow.KINDS and b.gives.example and b.gives.name.isascii(), b.name
-        assert not b.outputs or b.gives.kind == "record", b.name
+        assert not b.outputs or b.gives.kind == "record" or b.graph_only, b.name        # w grafie każde pole ma własną kropkę
         assert all(kind in flow.KINDS for _, kind in b.outputs.values()), b.name
 
 
