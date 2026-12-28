@@ -59,10 +59,10 @@ def look() -> dict:
 
 
 def layout() -> dict:
-    """{order: id okien od ostatnio używanego, screens: monitory [x, y, w, h] od lewej}"""
+    """{order: id okien od ostatnio używanego, screens: monitory [x, y, w, h] od lewej, a jeden nad drugim od góry}"""
     with _lock, _running(_LAYOUT) as hear:
         found = hear(3)
-    return {**found, "screens": sorted(found["screens"])}
+    return {"order": list(dict.fromkeys(found["order"])), "screens": sorted(found["screens"])}
 
 
 def watch(tell, going) -> None:

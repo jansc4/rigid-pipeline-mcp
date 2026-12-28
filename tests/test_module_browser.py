@@ -81,6 +81,8 @@ def chrome(tmp_path_factory):
     own.LINK.secret, own.LINK.folder = own.install(folder, sock.getsockname()[1], usual=False)
     server = uvicorn.Server(uvicorn.Config(App(Engine(folder), "t").asgi(), log_level="warning", ws_max_size=2**27, timeout_graceful_shutdown=1))
     threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True).start()
+    while not server.started:
+        time.sleep(0.02)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = str(s.getsockname()[1])
