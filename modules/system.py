@@ -369,6 +369,7 @@ def start_program(ctx, name, command, folder):
     script.touch(mode=0o600)
     script.write_text("unset HISTFILE\n" + "".join(f"export {k}={shlex.quote(v)}\n" for k, v in command.env.items()) + command.script + "\n", "utf-8")
     _systemd("systemctl", "--user", "reset-failed", unit)       # po poprzedniej awarii nazwa jest jeszcze zajęta
+    began = time.time()
     # bash -i wczytuje ~/.bashrc z aliasami; ExitType=cgroup: program działa, dopóki żyje cokolwiek, co uruchomił
     done = _systemd("systemd-run", "--user", "--quiet", f"--unit={unit}", f"--description={name} (Makra)", f"--working-directory={where}",
                     "-p", "ExitType=cgroup", "-p", "TimeoutStopSec=10", "bash", "-i", str(script))
@@ -381,8 +382,8 @@ def start_program(ctx, name, command, folder):
             return "started"
         ctx.sleep(0.2)
     if state.get("ActiveState") == "failed":
-        said = _run("journalctl", "--user", "-u", unit, "-n", "14", "-o", "cat", "--no-pager")
-        said = "\n".join(line for line in said.splitlines() if not NO_TERMINAL.match(line)).strip()
+        said = _run("journalctl", "--user", "-u", unit, "--since", f"@{began:.3f}", "-n", "18", "-o", "cat", "--no-pager")
+        said = "\n".join(line for line in said.splitlines() if unit not in line and not NO_TERMINAL.match(line)).strip()   # wiersze z nazwą usługi pisze systemd
         _systemd("systemctl", "--user", "reset-failed", unit)
         raise ValueError(f"{name} closed at once with an error: {_ends(said, 1500) or 'it wrote nothing'}")
     ctx.show(f"Komenda skończyła się od razu, bez błędu. Mogła tylko przywołać {name}, które już działało; takiego programu makro nie zamknie.")
