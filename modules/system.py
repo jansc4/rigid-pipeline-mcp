@@ -382,7 +382,7 @@ def start_program(ctx, name, command, folder):
             return "started"
         ctx.sleep(0.2)
     if state.get("ActiveState") == "failed":
-        said = _run("journalctl", "--user", "-u", unit, "--since", f"@{int(began)}", "-n", "18", "-o", "cat", "--no-pager")
+        said = _run("journalctl", "--user", "-u", unit, "--since", f"@{began:.3f}", "-n", "18", "-o", "cat", "--no-pager")
         said = "\n".join(line for line in said.splitlines() if unit not in line and not NO_TERMINAL.match(line)).strip()   # wiersze z nazwą usługi pisze systemd
         _systemd("systemctl", "--user", "reset-failed", unit)
         raise ValueError(f"{name} closed at once with an error: {_ends(said, 1500) or 'it wrote nothing'}")
