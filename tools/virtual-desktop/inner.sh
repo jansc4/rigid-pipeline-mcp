@@ -1,8 +1,11 @@
 #!/bin/bash
 # Uruchamiane przez run.sh wewnątrz prywatnego dbus.
 pipewire & sleep 1                          # bez wireplumbera: przejmowałby urządzenia hosta
+X=/tmp/.X11-unix; before=$(ls $X 2>/dev/null)
 kwin_wayland --virtual --width "${SIZE%x*}" --height "${SIZE#*x}" \
-  --no-lockscreen --socket wayland-nest & sleep 3
+  --no-lockscreen $(command -v Xwayland >/dev/null && [ -d $X ] && echo --xwayland) --socket wayland-nest & sleep 3
+own=$(comm -13 <(echo "$before") <(ls $X 2>/dev/null) | head -1)     # tylko własny XWayland, nigdy ten z prawdziwego pulpitu
+[ -n "$own" ] && export DISPLAY=:${own#X}
 export WAYLAND_DISPLAY=wayland-nest QT_QPA_PLATFORM=wayland
 dbus-update-activation-environment WAYLAND_DISPLAY QT_QPA_PLATFORM XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR
 /usr/lib/x86_64-linux-gnu/libexec/xdg-desktop-portal-kde & sleep 1

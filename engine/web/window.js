@@ -149,7 +149,7 @@ function createMacroWindow(React, api) {
     [/^a fixed place must be inside.*/, () => 'Stałe miejsce musi być wewnątrz okna. Dla pozycji menu wskaż element.'],
     [/^there is no app window under the mouse/, () => 'Pod myszą nie ma okna programu.'],
     [/^this is the macro window; point.*/, () => 'To jest okno makr. Najedź na element w innym programie.'],
-    [/^recording in the app needs KDE.*/, () => 'Nie mogę zająć klawiszy F5–F10, bo skróty globalne KDE nie działają.'],
+    [/^recording in the app needs KDE.*/, () => 'Nie mogę zająć klawiszy F5–F11, bo skróty globalne KDE nie działają.'],
     [/^start must be an earlier step.*/, () => 'Można zacząć tylko od wcześniejszego kroku z tej samej listy.'],
     [/^there is no window '(.*?)'; open windows: (.*)/s, (a, b) => `Nie ma okna „${a}”. Otwarte okna: ${b}.`],
     [/^(\d+) windows match '(.*?)': (.*)\. Give the whole.*/s, (n, a, b) => `Nie wiem, które okno wybrać, bo do „${a}” pasuje kilka (${n}): ${b}. Wskaż je na liście w kroku „Okno”.`],
@@ -661,7 +661,7 @@ function createMacroWindow(React, api) {
   const TOOL_HELP = { left: 'Kliknij element na obrazie.', double: 'Kliknij element na obrazie.', right: 'Kliknij element na obrazie, a pokaże się jego menu.', paste: 'Wpisz tekst albo {nazwę wyniku}, a potem kliknij pole na obrazie.',
     copy: 'Kliknij na obrazie to, co kopiuje, na przykład przycisk „Kopiuj”, albo użyj Ctrl+C na zaznaczeniu.', drag: 'Kliknij początek, a potem koniec.', wait: 'Kliknij element, na który makro ma czekać.' };
   const shortTitle = (t) => { const parts = t.split(/ [-–—] /); return parts[parts.length - 1]; };
-  const LIVE_KEYS = [['f8', 'kliknij'], ['f9', 'kliknij i zapamiętaj to, co się skopiuje'], ['f10', 'czekaj, aż ten element się pojawi'], ['f7', 'kliknij prawym przyciskiem'], ['f5', 'kliknij w to miejsce okna, cokolwiek tam będzie'], ['f6', 'kliknij prawym przyciskiem w to miejsce okna, nawet gdy będzie tam inne zdjęcie']];
+  const LIVE_KEYS = [['f8', 'kliknij'], ['f9', 'kliknij i zapamiętaj to, co się skopiuje'], ['f10', 'czekaj, aż ten element się pojawi'], ['f7', 'kliknij prawym przyciskiem'], ['f5', 'kliknij w to miejsce okna, cokolwiek tam będzie'], ['f6', 'kliknij prawym przyciskiem w to miejsce okna, nawet gdy będzie tam inne zdjęcie'], ['f11', 'cofnij ostatni nagrany krok (w programie nic się nie zmieni)']];
   /* Nagrywanie w samym programie: fokus zostaje na miejscu, więc nie zamykają się okienka rozszerzeń. */
   /* Nowo otwarte pole ma być widać, nawet gdy przycisk był daleko na dole. */
   function useShown() {
@@ -672,7 +672,7 @@ function createMacroWindow(React, api) {
   function LiveRecorder({ live, where, onStop }) {
     return h('div', { className: 'rpw-box', ref: useShown() },
       h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, 'Nagrywanie w programie'), h(Btn, { onClick: onStop }, 'Zakończ')),
-      h('p', { className: 'rpw-soft' }, 'Przejdź do programu, najedź myszą na element i naciśnij klawisz. Makro samo kliknie i zapisze klocek. Po każdym kroku zobaczysz powiadomienie.'),
+      h('p', { className: 'rpw-soft' }, 'Przejdź do programu, najedź myszą na element i naciśnij klawisz. Makro samo kliknie i zapisze klocek. Zielona ramka pokazuje element, który się zapisze, a pomarańczowa miejsce, w którym nie widać osobnego elementu. Pasek na ekranie przypomina klawisze i ostatni krok.'),
       where && h('p', { className: 'rpw-soft' }, `${where} Zacznij od tego, jak program wygląda w tym miejscu makra, na przykład z otwartym menu.`),
       h('dl', { className: 'rpw-io' }, LIVE_KEYS.map(([k, what]) => h(React.Fragment, { key: k }, h('dt', null, h('strong', null, k.toUpperCase())), h('dd', null, live.taken.includes(k) ? `${what} (niedostępny, ten klawisz jest zajęty w KDE)` : what)))),
       live.busy && h('p', { className: 'rpw-soft', role: 'status' }, 'Zapisuję krok…'),

@@ -363,8 +363,28 @@ def press(engine, pc, monkeypatch):
         def close(self):
             self.open = False
 
+    class Bar:
+        works = True
+
+        def __init__(self, rested):
+            self.rested, self.said, self.frames, self.shown = rested, [], [], False
+
+        def bar(self, title, last, keys, picture=None, alert=False):
+            self.said.append((last, bool(picture), alert))
+            self.shown = True
+
+        def frame(self, box, found, at, size):
+            self.frames.append((box, found))
+
+        def hide(self):
+            self.shown = False
+
+        def close(self):
+            self.works = False
+
     where = {"x": 0, "y": 0, "under": "{1}", "active": "{1}", "focus": "{1}"}
     monkeypatch.setattr(live, "GlobalKeys", Keys)
+    monkeypatch.setattr(live, "Overlay", Bar)
     monkeypatch.setattr(live._kwin, "look", lambda: dict(where))
     monkeypatch.setattr(live.Live, "_notify", lambda self, text: None)
     pc.on["left", "a"] = lambda: setattr(pc, "clip", b"tekst")
@@ -402,6 +422,33 @@ def test_recording_in_the_app_keeps_its_focus(engine, pc, press):
     assert engine.live is None and not keys.open
 
 
+def test_frame_bar_and_undo_while_recording(engine, pc, press, monkeypatch):
+    engine.op_live("user", "w")
+    live = engine.live
+    hidden, grab = [], pic.grab
+    monkeypatch.setattr(pic, "grab", lambda: hidden.append(live.overlay.shown) or grab())
+    for x, found in ((90, True), (220, False)):
+        live.overlay.frames.clear()
+        live.overlay.rested({**press.where, "x": x, "y": 72 if found else 170})
+        end = time.monotonic() + 3
+        while not live.overlay.frames and time.monotonic() < end:
+            time.sleep(0.02)
+        box, seen = live.overlay.frames[-1]
+        assert seen is found and box[0] <= x < box[0] + box[2]
+    live.where = None                                   # dalej tylko zrzuty do kroków, a na nich nie ma paska
+    time.sleep(0.2)
+    hidden.clear()
+    assert press("f8", 230, 72) == "" and live.overlay.said[-1] == ("Krok 2: Kliknij", True, False)
+    assert hidden and not any(hidden) and live.overlay.shown
+    assert press("f9", 90, 72) == ""
+    assert press("f11", 0, 0) == "" and [s["block"] for s in engine.macros["w"]["steps"]] == ["window", "click"]
+    assert press("f11", 0, 0) == "" and engine.macros["w"]["steps"] == []       # razem z krokiem „Okno”
+    assert press("f11", 0, 0) == "" and "czego cofnąć" in live.overlay.said[-1][0]
+    assert press("f8", 230, 72) == "" and len(engine.macros["w"]["steps"]) == 2
+    engine.op_live("user", "w", on=False)
+    assert not live.overlay.works
+
+
 def test_recording_in_the_middle_of_a_macro(engine, do, pc, press):
     do("window", name="opera")
     engine.op_add("user", "w", {"block": "repeat", "args": {"times": 3}, "steps": [{"block": "log", "args": {"text": "koniec"}}]})
@@ -412,6 +459,8 @@ def test_recording_in_the_middle_of_a_macro(engine, do, pc, press):
     window, loop = engine.macros["w"]["steps"]
     assert [s["block"] for s in loop["steps"]] == ["log", "click", "click"]     # bez drugiego kroku „Okno”
     assert loop["steps"][1]["args"]["at"] == {"place": [50, 50]} and "anchor" in loop["steps"][2]["args"]["at"]
+    assert press("f11", 0, 0) == "" and press("f8", 90, 72) == ""              # po cofnięciu dalej w tym samym miejscu
+    assert [s["block"] for s in engine.macros["w"]["steps"][1]["steps"]] == ["log", "click", "click"]
     engine.op_live("user", "w", after=loop["steps"][0]["id"])
     assert press("f8", 230, 72) == ""
     pc.open.append({"id": "{2}", "title": "Notatki", "app": "kate"})
