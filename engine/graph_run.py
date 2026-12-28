@@ -16,7 +16,7 @@ from typing import Any
 from engine import graph, macros as m
 from engine.blocks import Block, Context
 from engine.macros import MacroError
-from engine.ports import FRAMES, exits, is_graph, ports
+from engine.ports import FRAMES, exits, is_graph, main_exit, ports
 
 HISTORY = 100
 
@@ -55,6 +55,8 @@ class GraphRun:
         args.update({n: m.convert(n, block.fields[n], _fit(block.fields[n], v)) for n, v in fields.items()})
         if empty := [n for n, f in block.fields.items() if f.required and n not in args]:
             raise MacroError(f"{', '.join(empty)} is empty")
+        if block.name == "macro":
+            args["values"] = {**args["values"], **{n: v for (kind, n), v in given.items() if kind == "arg"}}
         if block.own_rows == "values":
             args["rows"] = {r["name"]: given.get(("row", r["name"]), m.fill(r.get("value"), names)) for r in step.get("rows", [])}
         return args
@@ -88,7 +90,7 @@ class GraphRun:
                 out[v["name"]] = []
         return copy.deepcopy(out)
 
-    def _store(self, x: dict, run: dict, name: str, value: Any, how: str | None = None) -> None:
+    def _store(self, x: dict, run: dict, sid: str, name: str, value: Any, how: str | None = None) -> None:
         variable = graph._variable(x, name)
         how = how or variable["mode"]
         now = run["values"].get(name)
@@ -102,7 +104,8 @@ class GraphRun:
         elif variable["type"].endswith("[]") and not isinstance(value, list):
             value = [value]
         run["values"][name] = value
-        rounds = " / ".join(str(f["i"]) for f in run["frames"].values() if "i" in f)
+        frames = [run["frames"].get(s, {}) for s in reversed([sid, *m.ancestors(x, sid)])]
+        rounds = " / ".join(str(f["i"]) for f in frames if "i" in f)
         shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
         run["history"].setdefault(name, []).append([rounds, shown[:200]])
         del run["history"][name][:-HISTORY]
@@ -112,7 +115,7 @@ class GraphRun:
         run["outs"][sid] = outs
         for w in x["wires"]:
             if w["from"][0] == sid and w["to"][1].startswith("var.") and w["from"][1] in outs:
-                self._store(x, run, w["to"][1].removeprefix("var."), copy.deepcopy(outs[w["from"][1]]))
+                self._store(x, run, sid, w["to"][1].removeprefix("var."), copy.deepcopy(outs[w["from"][1]]))
 
     # --- chodzenie po liniach -------------------------------------------------
 
@@ -120,6 +123,8 @@ class GraphRun:
         starts = [s["id"] for s in x["steps"] if s["block"] == "input"]
         if len(starts) != 1:
             raise MacroError("a graph needs exactly one input block")
+        if crossed := graph.crossing(x, self.blocks, x["wires"]):
+            raise MacroError(crossed[1])
         run.update(outs={}, taken=[], history={}, result=None)
         run["steps"][starts[0]] = {"state": "done"}
         self._give(x, run, starts[0], {f"param.{p['name']}": run["values"][p["name"]] for p in x["params"]})
@@ -127,16 +132,16 @@ class GraphRun:
 
     def _follow(self, x: dict, run: dict, sid: str, way: str | None = None) -> None:
         """Ustawia run['at'] na klocek za tym wyjściem. Wyjście bez linii kończy obrót pętli albo całe makro."""
-        way = way or next(p.id for p in exits(self.blocks[m.find(x, sid)["block"]], m.find(x, sid)))
+        way = way or main_exit(exits(self.blocks[m.find(x, sid)["block"]], m.find(x, sid))).id
         while True:
             loop = sid if way == "each" else next(iter(m.ancestors(x, sid)), None)
             wire = next((w for w in x["wires"] if w["from"] == [sid, way]), None)
             if wire:
-                run["taken"] = [t for t in run["taken"] if t != wire["id"]] + [wire["id"]]
+                run["taken"][:] = [t for t in run["taken"] if t != wire["id"]] + [wire["id"]]
                 if wire["to"][1] == "enter":
                     run["at"] = wire["to"][0]
                     return
-            elif loop is None:
+            elif loop is None or "way" in run and loop == run["scope"]:     # droga klocka „Naraz” kończy się tutaj
                 run["at"] = None
                 return
             frame, step = run["frames"][loop], m.find(x, loop)
@@ -162,12 +167,12 @@ class GraphRun:
             for part in ("steps", "frames", "outs"):
                 run[part].pop(sid, None)
         gone = {w["id"] for w in x["wires"] if w["from"][0] in inside or w["from"] == [loop["id"], "each"]}
-        run["taken"] = [t for t in run["taken"] if t not in gone]
+        run["taken"][:] = [t for t in run["taken"] if t not in gone]
         frame = run["frames"][loop["id"]]
         self._give(x, run, loop["id"], {"i": frame["i"], **({"item": frame["items"][frame["i"] - 1]} if "items" in frame else {})})
 
     def _graph_logic(self, x: dict, run: dict, step: dict, args: dict) -> str | None:
-        """Klocki, które wybierają drogę. 'waiting', gdy trzeba czekać na odpowiedź."""
+        """Klocki, które wybierają drogę. 'waiting', gdy trzeba czekać na odpowiedź, 'inside', gdy praca toczy się w środku."""
         from engine.core import _same, compare
         kind, sid = step["block"], step["id"]
         if kind in FRAMES:
@@ -180,12 +185,18 @@ class GraphRun:
                 self._round(x, run, step)
                 self._follow(x, run, sid, "each")
                 return None
+        elif kind == "together":
+            self._split(x, run, step)
+            return "inside"
+        elif kind == "macro":
+            self._enter_macro(run, step, args)
+            return "inside"
         elif kind == "if":
             way = "yes" if compare(args["left"], args["is"], args["right"]) else "no"
         elif kind == "switch":
             way = next((f"case.{r['name']}" for r in step.get("rows", []) if _same(args["value"], r["name"])), "other")
         elif kind == "change":
-            self._store(x, run, args["name"], args["value"], args["how"])
+            self._store(x, run, sid, args["name"], args["value"], args["how"])
             way = None
         elif kind == "ask_way":
             if not step.get("rows"):
@@ -194,6 +205,8 @@ class GraphRun:
             run["ask"] = {"step": sid, "question": str(args["question"]), "who": "user", "buttons": [r["name"] for r in step["rows"]]}
             return "waiting"
         elif kind == "result":
+            if "way" in run:
+                raise MacroError("one of the parallel ways can't end the macro; put the result behind the all dot")
             run["result"] = args["rows"]
             run["steps"][sid] = {"state": "done", "output": args["rows"]}
             run.update(at=None, frames={})
@@ -323,10 +336,11 @@ class GraphRun:
         ways, onward = (exits(self.blocks[s["block"]], s) for s in (old, new))
         if not ways or self.blocks[new["block"]].pure or new["block"] in ("memory", "input"):
             return
-        wire = next((w for w in x["wires"] if w["from"] == [old["id"], ways[0].id]), None)
-        graph.link(x, self.blocks, [old["id"], ways[0].id], [new["id"], "enter"])
+        way = main_exit(ways).id
+        wire = next((w for w in x["wires"] if w["from"] == [old["id"], way]), None)
+        graph.link(x, self.blocks, [old["id"], way], [new["id"], "enter"])
         if wire and onward:
-            graph.link(x, self.blocks, [new["id"], onward[0].id], wire["to"])
+            graph.link(x, self.blocks, [new["id"], main_exit(onward).id], wire["to"])
 
 
 def _run_pure(block: Block, args: dict) -> Any:

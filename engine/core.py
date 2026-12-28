@@ -13,15 +13,15 @@ przenieść).
 import copy
 import json
 import os
-import sys
 import threading
 import time
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from engine import flow, graph, macros as m
 from engine.graph_run import GraphRun
+from engine.inner import InnerRuns
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
@@ -40,7 +40,7 @@ def home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rigid-pipeline-mcp"
 
 
-class Engine(GraphRun):
+class Engine(GraphRun, InnerRuns):
     def __init__(self, folder: Path | None = None, blocks: dict[str, Block] | None = None):
         self.folder = folder or home()
         self.blocks = blocks or load_modules()
@@ -53,6 +53,7 @@ class Engine(GraphRun):
         self.model_saw: dict[str, int] = {}
         self.stopping: set[str] = set()
         self.threads: dict[str, threading.Thread] = {}
+        self.mouse: list[str] = []                  # kolejka do myszy, pierwszy ją trzyma (engine/inner.py)
         self.live = None        # trwające nagrywanie w programie, modules/_live.py
         self.approved: dict[str, list[str]] = {}    # trwałe zgody na komendy; poza makrem, żeby model ich nie dopisał
         self.requests: dict[str, dict] = {}         # zgody, na które czeka krok wykonywany osobno (macro_do)
@@ -78,15 +79,18 @@ class Engine(GraphRun):
         for path in (self.folder / "runs").glob("*.json"):
             try:
                 run = json.loads(path.read_text("utf-8"))
-                if run["macro"] not in self.macros:
+                if any(r["macro"] not in self.macros for r in self._everyone(run)):
                     continue
+                self._tie(run)
             except (ValueError, KeyError):
                 continue
             if run["status"] == "running":
-                run["status"] = "failed"
-                run["error"] = "the engine was closed during this step; check what it managed to do, then resume"
-                if run["at"]:
-                    run["steps"][run["at"]] = {"state": "failed", "error": run["error"]}
+                closed = "the engine was closed during this step; check what it managed to do, then resume"
+                for r in [r for r in self._everyone(run) if r["status"] == "running"]:
+                    r.update(status="failed", error=closed)
+                    if r["at"] and not self._below(r):
+                        r["steps"][r["at"]] = {"state": "failed", "error": closed}
+                self._settle(run)
             self.runs[run["macro"]] = run
 
     def _touch(self) -> None:
@@ -94,14 +98,23 @@ class Engine(GraphRun):
 
     def _save_macro(self, macro: dict) -> None:
         if is_graph(macro):
+            self._faces(macro)
             graph.prune(macro, self.blocks)
         macro["updated"] = time.time()
         m.write_json(self.folder / "macros" / f"{macro['id']}.json", macro)
+        self._faces_of_others(macro)
         self._touch()
 
     def _save_run(self, run: dict) -> None:
+        run = self.runs[run["root"]] if "root" in run else run      # wewnętrzne zapisuje się razem z całym
         run["updated"] = time.time()
-        m.write_json(self.folder / "runs" / f"{run['macro']}.json", run)
+        for last in (False, False, True):
+            try:
+                m.write_json(self.folder / "runs" / f"{run['macro']}.json", self._flat(run))
+                break
+            except RuntimeError:        # klocek innej drogi właśnie dopisał coś do swojej pamięci
+                if last:
+                    raise
         self._touch()
 
     def _approved(self, mid: str) -> tuple[str, ...]:
@@ -163,21 +176,20 @@ class Engine(GraphRun):
         run = self.runs.get(macro["id"])
         return run if run and run["status"] in ("failed", "waiting", "stopped") else None
 
-    def _guard(self, macro: dict, sid: str, moving: bool) -> None:
-        """Nie rusza kroku, na którym stoi uruchomienie."""
-        run = self.runs.get(macro["id"])
-        if not run or run["status"] == "done":
-            return
-        at = run["at"] or (run["in"] or [None])[0]
-        if at is None:
-            return
-        n = m.number_of(macro, sid)
-        if run["status"] == "running" and at == sid:
-            raise MacroError(f"step {n} is working right now, so it is locked; stop the macro or wait")
-        if moving and (at == sid or sid in m.ancestors(macro, at)):
-            raise MacroError(f"the run stands in step {n}, so it can't be moved or removed while it works; "
-                             "stop and reset the run first" if run["status"] == "running" else
-                             f"the run stands in step {n}; reset the run first")
+    def _guard(self, macro: dict, sid: str, moving: bool, besides: dict | None = None) -> None:
+        """Nie rusza kroku, na którym stoi uruchomienie: własne, jednej z dróg albo makra, które ma to makro w środku."""
+        for root, run in self._standing(macro["id"]):
+            at = run["at"] or (run["in"] or [None])[0]
+            if at is None or run is besides:
+                continue
+            n = m.number_of(macro, sid)
+            whose = "the run" if root["macro"] == macro["id"] else f"the run of {self.macros[root['macro']]['name']!r}"
+            if root["status"] == "running" and at == sid:
+                raise MacroError(f"step {n} is working right now, so it is locked; stop the macro or wait")
+            if moving and (at == sid or sid in m.ancestors(macro, at)):
+                raise MacroError(f"{whose} stands in step {n}, so it can't be moved or removed while it works; "
+                                 "stop and reset the run first" if root["status"] == "running" else
+                                 f"{whose} stands in step {n}; reset the run first")
 
     def _change(self, macro: dict, by: str, text: str) -> None:
         """Wołane PRZED zmianą: zapamiętuje stan do cofnięcia i wpis do historii zmian."""
@@ -198,7 +210,7 @@ class Engine(GraphRun):
             return step                     # new_step powie, co jest nie tak
         out = dict(step)
         if isinstance(step.get("args"), dict):
-            out["args"] = dict(step["args"])
+            out["args"] = self._named(dict(step["args"])) if block.name == "macro" else dict(step["args"])
             for name, value in step["args"].items():
                 if name in block.fields and block.fields[name].type in ("spot", "patch") and value not in (None, ""):
                     from modules._desk import pin, pin_patch
@@ -258,7 +270,11 @@ class Engine(GraphRun):
         view["steps"] = {sid: {k: (_short(v) if k == "output" else v) for k, v in s.items()}
                          for sid, s in run["steps"].items()}
         view["frames"] = {sid: {"i": f["i"], "n": f["n"]} for sid, f in run["frames"].items() if "i" in f}
-        view["step"] = m.number_of(macro, run["at"]) if run["at"] else None
+        path = [r for r in self._path(run) if r["at"]]
+        here = [r for r in path if r["macro"] == macro["id"]]
+        view["step"] = m.number_of(macro, here[-1]["at"]) if here else None
+        view["inside"] = [{"macro": r["macro"], "name": self.macros[r["macro"]]["name"], "step": m.number_of(self.macros[r["macro"]], r["at"])}
+                          for r in path if r["macro"] != macro["id"]]
         return view
 
     def _flow_view(self, macro: dict) -> dict:
@@ -295,7 +311,11 @@ class Engine(GraphRun):
         if not run:
             return out
         out["status"] = run["status"]
-        n = m.number_of(macro, run["at"]) if run["at"] else None
+        leaf = self._path(run)[-1]
+        where = self.macros[leaf["macro"]]
+        n = m.number_of(where, leaf["at"]) if leaf["at"] else None
+        if n and where is not macro:
+            n = f"{n} of the macro {where['name']!r}"
         if run["status"] == "waiting" and run["ask"].get("note"):
             out["question"] = f"your own note for this moment: {run['ask']['question']}"
             out["goal"] = macro["desc"] or macro["name"]
@@ -406,8 +426,10 @@ class Engine(GraphRun):
 
     def op_delete(self, by: str, macro: str) -> None:
         x = self._macro(macro)
-        if self._running(x):
+        if self._busy(x):
             raise MacroError("the macro is working; stop it first")
+        if users := [o["name"] for o in self.macros.values() if o is not x and x["id"] in self._inner_macros(o["steps"])]:
+            raise MacroError(f"this macro is a block in {', '.join(map(repr, users))}; remove it there first")
         # plik zostaje w trash/, żeby pomyłkę dało się odkręcić
         source = self.folder / "macros" / f"{x['id']}.json"
         trash = self.folder / "trash"
@@ -424,6 +446,7 @@ class Engine(GraphRun):
                branch: str = "steps") -> dict:
         x = self._macro(macro)
         new = m.new_step(self.blocks, self._pinned(step), is_graph(x))
+        self._check_circle(x, [new])
         steps, i, parent = self._place(x, after, before, inside, branch)
         self._name(x, new, step)
         if by == "model" and x.get("touched"):
@@ -432,7 +455,15 @@ class Engine(GraphRun):
         steps.insert(i, new)
         self._inserted(x, new, steps, i, parent)
         if is_graph(x) and after not in (None, ""):
-            self._splice(x, steps[i - 1], new, "x" in step)
+            wires = list(x["wires"])
+            try:
+                self._splice(x, steps[i - 1], new, "x" in step)
+            except MacroError:          # tu nie pasuje, więc makro zostaje takie, jakie było
+                steps.pop(i)
+                x["wires"] = wires
+                self.undo[x["id"]].pop()
+                x["changes"].pop()
+                raise
         self._save_macro(x)
         return x
 
@@ -449,8 +480,8 @@ class Engine(GraphRun):
         if save_as and is_graph(x):
             raise MacroError("in a graph draw a line from the result to memory")
         name = m.check_name(save_as) if save_as else save_as
-        run = self.runs.get(x["id"])
-        broken = run and run["status"] == "failed" and run["at"] == sid
+        self._check_circle(x, [{**old, "args": merged}])
+        broken = any(run["status"] == "failed" and run["at"] == sid for _, run in self._standing(x["id"]))
         if by == "model" and x.get("touched") and not broken:
             for p in x["params"]:           # parametr przestałby działać
                 hole = "{" + p["name"] + "}"
@@ -470,13 +501,16 @@ class Engine(GraphRun):
                 now[key] = value
             elif value == "":
                 now.pop(key, None)
-        run = self.runs.get(x["id"])
-        if run and run["status"] != "running":
+        own = self.runs.get(x["id"])
+        for root, run in [*([(own, own)] if own and own["status"] == "done" else []), *self._standing(x["id"])]:
+            if root["status"] == "running":
+                continue
             run["steps"].pop(sid, None)
             run.get("memory", {}).pop(sid, None)
-            if run["status"] == "waiting" and run["at"] == sid:     # pytanie dotyczyło starej wersji kroku
+            if run["status"] == "waiting" and run["at"] == sid and not self._below(run):     # pytanie dotyczyło starej wersji kroku
                 run.update(status="stopped", ask=None)
-            self._save_run(run)
+                self._settle(root)
+            self._save_run(root)
         self._save_macro(x)
         return x
 
@@ -526,8 +560,7 @@ class Engine(GraphRun):
         steps, i, parent = m.locate(x["steps"], sid)
         run = self._paused(x)
         stands_here = run and run["at"] == sid and not is_graph(x)
-        if not stands_here:
-            self._guard(x, sid, moving=True)
+        self._guard(x, sid, moving=True, besides=run if stands_here else None)
         self._change(x, by, f"remove {steps[i]['block']}")
         del steps[i]
         if stands_here:     # makro stało na usuniętym kroku: ruszy od następnego
@@ -558,7 +591,7 @@ class Engine(GraphRun):
 
     def op_undo(self, by: str, macro: str) -> dict:
         x = self._macro(macro)
-        if self._running(x):
+        if self._busy(x):
             raise MacroError("the macro is working; stop it first")
         stack = self.undo.get(x["id"])
         if not stack:
@@ -572,16 +605,14 @@ class Engine(GraphRun):
 
     def _check_place(self, x: dict) -> None:
         """Po cofnięciu krok, na którym stało makro, mógł zniknąć."""
-        run = self._paused(x)
-        if not run:
-            return
-        spots = [s for s in (run["at"], (run["in"] or [None])[0]) if s]
-        if is_graph(x) and all(m.locate(x["steps"], s) for s in (*spots, *run["frames"])):
-            return
-        if all(m.locate(x["steps"], s) for s in spots):
-            if not run["at"] or tuple(m.locate(x["steps"], run["at"])[2] or ()) == tuple(run["in"] or ()):
-                return
-        self.op_reset("user", x["id"])
+        for root, run in self._standing(x["id"]):
+            spots = [s for s in (run["at"], (run["in"] or [None])[0]) if s]
+            if is_graph(x) and all(m.locate(x["steps"], s) for s in (*spots, *run["frames"])):
+                continue
+            if all(m.locate(x["steps"], s) for s in spots):
+                if not run["at"] or tuple(m.locate(x["steps"], run["at"])[2] or ()) == tuple(run["in"] or ()):
+                    continue
+            self.op_reset("user", root["macro"])
 
     def op_accept(self, by: str, macro: str, step=None) -> dict:
         """Zostaw zmianę modelu (bez step: wszystkie)."""
@@ -617,6 +648,12 @@ class Engine(GraphRun):
         x = self._macro(macro)
         if self._running(x):
             raise MacroError("this macro is already working")
+        run = self._new_run(x, params)
+        self.runs[x["id"]] = run
+        self._launch(x, run)
+        return x
+
+    def _new_run(self, x: dict, params: dict | None) -> dict:
         if not x["steps"]:
             raise MacroError("this macro has no steps yet")
         values = {p["name"]: p["value"] for p in x["params"]}
@@ -624,12 +661,10 @@ class Engine(GraphRun):
             raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
                "values": {**self._memory_at_start(x), **values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [], "shared": {},
-               "started": time.time()}
+               "memory": {}, "below": {}, "started": time.time()}
         if is_graph(x):
             self._begin(x, run)
-        self.runs[x["id"]] = run
-        self._launch(x, run)
-        return x
+        return run
 
     def op_resume(self, by: str, macro: str, answer: Any = None, skip: bool = False, start=None) -> dict:
         """start: wcześniejszy krok z tej samej listy, od którego zacząć jeszcze raz."""
@@ -652,6 +687,9 @@ class Engine(GraphRun):
                 run["frames"].pop(step["id"], None)
             self._launch(x, run)
             return x
+        path = self._path(run)          # odpowiedź i pominięcie dotyczą miejsca, które naprawdę stoi
+        outer, outer_run, run = x, run, path[-1]
+        x = self.macros[run["macro"]]
         if run["status"] == "waiting" and not skip and run["ask"].get("consent"):
             raise MacroError("only the user can allow this, with a button in the macro window")
         if run["status"] == "waiting" and not skip and (run["ask"].get("spot") or run["ask"].get("windows")):
@@ -662,20 +700,19 @@ class Engine(GraphRun):
             step = m.find(x, run["at"])
             if is_graph(x):
                 self._answered(x, run, step, answer)
-                self._launch(x, run)
-                return x
-            run["values"]["answer"] = answer
-            if step.get("save_as"):
-                run["values"][step["save_as"]] = answer
-            run["steps"][run["at"]] = {"state": "done", "output": answer}
-            self._advance(x, run)
+            else:
+                run["values"]["answer"] = answer
+                if step.get("save_as"):
+                    run["values"][step["save_as"]] = answer
+                run["steps"][run["at"]] = {"state": "done", "output": answer}
+                self._advance(x, run)
         elif skip and run["at"]:
             run["steps"][run["at"]] = {"state": "skipped"}
             run.get("memory", {}).pop(run["at"], None)
             run["frames"].pop(run["at"], None)
             self._advance(x, run)
-        self._launch(x, run)
-        return x
+        self._launch(outer, outer_run, path)
+        return outer
 
     def op_allow(self, by: str, macro: str, yes: bool = True) -> dict:
         """Odpowiedź na NeedsConsent. Tylko z okna: model nie może zgodzić się sam."""
@@ -694,18 +731,21 @@ class Engine(GraphRun):
             return x
         if not run or run["status"] != "waiting" or not run["ask"].get("consent"):
             raise MacroError("nothing waits for permission")
+        path = self._path(run)
+        leaf = path[-1]
         if yes:
-            if run["ask"].get("lasting"):
-                self.approved.setdefault(x["id"], []).append(run["ask"]["key"])
+            if run["ask"].get("lasting"):       # trwała zgoda należy do makra, w którym jest ten krok
+                self.approved.setdefault(leaf["macro"], []).append(run["ask"]["key"])
                 m.write_json(self.folder / "approved.json", self.approved)
             else:
                 run.setdefault("consents", []).append(run["ask"]["key"])
-            self._launch(x, run)
+            self._launch(x, run, path)
         else:
             error = "the user did not allow this"
-            run["steps"][run["at"]] = {"state": "failed", "error": error}
-            run["ask"] = None
-            self._finish(run, "failed", error)
+            leaf["steps"][leaf["at"]] = {"state": "failed", "error": error}
+            leaf.update(status="failed", ask=None, error=error)
+            self._settle(run)
+            self._finish(run, run["status"], run["error"])
         return x
 
     def op_stop(self, by: str, macro: str) -> dict:
@@ -764,6 +804,11 @@ class Engine(GraphRun):
             names = {**{p["name"]: p["value"] for p in x["params"]}, **(last["values"] if last else {})}
             args = self._arguments(block, new, names)
             shared = copy.deepcopy(last.get("shared", {})) if last else {}
+            token = f"do {x['id']}" if block.uses == "mouse" else ""
+            if token and self.mouse:
+                raise MacroError("another macro is using the mouse and keyboard right now")
+            if token:
+                self.mouse.append(token)
             now = time.time()
             keys = [k for (mid, k), until in self.granted.items() if mid == x["id"] and until > now]
             if by == "user":
@@ -784,7 +829,9 @@ class Engine(GraphRun):
                              "Tell the user, call macro_show with wait_seconds=60, and once it is allowed repeat this call with the same arguments"}
         except Exception as e:
             error = _message(e)
-        self._rest()
+        finally:
+            if token:
+                self._drop_mouse(ctx.macro, token)
         with self.lock:
             x = self._macro(x["id"])
             for key in keys:
@@ -951,9 +998,11 @@ class Engine(GraphRun):
 
     # --- wykonanie --------------------------------------------------------
 
-    def _launch(self, x: dict, run: dict) -> None:
+    def _launch(self, x: dict, run: dict, path: list[dict] = ()) -> None:
+        """path: miejsca w środku, które właśnie dostały odpowiedź, patrz engine/inner.py."""
         self.answered.pop(x["id"], None)
-        run.update(status="running", ask=None, error=None)
+        for r in (run, *path):
+            r.update(status="running", ask=None, error=None)
         self.stopping.discard(x["id"])
         self._save_run(run)
         thread = threading.Thread(target=self._work, args=(x["id"], run), name=f"macro-{x['id']}", daemon=True)
@@ -1017,7 +1066,7 @@ class Engine(GraphRun):
         return int(times)
 
     def _logic(self, x: dict, run: dict, step: dict) -> str | None:
-        """Klocki, które zmieniają kolejność. Zwraca 'waiting', gdy trzeba czekać na odpowiedź."""
+        """Klocki, które zmieniają kolejność. Zwraca 'waiting', gdy trzeba czekać na odpowiedź, a 'inside', gdy praca toczy się w środku klocka."""
         kind, sid = step["block"], step["id"]
         args = self._inputs(x, run, step)
         if is_graph(x) and kind not in ("ask", "note"):
@@ -1082,64 +1131,82 @@ class Engine(GraphRun):
 
     def _end(self, run: dict, status: str, error: str | None = None, shot: str | None = None) -> None:
         """Koniec albo przerwa: razem z obrazem okna, w którym makro pracowało. Wołane bez blokady, bo zrzut trwa."""
-        if not shot and run.get("shared", {}).get("window"):
+        with self.lock:
+            shared = self._path(run)[-1].get("shared", {})
+        if not shot and shared.get("window"):
             from modules.screen import picture
-            shot = picture(str(self.folder), run["shared"])
+            shot = picture(str(self.folder), shared)
         with self.lock:
             run["shot"] = shot
             self._finish(run, status, error)
 
     def _work(self, mid: str, run: dict) -> None:
         """Wątek jednego uruchomienia."""
-        while (ending := self._next(mid, run)) is None:
-            pass
-        self._rest()
+        ending = self._go(mid, run, lambda: False)
+        self._drop_mouse(mid, self._token(run))
         self._end(run, *ending)
 
-    @staticmethod
-    def _rest() -> None:
-        """Esc działa tylko podczas pracy. Moduł ekranu bywa niewczytany."""
-        if desk := sys.modules.get("modules._desk"):
-            desk.hands.rest()
+    def _go(self, mid: str, run: dict, halted: Callable[[], bool]) -> tuple:
+        """Krok po kroku aż do końca albo przerwy. mid to makro z wierzchu: jego dotyczy zatrzymanie."""
+        while (ending := self._next(mid, run, halted)) is None:
+            pass
+        return ending
 
-    def _next(self, mid: str, run: dict) -> tuple | None:
+    def _next(self, mid: str, run: dict, halted: Callable[[], bool]) -> tuple | None:
         """Jeden krok. Zwraca (stan, błąd, zrzut), gdy makro ma stanąć."""
         with self.lock:
-            x = self.macros[mid]
-            if mid in self.stopping:
+            x = self.macros[run["macro"]]
+            if mid in self.stopping or halted():
                 return ("stopped",)
             if run["at"] is None and run["in"] is None:
                 return ("done",)
             sid = run["at"] or run["in"][0]
             step = m.find(x, sid)
             block = self.blocks.get(step["block"])
+            inside, turn = bool(self._below(run)), True
             try:
-                if run["at"] is None:
+                if inside:
+                    pass
+                elif run["at"] is None:
                     self._end_of_branch(x, run)
                     self._touch()
                     return None
-                if block is None:
+                elif block is None:
                     raise MacroError(f"block {step['block']} is not installed any more")
-                if block.run is None:
-                    if self._logic(x, run, step):
+                elif block.run is None:
+                    said = self._logic(x, run, step)
+                    if said == "waiting":
                         return ("waiting",)
                     self._touch()
-                    return None
-                args = self._inputs(x, run, step)
+                    if said != "inside":
+                        return None
+                    inside = True
+                else:
+                    turn = block.uses != "mouse" or self.mouse[:1] == [self._token(run)]
+                    args = self._inputs(x, run, step) if turn else {}
             except Exception as e:
                 if is_graph(x) and self._error_way(x, run, sid, _message(e)):
                     return None
                 run["steps"][sid] = {"state": "failed", "error": _message(e)}
                 return "failed", _message(e)
-            state = {"state": "running", "progress": ""}
-            run["steps"][sid] = state
+            if not inside:
+                state = {"state": "running", "progress": ""}
+                run["steps"][sid] = state
             self._save_run(run)
+        if inside:
+            return self._inner(mid, run, sid, halted)
+        if not turn:        # ustawienia czytamy dopiero, gdy przyjdzie kolej, bo Pamięć mogła się zmienić
+            if self._wait_for_mouse(mid, run, state, halted):
+                return None
+            with self.lock:
+                run["steps"].pop(sid, None)
+            return ("stopped",)
 
         def progress(text: str, state=state) -> None:
             state["progress"] = str(text)[:200]
             self._touch()
 
-        ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(mid)),
+        ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(x["id"])),
                       run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
                   copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid))
         started = time.monotonic()
@@ -1157,7 +1224,7 @@ class Engine(GraphRun):
         except Exception as e:
             error = _message(e)
         with self.lock:
-            x = self.macros[mid]
+            x = self.macros[run["macro"]]
             result = {"state": "failed" if error else "done", "seconds": round(time.monotonic() - started, 1)}
             if ctx.image:
                 result["image"] = run["image"] = ctx.image

@@ -7,7 +7,8 @@ kropki. Okno rysuje je bez własnej wiedzy o klockach, a silnik chodzi po tych s
 Kolejność (type = ""):  enter, wyjścia z configu (domyślnie ok) i error; w ramce pętli
                         each w środku na początku, next i break w środku na końcu.
 Dane wchodzą:           field.<pole>, name.<nazwa> dla nieznanego {nazwa} w treści,
-                        row.<wiersz> klocka „Wynik”, var.<zmienna> klocka „Pamięć”.
+                        row.<wiersz> klocka „Wynik”, var.<zmienna> klocka „Pamięć”,
+                        arg.<parametr> klocka „Makro”.
 Dane wychodzą:          result i result.<pole>, item oraz i w ramce, param.<nazwa>, var.<zmienna>.
 
 Typy: text, number, yes_no, file, image, element, pattern, record, any; [] na końcu to lista.
@@ -22,7 +23,7 @@ TYPES = ("text", "number", "yes_no", "file", "image", "element", "pattern", "rec
 FROM_KIND = {"files": "file[]", "list": "any[]", "rows": "record[]"}        # rodzaje z Gives
 FROM_FIELD = {"number": "number", "flag": "yes_no", "list": "any[]", "files": "file[]", "folder": "file", "file": "file", "new_file": "file",
               "database": "file", "spot": "element", "patch": "image", "pattern": "pattern", "filter": "any[]", "mapping": "any[]"}
-SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "chapters")     # samo ustawienie, bez kropki
+SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "chapters", "macro", "values")     # samo ustawienie, bez kropki
 LABELS = {"ok": "dalej", "error": "błąd", "enter": "wejście", "each": "obrót", "next": "następny", "break": "przerwij",
           "item": "element", "i": "numer", "other": "inne", "yes": "tak", "no": "nie"}
 FRAMES = ("repeat", "each")
@@ -84,7 +85,7 @@ def exits(block: Block, step: dict) -> list[Port]:
     if block.pure or block.name in ("memory", "result"):
         return []
     if block.own_rows == "cases":
-        return rows + ([Port("other", "out")] if block.name == "switch" else [])
+        return rows + [Port(name, "out", "", label) for name, label in block.exits.items()]
     answer = step["args"].get("answer", block.fields["answer"].default) if "answer" in block.fields else None
     options = step["args"].get("options") or []
     if answer == "yes_no":
@@ -93,7 +94,12 @@ def exits(block: Block, step: dict) -> list[Port]:
         out = [Port(f"case.{o}", "out", "", str(o)) for o in dict.fromkeys(options)]
     else:
         out = [Port(name, "out", "", label) for name, label in (block.exits or {"ok": LABELS["ok"]}).items()]
-    return out + ([Port("error", "out")] if block.run else [])
+    return out + ([Port("error", "out")] if block.run or block.name == "macro" else [])
+
+
+def main_exit(ways: list[Port]) -> Port:
+    """Wyjście, za którym makro idzie dalej, gdy nikt nie wskazał innego."""
+    return next((p for p in ways if p.id == "all"), ways[0])
 
 
 def ports(x: dict, block: Block, step: dict) -> list[Port]:
@@ -116,6 +122,10 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
     out += [Port(f"name.{n}", "in", "any", n) for n in holes(x, block, step)]
     if block.own_rows == "values":
         out += [Port(f"row.{r['name']}", "in", "any", r["name"]) for r in step.get("rows", [])]
+    if block.name == "macro":
+        face = step.get("face") or {"params": [], "results": []}
+        out += [Port(f"arg.{p['name']}", "in", p["type"], p["name"]) for p in face["params"]]
+        out += [Port(f"result.{r['name']}", "out", r["type"], r["name"]) for r in face["results"]]
     if block.gives:
         out.append(Port("result", "out", known_type(block.gives.kind), "wynik"))
         out += [Port(f"result.{k}", "out", known_type(kind), label) for k, (label, kind) in block.outputs.items()]

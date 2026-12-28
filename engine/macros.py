@@ -294,6 +294,8 @@ def convert(name: str, field, value: Any) -> Any:
         raise MacroError(f"{name} must be a frame on the last picture, got {str(value)[:60]!r}")
     if field.type == "pattern" and not (isinstance(value, dict) and "pattern" in value):
         raise MacroError(f"{name} must be the result of a pattern block, such as {{wzorzec}}, got {str(value)[:60]!r}")
+    if field.type == "values" and not isinstance(value, dict):
+        raise MacroError(f"{name} must look like {{\"count\": 10}}, got {str(value)[:60]!r}")
     if field.type == "window" and not (isinstance(value, str) or isinstance(value, dict) and isinstance(value.get("name"), str)):
         raise MacroError(f"{name} must be a part of the window's title, got {str(value)[:60]!r}")
     if field.type in LINES and isinstance(value, str):
@@ -399,7 +401,7 @@ def _placed(blocks: dict[str, Block], block: Block, step: dict, raw: dict) -> di
     step.update(x=0, y=0, **({"w": 620, "h": 320, "steps": [new_step(blocks, s, True) for s in raw.get("steps") or []]} if frame else {}))
     if raw.get("steps") and not frame:
         raise MacroError(f"{block.name} can't have blocks inside")
-    step.update(check_place(block, raw))
+    step.update(check_place(block, raw if raw.get("rows") is not None or block.name != "together" else {**raw, "rows": ["1", "2"]}))
     return step
 
 

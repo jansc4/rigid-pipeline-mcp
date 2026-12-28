@@ -404,7 +404,7 @@ class _Hands:
     @contextmanager
     def use(self, owner: str, stop):
         with self.lock:
-            if self.device and self.owner != owner and time.monotonic() - self.used < 5:
+            if self.device and self.owner not in (None, owner) and time.monotonic() - self.used < 5:
                 raise ValueError("another macro is using the mouse and keyboard right now")
             if self.timer:
                 self.timer.cancel()
@@ -432,10 +432,12 @@ class _Hands:
             time.sleep(0.05)
             self.escape.on()
 
-    def rest(self) -> None:
+    def rest(self, owner: str) -> None:
         """Makro skończyło: Esc od razu wraca do aplikacji, a sesja sterowania jeszcze chwilę czeka."""
         with self.lock:
-            self.stop = lambda: None
+            if self.owner != owner:
+                return                  # mysz ma już ktoś inny
+            self.owner, self.stop = None, lambda: None
             self.escape.off()
 
     def _open(self) -> None:

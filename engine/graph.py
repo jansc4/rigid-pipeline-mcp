@@ -20,7 +20,7 @@ from typing import Any
 from engine import flow, macros as m
 from engine.blocks import Block
 from engine.macros import MacroError
-from engine.ports import FRAMES, TYPES, Port, bank, fits, known_type, ports
+from engine.ports import FRAMES, TYPES, Port, bank, exits, fits, known_type, ports
 
 GAP = 285           # odstęp między klockami w zamienionym makrze
 
@@ -50,6 +50,15 @@ def scope(x: dict, end: list, p: Port) -> str | None:
 
 def refuse(x: dict, blocks: dict[str, Block], start: list, end: list) -> str | None:
     """Czemu tej linii nie można narysować; None, gdy można."""
+    if (why := _refuse_line(x, blocks, start, end)) or port(x, blocks, start, "out").type:
+        return why
+    rest = [w for w in x["wires"] if w["from"] != list(start)]
+    crossed = crossing(x, blocks, [*rest, {"from": list(start), "to": list(end)}])
+    return crossed[1] if crossed and not crossing(x, blocks, rest) else None
+
+
+def _refuse_line(x: dict, blocks: dict[str, Block], start: list, end: list) -> str | None:
+    """Zasady dla samej linii, bez patrzenia na drogi klocka „Naraz”."""
     a, b = port(x, blocks, start, "out"), port(x, blocks, end, "in")
     if bool(a.type) != bool(b.type):
         return "an order line and a data line can't be joined"
@@ -74,6 +83,40 @@ def refuse(x: dict, blocks: dict[str, Block], start: list, end: list) -> str | N
     if m.find(x, end[0])["block"] == "memory" and _variable(x, end[1])["mode"] == "append" and not a.type.endswith("[]"):
         wanted = b.type.removesuffix("[]")
     return None if fits(a.type, wanted) else f"{a.type} doesn't fit {wanted}"
+
+
+def crossing(x: dict, blocks: dict[str, Block], wires: list[dict]) -> tuple[str, str] | None:
+    """(klocek „Naraz”, co jest nie tak): drogi nie mogą się spotkać ani skończyć obrotu lub makra,
+    bo makro idzie dalej dopiero wyjściem all, gdy skończą wszystkie."""
+    splits = [s for s, _ in m.walk(x["steps"]) if s["block"] == "together" and "together" in blocks]
+    if not splits:
+        return None
+    steps = {s["id"]: s for s, _ in m.walk(x["steps"])}
+    onward: dict[str, list[dict]] = {}
+    for w in wires:
+        if not w.get("type") and w["to"][0] in steps:
+            onward.setdefault(w["from"][0], []).append(w)
+    for split in splits:
+        owner: dict[str, str] = {}
+        for way in (p.id for p in exits(blocks["together"], split)):
+            seen, todo = set(), [w for w in onward.get(split["id"], []) if w["from"][1] == way]
+            while todo:
+                w = todo.pop()
+                sid = w["to"][0]
+                if w["to"][1] != "enter":
+                    if way != "all":
+                        return split["id"], "one of the parallel ways can't end the round; lead this line from the all dot"
+                    continue
+                if sid in seen:
+                    continue
+                if sid in owner:
+                    return split["id"], "parallel ways can't meet in one block; lead a line from the all dot, it waits for every way"
+                if way != "all" and any(s["block"] == "result" for s, _ in m.walk([steps[sid]])):
+                    return split["id"], "one of the parallel ways can't end the macro; put the result behind the all dot"
+                seen.add(sid)
+                todo += [e for e in onward.get(sid, []) if e["from"][1] != "each"]
+            owner.update(dict.fromkeys(seen, way))
+    return None
 
 
 def _reaches(x: dict, source: str, target: str, data: bool = False) -> bool:
@@ -110,6 +153,8 @@ def link(x: dict, blocks: dict[str, Block], start: list, end: list) -> dict:
     x["wires"].append(wire)
     if end[1].startswith("field."):
         m.find(x, end[0])["args"].pop(end[1].removeprefix("field."), None)
+    if end[1].startswith("arg."):
+        m.find(x, end[0])["args"].get("values", {}).pop(end[1].removeprefix("arg."), None)
     return wire
 
 
@@ -125,7 +170,7 @@ def prune(x: dict, blocks: dict[str, Block]) -> None:
                 continue
             if all(known[e[0]] for e in (w["from"], w["to"])):
                 try:
-                    if refuse(x, blocks, w["from"], w["to"]):
+                    if _refuse_line(x, blocks, w["from"], w["to"]):
                         continue
                     if w.get("type"):
                         w["type"] = port(x, blocks, w["from"], "out").type
@@ -162,6 +207,8 @@ def scan(x: dict, blocks: dict[str, Block]) -> dict:
     starts = [s for s, _ in m.walk(x["steps"]) if s["block"] == "input"]
     if len(starts) != 1:
         problems.append({"step": starts[1]["id"] if starts else None, "field": None, "text": "a graph needs exactly one input block"})
+    if crossed := crossing(x, blocks, x["wires"]):
+        problems.append({"step": crossed[0], "field": None, "text": crossed[1]})
     for step, _ in m.walk(x["steps"]):
         block = blocks.get(step["block"])
         if block is None:
