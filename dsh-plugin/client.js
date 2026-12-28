@@ -770,6 +770,11 @@ function createMacroWindow(React, api) {
     else if (step.block === 'bash') text = show(a.command);
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');
     else if (step.block === 'local_model' || step.block === 'ask_image') text = show(a.prompt).replace(/\n/g, ' ');
+    else if (step.block === 'ask') text = show(a.question).replace(/\n/g, ' ') + (a.answer && a.answer !== 'text' ? ` (${a.answer === 'one_of' ? show(a.options).replace(/\n/g, ', ') : label(block.fields.find((f) => f.name === 'answer'))})` : '');
+    else if (step.block === 'message') text = show(a.text).replace(/\n/g, ' ');
+    else if (step.block === 'notify') text = [a.title, a.text].filter(Boolean).map(show).join(': ').replace(/\n/g, ' ');
+    else if (step.block === 'watch') text = `względem ${label(block.fields.find((f) => f.name === 'since'))}, ${show(a.timeout === undefined ? 60 : a.timeout)} s`;
+    else if (step.block === 'read_text') text = label(block.fields.find((f) => f.name === 'what'));
     else if (step.block === 'click') text = label(block.fields.find((f) => f.name === 'button'));
     else if (step.block === 'paste') text = show(a.content).replace(/\n/g, ' ');
     else if (step.block === 'copy') text = a.at ? '' : show(a.keys || 'ctrl+c');
