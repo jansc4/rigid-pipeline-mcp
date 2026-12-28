@@ -174,7 +174,9 @@ def systemd(monkeypatch):
             units.pop(unit).wait()          # w kontenerze bez init osierocone procesy zostają jako zombie
         return done()
     monkeypatch.setattr(system, "_systemd", fake)
-    monkeypatch.setattr(system, "_run", lambda *c: "bash: no job control in this shell\nnie ma takiego pliku")
+    monkeypatch.setattr(system, "_run", lambda *c: "\n".join((
+        f"Started {c[c.index('-u') + 1]} - b (Makra).", "bash: no job control in this shell", "nie ma takiego pliku",
+        f"{c[c.index('-u') + 1]}: Failed with result 'exit-code'.")))
     yield units
     for unit in units:
         if alive(unit):
