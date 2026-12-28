@@ -8,7 +8,7 @@
 function createGraphEditor(React, api, kit) {
   const h = React.createElement;
   const { useState, useEffect, useLayoutEffect, useRef, memo } = React;
-  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
+  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
 
   const CSS = `
 .rpw-full { display: flex; flex-direction: column; overflow: hidden; position: relative; }
@@ -346,6 +346,7 @@ function createGraphEditor(React, api, kit) {
       state.error && h('p', { className: 'rpw-alert' }, polish(state.error)),
       step.mark && h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow', style: { color: 'var(--violet)' } }, step.mark.kind === 'added' ? 'Dodał model' : 'Zmienił model'), h(Btn, { onClick: () => edit('accept', { step: step.id }) }, 'Zostaw'), h(Btn, { onClick: () => edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),
       locked ? h('p', { className: 'rpw-soft' }, 'Ten klocek właśnie działa, więc jest zablokowany. Pozostałe możesz zmieniać.') : block && h(React.Fragment, null,
+        block.name === 'start' && h(Outside, { macro, edit, send: ctx.send, autostart: ctx.autostart }),
         !own && block.fields.filter((f) => !f.advanced).map(field),
         block.name === 'macro' && h(MacroFields, { step, macros: ctx.macros, wired, link, edit, open: ctx.open }),
         ports.filter((p) => p.side === 'in' && /^(name|row)\./.test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? `{${p.label}} w treści` : p.label), link('in', p.id, p.label))),
@@ -356,7 +357,7 @@ function createGraphEditor(React, api, kit) {
         !own && block.fields.length > 0 && h(Hints, { hints: ctx.hints(step.id), field: last, fields: block.fields, best: ctx.best }),
         exits.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Co potem'), exits.map((p) => h('label', { key: p.id }, p.id === 'each' ? 'początek obrotu' : p.label, link('out', p.id, p.label) || h('span', null, 'nie ma jeszcze dokąd')))),
         h('div', { className: 'rpg-sep' }, h('label', null, 'Własna nazwa', h(Draft, { value: step.title || '', placeholder: block.title, onSave: (v) => edit('change', { step: step.id, title: v }) }))),
-        block.name !== 'input' && h('div', { className: 'rpw-row' }, h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zwiń w blok'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
+        block.name !== 'input' && h('div', { className: 'rpw-row' }, block.name !== 'start' && h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result', 'start'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zwiń w blok'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
       !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
       block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
       (state.view || (!empty(state.output) && !state.output.pattern)) && h('div', { className: 'rpg-sep' }, h('h3', null, 'Ostatni wynik'), h('pre', { className: 'rpw-out' }, state.view || shorted(show(state.output)))),
@@ -538,7 +539,7 @@ function createGraphEditor(React, api, kit) {
       else if (d.kind === 'move' && !d.far) setPicked((old) => (old.length > 1 ? [d.id] : old));
       else if (d.kind === 'move') {
         const over = frameAt(...toWorld(e), d.all);
-        place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && steps[id].block !== 'input' ? { inside: over || '' } : {}) }; }));
+        place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && !['input', 'start'].includes(steps[id].block) ? { inside: over || '' } : {}) }; }));
       } else if (d.kind === 'box') {
         const [x1, x2] = [d.from[0], d.to[0]].sort((a, b) => a - b); const [y1, y2] = [d.from[1], d.to[1]].sort((a, b) => a - b);
         const hit = Object.keys(steps).filter((id) => { const b = boxOf(id); return FRAMES.includes(steps[id].block) ? b.x >= x1 && b.x + b.w <= x2 && b.y >= y1 && b.y + b.h <= y2 : b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1; });
@@ -608,14 +609,15 @@ function createGraphEditor(React, api, kit) {
       return all;
     };
     const macros = data.macros.filter((x) => x.id !== macro.id);
-    const ctx = { macro, wires, edit, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true) };
+    const palettable = macro.start ? data.blocks.filter((b) => b.name !== 'start') : data.blocks;
+    const ctx = { macro, wires, edit, send, autostart: data.autostart, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true) };
     const chosenLine = line && wires.find((w) => w.id === line);
     const tail = () => {        // nagrane kroki dołączają się na końcu głównej drogi
       let at = (macro.steps.find((s) => s.block === 'input') || {}).id;
       for (let n = 0; at && n < count; n++) { const ways = (macro.ports[at] || []).filter((p) => p.side === 'out' && !p.type && !p.inner && p.id !== 'error'); const way = ways.find((p) => p.id === 'all') || ways[0]; const w = way && wires.find((q) => q.from[0] === at && q.from[1] === way.id); if (!w || w.to[1] !== 'enter') break; at = w.to[0]; }
       return at;
     };
-    const recordAt = () => { const id = alone && !['memory', 'result'].includes(steps[alone].block) ? alone : tail(); return id ? { after: id } : {}; };
+    const recordAt = () => { const id = alone && !['memory', 'result', 'start'].includes(steps[alone].block) ? alone : tail(); return id ? { after: id } : {}; };
     const goLive = (p) => edit('live', { on: true, back: document.title, ...p });
     const whereIs = (p) => (p.after ? `Nowe klocki trafią za ${numbers[p.after] || '…'}. ${steps[p.after] ? nameAt(p.after) : ''}.` : p.inside ? `Nowe klocki trafią do ramki ${numbers[p.inside] || ''}.` : '');
     const panel = help && byName[help] ? h(React.Fragment, null, h('div', { className: 'rpw-row' }, h(BlockIcon, { block: byName[help] }), h('h2', { className: 'rpw-grow' }, byName[help].title), h(Btn, { onClick: () => setHelp(null) }, 'Zamknij')), h(Help, { block: byName[help], open: true }))
@@ -627,6 +629,7 @@ function createGraphEditor(React, api, kit) {
                 h('div', null, h(Draft, { className: 'rpw-plain rpw-name', 'aria-label': 'Nazwa makra', value: macro.name, onSave: (t) => edit('edit', { name: t }) }),
                   h(Draft, { className: 'rpw-plain rpw-soft', 'aria-label': 'Opis makra', multiline: true, value: macro.desc, onSave: (t) => edit('edit', { desc: t }), placeholder: 'Dopisz jedno zdanie, po którym rozpoznasz to makro.' })),
                 h(Params, { macro, edit }),
+                h(Outside, { macro, edit, send, autostart: data.autostart }),
                 run && run.log.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Dziennik'), h('div', { className: 'rpw-out' }, run.log.map((l) => shorted(l.text)).join('\n'))),
                 macro.result && h('div', { className: 'rpg-sep' }, h('h3', null, 'Wynik makra'), h('div', { className: 'rpw-out' }, Object.entries(macro.result).map(([k, x]) => `${k}: ${show(x)}`).join('\n'))),
                 h('div', { className: 'rpg-sep rpw-soft' }, h('p', null, 'Przeciągnij linię z kropki na kropkę. Upuszczona w pustym miejscu pokaże pasujące klocki.'), h('p', null, 'Shift i przeciąganie zaznacza wiele klocków, Delete usuwa, Ctrl+D powiela, Ctrl+Z cofa. Kółko myszy przybliża.')),
@@ -636,7 +639,7 @@ function createGraphEditor(React, api, kit) {
     const box = drag && drag.kind === 'box' && { left: Math.min(drag.from[0], drag.to[0]) * v.z + v.x, top: Math.min(drag.from[1], drag.to[1]) * v.z + v.y, width: Math.abs(drag.from[0] - drag.to[0]) * v.z, height: Math.abs(drag.from[1] - drag.to[1]) * v.z };
     const center = () => { const r = stage.current.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
     return h('div', { className: ['rpg', palette && 'has-palette', wide && (recording || (run && run.ask && run.ask.spot)) && 'is-looking', !wide && 'is-narrow'].filter(Boolean).join(' ') }, h('style', null, CSS),
-      palette && h('div', { className: 'rpg-side is-left', role: 'region', 'aria-label': 'Klocki' }, h(Palette, { blocks: data.blocks, macros, onPick: (g) => { pickBlock(g); if (!wide) setPalette(false); }, onHelp: setHelp })),
+      palette && h('div', { className: 'rpg-side is-left', role: 'region', 'aria-label': 'Klocki' }, h(Palette, { blocks: palettable, macros, onPick: (g) => { pickBlock(g); if (!wide) setPalette(false); }, onHelp: setHelp })),
       h('div', { ref: stage, className: ['rpg-stage', drag && drag.kind === 'pan' && 'is-pan', drag && drag.kind === 'wire' && 'is-wiring'].filter(Boolean).join(' '), tabIndex: 0, role: 'application', 'aria-label': 'Graf makra', onPointerDown: down, onMouseDown: (e) => { if (!e.target.closest('button, input, select, textarea, .rpg-pop')) e.preventDefault(); }, onPointerMove: move, onPointerUp: up, onPointerCancel: () => setDrag(null), onKeyDown: keys, onDragOver: (e) => { if (e.dataTransfer.types.includes('text/rpg')) e.preventDefault(); }, onDrop: drop,
         style: { backgroundPosition: `${v.x}px ${v.y}px` } },
       h('div', { ref: world, className: 'rpg-world', style: { transform: `translate(${v.x}px, ${v.y}px) scale(${v.z})` } }, frames.map(node),

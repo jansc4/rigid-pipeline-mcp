@@ -35,7 +35,7 @@ class GraphEdit:
                                            graph.refuse(x, self.blocks, *(([sid, p.id], [o, q.id]) if p.side == "out" else ([o, q.id], [sid, p.id])))]
         if port:
             p = next((p for p in mine if p.id == port), None)
-            out["blocks"] = [b.name for b in self.blocks.values() if p and b.name not in ("input", "break") and self._partner(x, p, b, _blank(b))]
+            out["blocks"] = [b.name for b in self.blocks.values() if p and b.name not in ("input", "start", "break") and self._partner(x, p, b, _blank(b))]
         return out
 
     def _partner(self, x: dict, p, block, step: dict):
@@ -77,15 +77,15 @@ class GraphEdit:
                 raise MacroError("a step can't be moved into itself")
         if next(iter(m.ancestors(x, sid)), "") == frame:
             return
-        if m.find(x, sid)["block"] == "input":
-            raise MacroError("the input block stays outside of loops")
+        if (kind := m.find(x, sid)["block"]) in ("input", "start"):
+            raise MacroError(f"the {kind} block stays outside of loops")
         step = self._take(x, sid)
         (m.find(x, frame)["steps"] if frame else x["steps"]).append(step)
 
     def op_duplicate(self, by: str, macro: str, steps: list, dx: float = 40, dy: float = 60) -> dict:
         """Kopie klocków razem z liniami między nimi."""
         x = self._graph_of(macro)
-        chosen = [s for s in self._several(x, steps) if m.find(x, s)["block"] != "input"]
+        chosen = [s for s in self._several(x, steps) if m.find(x, s)["block"] not in ("input", "start")]
         if not chosen:
             raise MacroError("no steps given")
         self._change(x, by, "duplicate")
@@ -103,7 +103,7 @@ class GraphEdit:
 
     def op_fold(self, by: str, macro: str, steps: list, name: str) -> dict:
         x = self._graph_of(macro)
-        chosen = [s for s in self._several(x, steps) if m.find(x, s)["block"] not in ("input", "memory", "result")]
+        chosen = [s for s in self._several(x, steps) if m.find(x, s)["block"] not in ("input", "start", "memory", "result")]
         if not chosen:
             raise MacroError("select the blocks to fold first")
         homes = {next(iter(m.ancestors(x, s)), None) for s in chosen}

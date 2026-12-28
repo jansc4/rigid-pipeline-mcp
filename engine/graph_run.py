@@ -136,6 +136,11 @@ class GraphRun:
         if crossed := graph.crossing(x, self.blocks, x["wires"]):
             raise MacroError(crossed[1])
         run.update(outs={}, taken=[], history={}, result=None)
+        for s in x["steps"]:
+            if s["block"] == "start":
+                output = self.starts.values(self._inputs(x, run, s), run.get("event"))
+                run["steps"][s["id"]] = {"state": "done", "output": output}
+                self._give(x, run, s["id"], _outs(self.blocks["start"], output))
         run["steps"][starts[0]] = {"state": "done"}
         self._give(x, run, starts[0], {f"param.{p['name']}": run["values"][p["name"]] for p in x["params"]})
         self._follow(x, run, starts[0], "start")
@@ -386,7 +391,7 @@ class GraphRun:
                     self._make_room(x, new, new.get("w", 225) + graph.GAP - 225)
                     break
         ways, onward = (exits(self.blocks[s["block"]], s) for s in (old, new))
-        if not ways or self.blocks[new["block"]].pure or new["block"] in ("memory", "input"):
+        if not ways or self.blocks[new["block"]].pure or new["block"] in ("memory", "input", "start"):
             return
         way = main_exit(ways).id
         wire = next((w for w in x["wires"] if w["from"] == [old["id"], way]), None)

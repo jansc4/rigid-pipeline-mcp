@@ -31,13 +31,15 @@ from engine import flow
 from engine.core import Engine, home
 from engine.macros import MacroError, write_json
 from engine.ports import is_graph
+from engine.starts import autostart, set_autostart
 from modules import _extension
 from modules._desk import own_page
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
 OPS = ("graph", "link", "unlink", "place", "memory", "duplicate", "fold", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
-       "run", "resume", "allow", "live", "stop", "reset")
+       "run", "resume", "allow", "live", "stop", "reset", "start")
+BY_USER = ("add", "change", "edit", "move", "remove", "undo", "reject")         # po tych zmianach człowieka klocek „Start” zostaje włączony
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
 
@@ -105,6 +107,7 @@ class App:
             return {"rev": e.rev, "macros": [e.brief(x) for x in sorted(e.macros.values(), key=lambda x: x["name"].casefold())],
                     "macro": e.view(chosen) if chosen else None, "text": self._steps_text(chosen),
                     "blocks": [b.view() for b in e.blocks.values() if chosen and is_graph(chosen) or not b.graph_only], "best": flow.BEST,
+                    "autostart": autostart(),
                     "extension": {"browser": _extension.LINK.browser, "folder": str(_extension.LINK.folder)}}
 
     def _steps_text(self, macro: dict | None) -> str | None:
@@ -207,6 +210,12 @@ class App:
                 return manage(str(e.folder), str(args.get("name") or ""), str(args.get("do") or ""))
             except ValueError as problem:
                 raise MacroError(str(problem)) from None
+        if op == "autostart":
+            if by != "user":
+                raise MacroError("only the user can change this, in the window")
+            set_autostart(bool(args.get("on")))
+            e._touch()
+            return {"rev": e.rev}
         if op == "models":
             from modules.llm import connect
             try:
@@ -234,7 +243,11 @@ class App:
             with e.lock:
                 if by == "model" and op in BY_NUMBER:
                     e.check_fresh(args.get("macro"))
+                chosen = e._macro(args.get("macro")) if by == "user" and op in BY_USER else None
+                before = chosen and e.starts.before(chosen)
                 macro = getattr(e, f"op_{op}")(by, **args)
+                if chosen:
+                    e.starts.follow(macro, before)
         else:
             raise MacroError(f"unknown operation {op!r}")
         if macro is None:
@@ -294,7 +307,7 @@ def as_text(view: dict) -> str:
     lines += ["steps:", view["steps"]]
     if view.get("problems"):
         lines += ["fix before running:", *(f"  {p}" for p in view["problems"])]
-    for key in ("status", "error", "question", "goal", "progress"):
+    for key in ("start", "status", "error", "question", "goal", "progress"):
         if view.get(key):
             lines.append(f"{key}: {view[key]}")
     if view.get("saved"):
@@ -338,4 +351,5 @@ def serve() -> None:
     _extension.LINK.secret, _extension.LINK.folder = _extension.install(folder, sock.getsockname()[1], usual="RIGID_ENGINE_HOME" not in os.environ)
     _extension.LINK.changed = app.engine._touch
     app.server = uvicorn.Server(uvicorn.Config(app.asgi(), log_level="warning", timeout_graceful_shutdown=2, ws_max_size=128 * 2**20))
+    app.engine.starts.begin()
     app.server.run(sockets=[sock])

@@ -1,0 +1,4 @@
+#!/bin/bash
+# Komenda „makro”: uruchamia makra z terminala, skryptu albo menu. Lista poleceń: makro pomoc
+root=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+PYTHONPATH="$root" exec "$root/.venv/bin/python" -P -m engine.cli "$@"

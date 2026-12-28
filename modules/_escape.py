@@ -1,6 +1,7 @@
 """
 modules/_escape.py — klawisze, które działają także wtedy, gdy aktywne jest inne okno:
-Esc zatrzymuje makro, a F5–F11 nagrywają w samym programie (modules/_live.py).
+Esc zatrzymuje makro, F5–F11 nagrywają w samym programie (modules/_live.py), a skróty
+z klocków „Start” uruchamiają makra (engine/starts.py).
 
 Skróty globalne KDE rejestruje osobny mały proces, a nie silnik. Gdy silnik
 zniknie, nawet nagle, proces widzi koniec wejścia i oddaje klawisze aplikacjom.
@@ -21,15 +22,38 @@ _ACCEL = DBusAddress("/kglobalaccel", "org.kde.kglobalaccel", "org.kde.KGlobalAc
 _COMPONENT = "rigid-macros"
 _KEYS = {"esc": 0x01000000, **{f"f{n}": 0x01000030 + n - 1 for n in range(1, 13)}}      # Qt::Key
 _LABELS = {"esc": "Zatrzymaj makro"}
+_MODIFIERS = {"shift": 0x02000000, "ctrl": 0x04000000, "control": 0x04000000, "alt": 0x08000000, "meta": 0x10000000, "super": 0x10000000, "win": 0x10000000}
+_NAMED = {"space": 0x20, "tab": 0x01000001, "backspace": 0x01000003, "enter": 0x01000004, "return": 0x01000004, "insert": 0x01000006, "delete": 0x01000007,
+          "pause": 0x01000008, "print": 0x01000009, "home": 0x01000010, "end": 0x01000011, "left": 0x01000012, "up": 0x01000013, "right": 0x01000014,
+          "down": 0x01000015, "pageup": 0x01000016, "pagedown": 0x01000017}
 _PRESENT, _NO_AUTOLOADING = 2, 4        # bez drugiej flagi KDE bierze klawisz zapisany wcześniej
 
 
-class GlobalKeys:
-    """Zajmuje klawisze między on() a off() i woła pressed(nazwa). Bez KDE nic nie robi."""
+def qt_key(chord: str) -> int:
+    """„ctrl+alt+m” -> kod Qt. Sam zwykły klawisz jest niedozwolony, bo przestałby działać w innych programach."""
+    *held, last = [part.strip().casefold() for part in chord.split("+")]
+    if unknown := [part for part in held if part not in _MODIFIERS]:
+        raise ValueError(f"unknown key {unknown[0]!r} in {chord!r}")
+    alone = last in _KEYS and last != "esc"
+    code = _KEYS.get(last) or _NAMED.get(last) or (ord(last.upper()) if len(last) == 1 and last.isascii() and last.isalnum() else None)
+    if code is None:
+        raise ValueError(f"unknown key {last!r} in {chord!r}")
+    if not alone and not set(held) - {"shift"}:
+        raise ValueError(f"the shortcut {chord!r} needs ctrl, alt or meta, or a key from f1 to f12")
+    for part in set(held):
+        code |= _MODIFIERS[part]
+    return code
 
-    def __init__(self, names: tuple[str, ...], pressed):
+
+class GlobalKeys:
+    """Zajmuje klawisze między on() a off() i woła pressed(nazwa). Bez KDE nic nie robi.
+    keys: {nazwa: (kod, opis w ustawieniach KDE)} dla skrótów innych niż Esc i F1–F12."""
+
+    def __init__(self, names: tuple[str, ...], pressed, keys: dict[str, tuple[int, str]] | None = None):
         self.names, self.pressed = names, pressed
+        self.given = [f"{n}:{keys[n][0]}:{keys[n][1]}" if keys else n for n in names]
         self.taken: list[str] = []      # zajęte przez coś innego
+        self.owners: dict[str, str] = {}        # zajęty klawisz -> kto go ma
         self.process = None
         self.works = True
         self.ready = threading.Event()
@@ -49,6 +73,8 @@ class GlobalKeys:
             word, *names = line.split()
             if word == "pressed":
                 self.pressed(names[0])
+            elif word == "holds":
+                self.owners[names[0]] = " ".join(names[1:])
             elif word == "ok":
                 self.taken = names
                 self.ready.set()
@@ -59,7 +85,7 @@ class GlobalKeys:
         if not self.works:
             return
         if self.process is None:
-            self.process = subprocess.Popen([sys.executable, "-m", "modules._escape", *self.names], cwd=Path(__file__).parent.parent, text=True,
+            self.process = subprocess.Popen([sys.executable, "-m", "modules._escape", *self.given], cwd=Path(__file__).parent.parent, text=True,
                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             threading.Thread(target=self._listen, args=(self.process,), daemon=True).start()
         self._tell("on")
@@ -89,6 +115,14 @@ def _call(bus, method: str, signature: str, body: tuple):
     return unwrap_msg(bus.send_and_get_reply(new_method_call(_ACCEL, method, signature, body), timeout=2))
 
 
+def _owner(bus, code: int) -> str:
+    try:
+        found = _call(bus, "getGlobalShortcutsByKey", "i", (code,))[0]
+        return f"{found[0][3]}, {found[0][1]}".replace("\n", " ") if found else ""
+    except Exception:       # starsze KDE nie zna tego pytania
+        return ""
+
+
 def _say(word: str) -> None:
     print(word, flush=True)
 
@@ -104,8 +138,12 @@ def _signals(rule: MatchRule, names: list[str], listening: threading.Event) -> N
                     _say(f"pressed {name}")
 
 
-def main(names: list[str]) -> None:
-    ids = {n: [_COMPONENT, n, "Makra", _LABELS.get(n, f"Nagrywanie: {n.upper()}")] for n in names}
+def main(given: list[str]) -> None:
+    ids, codes = {}, {}
+    for one in given:
+        name, code, label = one.split(":", 2) if ":" in one else (one, _KEYS[one], _LABELS.get(one, f"Nagrywanie: {one.upper()}"))
+        ids[name], codes[name] = [_COMPONENT, name, "Makra", label], int(code)
+    names = list(ids)
     with open_dbus_connection() as bus:
         try:
             for one in ids.values():
@@ -118,10 +156,11 @@ def main(names: list[str]) -> None:
             for line in sys.stdin:
                 on, busy = line.strip() == "on", []
                 for name, one in ids.items():
-                    keys = [_KEYS[name]] if on else []
+                    keys = [codes[name]] if on else []
                     got = _call(bus, "setShortcut", "asaiu", (one, keys, _PRESENT | _NO_AUTOLOADING))[0]
-                    if on and _KEYS[name] not in got:
+                    if on and codes[name] not in got:
                         busy.append(name)
+                        _say(f"holds {name} {_owner(bus, codes[name])}")
                 _say(" ".join(["ok", *busy]))
         finally:
             for name in names:
