@@ -135,8 +135,9 @@ class InnerRuns:
         inner, chain = self._macro(args["macro"]), run.get("chain", [run["macro"]])
         if inner["id"] in chain:
             raise MacroError(f"macro {inner['name']!r} would run itself")
-        sub = self._new_run(inner, args["values"])
-        sub.update(root=run.get("root", run["macro"]), token=self._token(run), chain=[*chain, inner["id"]],
+        root = run.get("root", run["macro"])
+        sub = self._new_run(inner, args["values"], root=root)
+        sub.update(root=root, token=self._token(run), chain=[*chain, inner["id"]],
                    shared=copy.deepcopy(run.get("shared", {})), **{k: run[k] for k in LENT})
         run["below"][step["id"]] = [sub]
         run["steps"][step["id"]] = {"state": "inside"}

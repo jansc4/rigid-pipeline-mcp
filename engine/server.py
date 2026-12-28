@@ -23,7 +23,7 @@ import uvicorn
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
@@ -128,6 +128,9 @@ class App:
     async def image(self, request: Request):
         run = self.engine.runs.get(request.query_params.get("macro", ""), {})
         query = request.query_params
+        if "seen" in query:
+            picture = self.engine.seen_picture(query.get("macro", ""), query.get("step", ""), query["seen"])
+            return Response(picture, media_type="image/jpeg") if picture else JSONResponse({"error": "no image"}, 404)
         if "shot" in query or "anchor" in query:
             from modules._desk import anchor_file, with_found
             home = str(self.engine.folder)

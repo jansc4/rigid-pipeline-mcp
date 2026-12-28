@@ -20,12 +20,13 @@ from engine import graph, macros as m
 from engine.blocks import Block, Context
 from engine.macros import MacroError
 from engine.polish import polish
+from engine.preview import Previews, rounds_at
 from engine.ports import FRAMES, bank, exits, is_graph, main_exit, ports
 
 HISTORY = 100
 
 
-class GraphRun:
+class GraphRun(Previews):
     # --- widok --------------------------------------------------------------
 
     def _graph_view(self, x: dict) -> dict:
@@ -36,7 +37,7 @@ class GraphRun:
         return {"wires": x["wires"], "memory": x["memory"], "groups": x.get("groups", []),
                 "remembers": {s["id"]: found for s, _ in m.walk(x["steps"]) if (found := {d: name for d in graph.dots(s) if (name := graph.remembers(x, s, d))})},
                 "ports": {s["id"]: [p.view() for p in ports(x, self.blocks[s["block"]], s)] for s, _ in m.walk(x["steps"]) if s["block"] in self.blocks},
-                "taken": run.get("taken", []), "history": run.get("history", {}), "result": run.get("result")}
+                "taken": run.get("taken", []), "history": run.get("history", {}), "result": run.get("result"), "seen": self._seen_view(x)}
 
     # --- wejścia klocka -------------------------------------------------------
 
@@ -124,11 +125,11 @@ class GraphRun:
             value = [value]
         run["values"][name] = value
         self._keep_for_session(x, name, copy.deepcopy(value))
-        frames = [run["frames"].get(s, {}) for s in reversed([sid, *m.ancestors(x, sid)])]
-        rounds = " / ".join(str(f["i"]) for f in frames if "i" in f)
+        rounds = rounds_at(x, run, sid)
         shown = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
         run["history"].setdefault(name, []).append([rounds, shown[:200]])
         del run["history"][name][:-HISTORY]
+        self._preview(x, run, sid, names={name})
 
     def _give(self, x: dict, run: dict, sid: str, outs: dict) -> None:
         """Klocek skończył: jego wyniki są gotowe, a linie do Pamięci zapisują właśnie teraz."""
@@ -136,6 +137,7 @@ class GraphRun:
         for w in x["wires"]:
             if w["from"][0] == sid and w["to"][1].startswith("var.") and w["from"][1] in outs:
                 self._store(x, run, sid, w["to"][1].removeprefix("var."), copy.deepcopy(outs[w["from"][1]]))
+        self._preview(x, run, sid, outs)
 
     # --- chodzenie po liniach -------------------------------------------------
 
@@ -153,6 +155,7 @@ class GraphRun:
                 self._give(x, run, s["id"], _outs(self.blocks["start"], output))
         run["steps"][starts[0]] = {"state": "done"}
         self._give(x, run, starts[0], {f"param.{p['name']}": run["values"][p["name"]] for p in x["params"]})
+        self._preview(x, run, starts[0], names=set(run["values"]))
         self._follow(x, run, starts[0], "start")
 
     def _follow(self, x: dict, run: dict, sid: str, way: str | None = None) -> None:

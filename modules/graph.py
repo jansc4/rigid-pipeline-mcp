@@ -112,6 +112,18 @@ def calc(ctx, a, how, b):
     return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
+@MODULE.block("preview", "Podgląd", "Shows a value on the block while the macro works: text, a number, a list or a picture (a path to a picture file). In a loop it keeps "
+              "the values of the last rounds. Only the user sees it, in the macro window; it changes nothing.",
+              help="Pokazuje na sobie to, co do niego doprowadzisz: tekst, liczbę, listę albo obraz. Niczego nie zmienia, służy do sprawdzania i pilnowania makra.\n\n"
+                   "Wystarczy jedna linia z wartością, nie trzeba go wpinać w „dalej”. Może stać także poza pętlą, z której bierze wartość. W pętli pamięta "
+                   "poprzednie wartości z numerem obrotu. Obraz pokaże, gdy dostanie ścieżkę do pliku z obrazem. Podgląd jest tylko w pamięci silnika, nie "
+                   "zapisuje się na dysku, a hasło pokazuje jako kropki.\n\n"
+                   "Przykład: doprowadź „ścieżka” z klocka „Pobierz obraz ze strony”, a zobaczysz każde pobrane zdjęcie.",
+              kind="logic", graph_only=True, pure=True, value=ANY(long_text("Wartość", optional=True)))
+def preview(ctx, value):
+    return value
+
+
 @MODULE.block("compose", "Tekst", "Puts a text together. Each {name} that is not in memory gets its own input.",
               help="Składa tekst z kawałków. Wpisz {nazwa}, a klocek dostanie kropkę o tej nazwie, chyba że taka zmienna już "
                    "jest w Pamięci.\n\n"

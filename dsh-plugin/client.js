@@ -54,7 +54,12 @@ function createGraphEditor(React, api, kit) {
 @keyframes rpg-run { to { stroke-dashoffset: -18; } }
 @media (prefers-reduced-motion: reduce) { .rpg-wires .hot .w { animation: none; } }
 .rpg-node { position: absolute; width: 225px; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; box-shadow: 0 2px 8px #0002; cursor: default; user-select: none; -webkit-user-select: none; font-size: 13px; }
-.rpg-node.is-memory { width: 320px; }
+.rpg-node.is-memory, .rpg-node.is-preview { width: 320px; }
+.rpg-seen { margin: 2px 12px 8px; }
+.rpg-seen img { display: block; max-width: 100%; max-height: 240px; margin: 0 auto; border-radius: 6px; }
+.rpg-seen pre { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; user-select: text; -webkit-user-select: text; cursor: text; }
+.rpg-seen > span { display: block; font-size: 12px; margin-bottom: 2px; }
+.rpg-hist img { max-height: 44px; max-width: 100%; border-radius: 4px; }
 .rpg-node:focus-visible, .rpg-frame:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .rpg-head { position: relative; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 5px 6px 5px 12px; cursor: move; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--tone, var(--soft)) 13%, var(--card)); }
 .rpg-head .rpw-icon { width: 24px; height: 24px; }
@@ -185,7 +190,17 @@ function createGraphEditor(React, api, kit) {
     };
   }
 
-  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, remembers, act }) {
+  /* Co pokazuje klocek „Podgląd”: ostatnia wartość, a pod nią poprzednie z numerem obrotu. */
+  function Seen({ macro, step, entries }) {
+    const last = entries[entries.length - 1];
+    if (!last) return h('p', { className: 'rpg-note rpw-soft' }, 'Wartość pojawi się po uruchomieniu.');
+    const picture = (e) => (e.image ? h(EngineImage, { query: { macro, step, seen: e.n }, alt: e.text }) : e.anchor ? h(EngineImage, { query: { anchor: e.anchor }, alt: 'Zapamiętany wygląd' }) : null);
+    return h(React.Fragment, null,
+      h('div', { className: 'rpg-seen' }, last.round && h('span', { className: 'rpw-soft' }, `obrót ${last.round}`), picture(last), !last.anchor && h('pre', null, last.text || '(puste)')),
+      entries.length > 1 && h('div', { className: 'rpg-hist' }, entries.slice(0, -1).reverse().map((e) => h('div', { key: e.n }, h('span', { className: 'rpw-soft' }, e.round ? `obrót ${e.round}` : ''), picture(e) || h('span', null, e.text || '(puste)')))));
+  }
+
+  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, remembers, seen, macro, act }) {
     const place = { left: x, top: y };
     const cls = [state && 'is-' + state.state, picked && 'is-sel', target && 'is-target'];
     const common = { 'data-node': step.id, tabIndex: 0, role: 'group', onFocus: (e) => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) act.current.select(step.id); } };
@@ -215,8 +230,8 @@ function createGraphEditor(React, api, kit) {
         memory.length > list.length && h('p', { className: 'rpg-note rpw-soft' }, `Ukryte tutaj: ${memory.filter((v) => !list.includes(v)).map((v) => v.name).join(', ')}`),
         h('div', { className: 'rpg-row is-new' }, ports.filter((p) => p.id === 'var.+').map((p) => h(React.Fragment, { key: p.id }, rows.dot(p))), h('button', { type: 'button', title: 'Upuść tu linię z wynikiem albo kliknij', onClick: () => act.current.newVariable(step.id) }, '+ nowa zmienna'))));
     }
-    return h('div', { ...common, 'aria-label': title, className: ['rpg-node', ...cls].filter(Boolean).join(' '), style: place }, head,
-      h('div', { className: 'rpg-body' }, rows.exits, rows.gives, rows.takes, rows.error,
+    return h('div', { ...common, 'aria-label': title, className: ['rpg-node', seen && 'is-preview', ...cls].filter(Boolean).join(' '), style: place }, head,
+      h('div', { className: 'rpg-body' }, rows.exits, rows.gives, rows.takes, rows.error, seen && h(Seen, { macro, step: step.id, entries: seen }),
         word && !['done', 'inside'].includes(state.state) && h('p', { className: 'rpg-note', style: { color: (STATES[state.state] || [])[1] } }, state.error ? polish(state.error).slice(0, 160) : word)));
   });
 
@@ -451,6 +466,7 @@ function createGraphEditor(React, api, kit) {
       !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
       block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
       (state.view || (!empty(state.output) && !state.output.pattern)) && h('div', { className: 'rpg-sep' }, h('h3', null, 'Ostatni wynik'), h('pre', { className: 'rpw-out' }, state.view || shorted(show(state.output)))),
+      block && block.name === 'preview' && h('div', { className: 'rpg-sep' }, h(Seen, { macro: macro.id, step: step.id, entries: macro.seen[step.id] || [] })),
       state.output && state.output.pattern && h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' }),
       state.shot && h(EngineImage, { query: { shot: state.shot }, alt: 'Zrzut z tego klocka' }),
       state.image && h(StepImage, { macro: macro.id, step: step.id, stamp: state.image + state.seconds }));
@@ -719,7 +735,7 @@ function createGraphEditor(React, api, kit) {
     const same = (name, value) => { const text = JSON.stringify(value); if (!cache[name] || cache[name].text !== text) cache[name] = { text, value }; return cache[name].value; };
     const setOf = (id) => { const text = wiredOf(id); const name = 'w' + id; if (!cache[name] || cache[name].text !== text) cache[name] = { text, value: new Set(text ? text.split(',') : []) }; return cache[name].value; };
     const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, states[s.id] || null), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
-      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: Object.values(macro.remembers[s.id] || {}).join(', '), memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
+      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: Object.values(macro.remembers[s.id] || {}).join(', '), memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, seen: s.block === 'preview' ? same('v' + s.id, macro.seen[s.id] || []) : null, macro: macro.id, act }); };
     const frames = []; const nodes = [];
     each(macro.steps, (s) => { if (!hidden[s.id]) (FRAMES.includes(s.block) ? frames : nodes).push(s); });
     const shut = groups.filter((g) => g.closed); const spread = groups.filter((g) => !g.closed);
@@ -929,6 +945,7 @@ function createMacroWindow(React, api) {
 `;
 
   const ICONS = {
+    preview: 'M1 8c3-6 11-6 14 0-3 6-11 6-14 0M8 6a2 2 0 100 4 2 2 0 000-4', sound: 'M2 6v4h3l4 3V3L5 6zM11 6c1 1 1 3 0 4M13 4c2 2 2 6 0 8',
     perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
     start: 'M5 3l8 5-8 5z',
     on_error: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.4', input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
@@ -1107,6 +1124,10 @@ function createMacroWindow(React, api) {
     [/^this shortcut is taken(?:: (.*))?$/s, (a) => (a ? `Ten skrót jest już zajęty (${a}). Wybierz inny.` : 'Ten skrót jest już zajęty. Wybierz inny.')],
     [/^keyboard shortcuts need KDE.*/s, () => 'Skróty globalne KDE nie odpowiadają.'],
     [/^no file in (.*) fits (.*)$/s, (a, b) => `W folderze ${a} nie ma pliku pasującego do ${b}.`],
+    [/^there is no sound .*/s, () => 'W systemie nie ma tego dźwięku. Wybierz inny albo użyj „Odtwórz plik”.'],
+    [/^no sound player; install one of: (.*)$/s, (list) => `Nie ma czym zagrać dźwięku. Zainstaluj jeden z programów: ${list}.`],
+    [/^could not play (.*?): (.*)$/s, (n, why) => `Nie udało się odtworzyć ${n}: ${why === 'the player gave no reason' ? 'odtwarzacz nie podał powodu' : why}`],
+    [/^volume must be from 0 to 100$/, () => 'Głośność musi być od 0 do 100.'],
     [/^could not show the notification: (.*)$/s, (why) => `Nie udało się pokazać powiadomienia: ${why}`],
   ];
   // komunikaty grafu, patrz engine/graph.py
@@ -1725,6 +1746,8 @@ function createMacroWindow(React, api) {
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');
     else if (step.block === 'local_model' || step.block === 'ask_image') text = show(a.prompt).replace(/\n/g, ' ');
     else if (step.block === 'ask') text = show(a.question).replace(/\n/g, ' ') + (a.answer && a.answer !== 'text' ? ` (${a.answer === 'one_of' ? show(a.options).replace(/\n/g, ', ') : label(block.fields.find((f) => f.name === 'answer'))})` : '');
+    else if (step.block === 'ding') text = label(block.fields[0]);
+    else if (step.block === 'play_file') text = show(a.path) + (isOn(a.wait === undefined ? true : a.wait) ? '' : ', w tle');
     else if (step.block === 'message') text = show(a.text).replace(/\n/g, ' ');
     else if (step.block === 'notify') text = [a.title, a.text].filter(Boolean).map(show).join(': ').replace(/\n/g, ' ');
     else if (step.block === 'watch') text = `względem ${label(block.fields.find((f) => f.name === 'since'))}, ${show(a.timeout === undefined ? 60 : a.timeout)} s`;

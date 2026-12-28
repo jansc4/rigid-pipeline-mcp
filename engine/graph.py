@@ -94,7 +94,8 @@ def _refuse_line(x: dict, blocks: dict[str, Block], start: list, end: list) -> s
             return "this would run in circles; put the blocks in a loop instead"
         return None
     memory = "memory" in (m.find(x, start[0])["block"], m.find(x, end[0])["block"])
-    if not memory and here is not None and here != there and here not in m.ancestors(x, end[0]):
+    watched = m.find(x, end[0])["block"] == "preview"       # „Podgląd” bierze wartość od razu, z każdego obrotu
+    if not memory and not watched and here is not None and here != there and here not in m.ancestors(x, end[0]):
         return "a value leaves a loop through memory, because it is different in each round"
     if blocks[m.find(x, start[0])["block"]].pure and _reaches(x, end[0], start[0], data=True):
         return "these calculations would need each other's result"

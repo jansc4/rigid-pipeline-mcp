@@ -49,7 +49,12 @@ function createGraphEditor(React, api, kit) {
 @keyframes rpg-run { to { stroke-dashoffset: -18; } }
 @media (prefers-reduced-motion: reduce) { .rpg-wires .hot .w { animation: none; } }
 .rpg-node { position: absolute; width: 225px; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; box-shadow: 0 2px 8px #0002; cursor: default; user-select: none; -webkit-user-select: none; font-size: 13px; }
-.rpg-node.is-memory { width: 320px; }
+.rpg-node.is-memory, .rpg-node.is-preview { width: 320px; }
+.rpg-seen { margin: 2px 12px 8px; }
+.rpg-seen img { display: block; max-width: 100%; max-height: 240px; margin: 0 auto; border-radius: 6px; }
+.rpg-seen pre { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; user-select: text; -webkit-user-select: text; cursor: text; }
+.rpg-seen > span { display: block; font-size: 12px; margin-bottom: 2px; }
+.rpg-hist img { max-height: 44px; max-width: 100%; border-radius: 4px; }
 .rpg-node:focus-visible, .rpg-frame:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .rpg-head { position: relative; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 5px 6px 5px 12px; cursor: move; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--tone, var(--soft)) 13%, var(--card)); }
 .rpg-head .rpw-icon { width: 24px; height: 24px; }
@@ -180,7 +185,17 @@ function createGraphEditor(React, api, kit) {
     };
   }
 
-  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, remembers, act }) {
+  /* Co pokazuje klocek „Podgląd”: ostatnia wartość, a pod nią poprzednie z numerem obrotu. */
+  function Seen({ macro, step, entries }) {
+    const last = entries[entries.length - 1];
+    if (!last) return h('p', { className: 'rpg-note rpw-soft' }, 'Wartość pojawi się po uruchomieniu.');
+    const picture = (e) => (e.image ? h(EngineImage, { query: { macro, step, seen: e.n }, alt: e.text }) : e.anchor ? h(EngineImage, { query: { anchor: e.anchor }, alt: 'Zapamiętany wygląd' }) : null);
+    return h(React.Fragment, null,
+      h('div', { className: 'rpg-seen' }, last.round && h('span', { className: 'rpw-soft' }, `obrót ${last.round}`), picture(last), !last.anchor && h('pre', null, last.text || '(puste)')),
+      entries.length > 1 && h('div', { className: 'rpg-hist' }, entries.slice(0, -1).reverse().map((e) => h('div', { key: e.n }, h('span', { className: 'rpw-soft' }, e.round ? `obrót ${e.round}` : ''), picture(e) || h('span', null, e.text || '(puste)')))));
+  }
+
+  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, remembers, seen, macro, act }) {
     const place = { left: x, top: y };
     const cls = [state && 'is-' + state.state, picked && 'is-sel', target && 'is-target'];
     const common = { 'data-node': step.id, tabIndex: 0, role: 'group', onFocus: (e) => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) act.current.select(step.id); } };
@@ -210,8 +225,8 @@ function createGraphEditor(React, api, kit) {
         memory.length > list.length && h('p', { className: 'rpg-note rpw-soft' }, `Ukryte tutaj: ${memory.filter((v) => !list.includes(v)).map((v) => v.name).join(', ')}`),
         h('div', { className: 'rpg-row is-new' }, ports.filter((p) => p.id === 'var.+').map((p) => h(React.Fragment, { key: p.id }, rows.dot(p))), h('button', { type: 'button', title: 'Upuść tu linię z wynikiem albo kliknij', onClick: () => act.current.newVariable(step.id) }, '+ nowa zmienna'))));
     }
-    return h('div', { ...common, 'aria-label': title, className: ['rpg-node', ...cls].filter(Boolean).join(' '), style: place }, head,
-      h('div', { className: 'rpg-body' }, rows.exits, rows.gives, rows.takes, rows.error,
+    return h('div', { ...common, 'aria-label': title, className: ['rpg-node', seen && 'is-preview', ...cls].filter(Boolean).join(' '), style: place }, head,
+      h('div', { className: 'rpg-body' }, rows.exits, rows.gives, rows.takes, rows.error, seen && h(Seen, { macro, step: step.id, entries: seen }),
         word && !['done', 'inside'].includes(state.state) && h('p', { className: 'rpg-note', style: { color: (STATES[state.state] || [])[1] } }, state.error ? polish(state.error).slice(0, 160) : word)));
   });
 
@@ -446,6 +461,7 @@ function createGraphEditor(React, api, kit) {
       !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
       block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
       (state.view || (!empty(state.output) && !state.output.pattern)) && h('div', { className: 'rpg-sep' }, h('h3', null, 'Ostatni wynik'), h('pre', { className: 'rpw-out' }, state.view || shorted(show(state.output)))),
+      block && block.name === 'preview' && h('div', { className: 'rpg-sep' }, h(Seen, { macro: macro.id, step: step.id, entries: macro.seen[step.id] || [] })),
       state.output && state.output.pattern && h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' }),
       state.shot && h(EngineImage, { query: { shot: state.shot }, alt: 'Zrzut z tego klocka' }),
       state.image && h(StepImage, { macro: macro.id, step: step.id, stamp: state.image + state.seconds }));
@@ -714,7 +730,7 @@ function createGraphEditor(React, api, kit) {
     const same = (name, value) => { const text = JSON.stringify(value); if (!cache[name] || cache[name].text !== text) cache[name] = { text, value }; return cache[name].value; };
     const setOf = (id) => { const text = wiredOf(id); const name = 'w' + id; if (!cache[name] || cache[name].text !== text) cache[name] = { text, value: new Set(text ? text.split(',') : []) }; return cache[name].value; };
     const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, states[s.id] || null), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
-      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: Object.values(macro.remembers[s.id] || {}).join(', '), memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
+      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: Object.values(macro.remembers[s.id] || {}).join(', '), memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, seen: s.block === 'preview' ? same('v' + s.id, macro.seen[s.id] || []) : null, macro: macro.id, act }); };
     const frames = []; const nodes = [];
     each(macro.steps, (s) => { if (!hidden[s.id]) (FRAMES.includes(s.block) ? frames : nodes).push(s); });
     const shut = groups.filter((g) => g.closed); const spread = groups.filter((g) => !g.closed);

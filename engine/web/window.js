@@ -120,6 +120,7 @@ function createMacroWindow(React, api) {
 `;
 
   const ICONS = {
+    preview: 'M1 8c3-6 11-6 14 0-3 6-11 6-14 0M8 6a2 2 0 100 4 2 2 0 000-4', sound: 'M2 6v4h3l4 3V3L5 6zM11 6c1 1 1 3 0 4M13 4c2 2 2 6 0 8',
     perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
     start: 'M5 3l8 5-8 5z',
     on_error: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.4', input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
@@ -298,6 +299,10 @@ function createMacroWindow(React, api) {
     [/^this shortcut is taken(?:: (.*))?$/s, (a) => (a ? `Ten skrót jest już zajęty (${a}). Wybierz inny.` : 'Ten skrót jest już zajęty. Wybierz inny.')],
     [/^keyboard shortcuts need KDE.*/s, () => 'Skróty globalne KDE nie odpowiadają.'],
     [/^no file in (.*) fits (.*)$/s, (a, b) => `W folderze ${a} nie ma pliku pasującego do ${b}.`],
+    [/^there is no sound .*/s, () => 'W systemie nie ma tego dźwięku. Wybierz inny albo użyj „Odtwórz plik”.'],
+    [/^no sound player; install one of: (.*)$/s, (list) => `Nie ma czym zagrać dźwięku. Zainstaluj jeden z programów: ${list}.`],
+    [/^could not play (.*?): (.*)$/s, (n, why) => `Nie udało się odtworzyć ${n}: ${why === 'the player gave no reason' ? 'odtwarzacz nie podał powodu' : why}`],
+    [/^volume must be from 0 to 100$/, () => 'Głośność musi być od 0 do 100.'],
     [/^could not show the notification: (.*)$/s, (why) => `Nie udało się pokazać powiadomienia: ${why}`],
   ];
   // komunikaty grafu, patrz engine/graph.py
@@ -916,6 +921,8 @@ function createMacroWindow(React, api) {
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');
     else if (step.block === 'local_model' || step.block === 'ask_image') text = show(a.prompt).replace(/\n/g, ' ');
     else if (step.block === 'ask') text = show(a.question).replace(/\n/g, ' ') + (a.answer && a.answer !== 'text' ? ` (${a.answer === 'one_of' ? show(a.options).replace(/\n/g, ', ') : label(block.fields.find((f) => f.name === 'answer'))})` : '');
+    else if (step.block === 'ding') text = label(block.fields[0]);
+    else if (step.block === 'play_file') text = show(a.path) + (isOn(a.wait === undefined ? true : a.wait) ? '' : ', w tle');
     else if (step.block === 'message') text = show(a.text).replace(/\n/g, ' ');
     else if (step.block === 'notify') text = [a.title, a.text].filter(Boolean).map(show).join(': ').replace(/\n/g, ' ');
     else if (step.block === 'watch') text = `względem ${label(block.fields.find((f) => f.name === 'since'))}, ${show(a.timeout === undefined ? 60 : a.timeout)} s`;

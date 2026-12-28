@@ -53,6 +53,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
         self.rev = 1                                # rośnie przy każdej zmianie; okno na nią czeka
         self.macros: dict[str, dict] = {}
         self.runs: dict[str, dict] = {}             # ostatnie uruchomienie każdego makra
+        self.seen: dict[str, dict] = {}             # co pokazały klocki „Podgląd”, patrz engine/preview.py
         self.undo: dict[str, list[dict]] = {}
         self.user_edits: dict[str, int] = {}        # żeby model nie trafił w zły krok po Twojej zmianie
         self.model_saw: dict[str, int] = {}
@@ -708,7 +709,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
         self._launch(x, run)
         return x
 
-    def _new_run(self, x: dict, params: dict | None, event: dict | None = None) -> dict:
+    def _new_run(self, x: dict, params: dict | None, event: dict | None = None, root: str | None = None) -> dict:
         if not x["steps"]:
             raise MacroError("this macro has no steps yet")
         values = {p["name"]: p["value"] for p in x["params"]}
@@ -725,6 +726,10 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
             if self.starts.is_on(x) and self.starts.settings(x)["hands"]:
                 run["consents"] += ["screen", "browser"]
         if is_graph(x):
+            if root is None:
+                self.seen.pop(x["id"], None)
+            else:
+                run["root"] = root
             self._begin(x, run)
         return run
 
@@ -877,6 +882,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
         if (run := self._paused(x)) and not skip_file:
             self.starts.again(x, run)
         self.runs.pop(x["id"], None)
+        self.seen.pop(x["id"], None)
         self._forget_passwords(x["id"])
         (self.folder / "runs" / f"{x['id']}.json").unlink(missing_ok=True)
         self._touch()

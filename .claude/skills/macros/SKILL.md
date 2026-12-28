@@ -34,7 +34,8 @@ result, not even a short one: write `{name}`.
 and is used as `{folder}`. To use a saved macro on other data, pass `params` to
 `macro_run`; don't change its steps.
 **The user.** `ask` waits for an answer (text, number, yes_no, one_of), `message` waits until
-they press a button, `notify` only shows a notification. Answer for the user only what they told you.
+they press a button, `notify` only shows a notification. `ding` plays a short
+sound, `play_file` an mp3 or wav. Answer for the user only what they told you.
 **Starts by itself.** `start` (always the first step) runs the macro after a keyboard shortcut or a new file in a folder:
 `{"folder": "/home/jan/Music", "pattern": "*.mp3, *.flac"}`, then use `{start.path}`. The user has to turn it on in the
 window, also after you change it. Never write results into the watched folder.
