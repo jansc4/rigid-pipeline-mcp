@@ -1,10 +1,10 @@
-"""Składa client.js z engine/web/window.js: `uv run python dsh-plugin/build.py`."""
+"""Składa client.js z engine/web/graph.js i window.js: `uv run python dsh-plugin/build.py`."""
 
 from pathlib import Path
 
 HERE = Path(__file__).parent
 HEAD = """\
-// Plik składany przez build.py z engine/web/window.js. Nie zmieniaj go ręcznie.
+// Plik składany przez build.py z engine/web/graph.js i window.js. Nie zmieniaj go ręcznie.
 window.__ModuleLoader__.load({
   id: 'dsh-rigid-macros',
   factory(require) {
@@ -41,7 +41,7 @@ TAIL = """
 
 
 def client() -> str:
-    source = (HERE.parent / "engine" / "web" / "window.js").read_text("utf-8")
+    source = "".join((HERE.parent / "engine" / "web" / name).read_text("utf-8") for name in ("graph.js", "window.js"))
     return HEAD + source + TAIL
 
 

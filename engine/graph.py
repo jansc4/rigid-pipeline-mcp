@@ -262,7 +262,7 @@ def from_list(x: dict, blocks: dict[str, Block]) -> dict:
             sid = new["id"]
             out.append(new)
             if old["block"] == "start":         # stoi obok, daje tylko dane
-                new.update(x=0, y=top - 260)
+                new.update(x=0, y=top - 400)
                 if old.get("save_as"):
                     keep(sid, old["save_as"])
                 continue

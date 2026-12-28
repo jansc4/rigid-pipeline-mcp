@@ -197,3 +197,14 @@ def test_result_gives_empty_for_a_way_not_taken(engine):  # noqa: F811
     assert g.run()["result"] == {"t": ""}
 
 
+
+
+def test_a_second_graph_of_the_same_list_gets_its_own_name(engine):  # noqa: F811
+    engine.op_create("user", "lista", steps=[{"block": "log", "args": {"text": "a"}}])
+    assert [engine.op_graph("user", "lista")["name"] for _ in range(2)] == ["lista (graf)", "lista (graf 2)"]
+
+
+def test_a_question_with_buttons_starts_with_two_ways(engine):  # noqa: F811
+    g = Draw(engine)
+    g.add("ask", "ask_way", question="Dalej?")
+    assert [r["name"] for r in block(g, "ask_way")["rows"]] == ["Tak", "Nie"]

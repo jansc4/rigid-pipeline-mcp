@@ -392,6 +392,10 @@ def needed(param: dict, params: list[dict], values: dict) -> bool:
     return all(v is None or has_ref(v) or str(v) in param["when"][name] for name, v in now.items())
 
 
+# wiersze, z którymi klocek zaczyna, żeby od razu miał wyjścia
+ROWS = {"together": ["1", "2"], "ask_way": ["Tak", "Nie"]}
+
+
 def new_step(blocks: dict[str, Block], raw: dict, graph: bool = False) -> dict:
     """Krok od modelu albo z okna -> sprawdzony krok z id (razem z zagnieżdżonymi)."""
     if not isinstance(raw, dict) or not raw.get("block"):
@@ -433,7 +437,7 @@ def _placed(blocks: dict[str, Block], block: Block, step: dict, raw: dict) -> di
     step.update(x=0, y=0, **({"w": 620, "h": 320, "steps": [new_step(blocks, s, True) for s in raw.get("steps") or []]} if frame else {}))
     if raw.get("steps") and not frame:
         raise MacroError(f"{block.name} can't have blocks inside")
-    step.update(check_place(block, raw if raw.get("rows") is not None or block.name != "together" else {**raw, "rows": ["1", "2"]}))
+    step.update(check_place(block, raw if raw.get("rows") is not None or block.name not in ROWS else {**raw, "rows": ROWS[block.name]}))
     return step
 
 
