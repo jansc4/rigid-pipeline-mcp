@@ -719,7 +719,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
         if unknown := set(params or {}) - set(values):
             raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
-               "values": {**self._memory_at_start(x), **values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [], "shared": {},
+               "values": {**self._memory_at_start(x), **values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [], "shared": {"began": time.time()},
                "memory": {}, "below": {}, "started": time.time()}
         if event:
             run["event"] = {"how": str(event.get("how")), "paths": [str(p) for p in event.get("paths") or []]}
@@ -1439,7 +1439,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
 
         ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(x["id"])),
                       run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
-                  copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid), reveal=self.secrets.reveal)
+                  copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid), reveal=self.secrets.reveal, within=x["id"])
         started = time.monotonic()
         output, error, stopped, consent, lost, many = None, None, False, None, None, None
         try:

@@ -36,6 +36,8 @@ and is used as `{folder}`. To use a saved macro on other data, pass `params` to
 **The user.** `ask` waits for an answer (text, number, yes_no, one_of), `message` waits until
 they press a button, `notify` only shows a notification. `ding` plays a short
 sound, `play_file` an mp3 or wav. Answer for the user only what they told you.
+**Work done once.** `seen_before` answers new or known, also after a restart, so a loop skips what an earlier run did.
+**Without a model.** `edit_text` cuts, replaces, splits and joins text; `wait_file` waits for a whole downloaded file.
 **Starts by itself.** `start` (always the first step) runs the macro after a keyboard shortcut or a new file in a folder:
 `{"folder": "/home/jan/Music", "pattern": "*.mp3, *.flac"}`, then use `{start.path}`. The user has to turn it on in the
 window, also after you change it. Never write results into the watched folder.

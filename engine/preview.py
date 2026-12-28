@@ -33,17 +33,20 @@ def rounds_at(x: dict, run: dict, sid: str) -> str:
 class Previews:
     seen: dict[str, dict]           # makro -> {"of": które uruchomienie, "steps": {klocek: deque wpisów}}
 
-    def _preview(self, x: dict, run: dict, sid: str, outs: dict | None = None, names: set[str] = frozenset()) -> None:
+    def _preview(self, x: dict, run: dict, sid: str, outs: dict | None = None, names: set[str] = frozenset(), first: bool = False) -> None:
         """Klocek sid oddał outs albo zmieniły się zmienne names: odświeża podglądy, które z tego biorą. Nigdy nie zatrzymuje makra."""
         for step, _ in m.walk(x["steps"]):
             if step["block"] != "preview":
                 continue
             dots, used = self._sources(x, step)
-            if not (used & names or any(at == sid and dot in (outs or {}) for at, dot in dots)):
+            fixed = first and not dots and not used         # sama wpisana wartość, np. przez „Obróbkę tekstu”
+            if not (fixed or used & names or any(at == sid and dot in (outs or {}) for at, dot in dots)):
                 continue
             try:
                 value = self._inputs(x, run, step)["value"]
             except (MacroError, ValueError, KeyError, TypeError):       # druga wartość do obliczenia jeszcze nie przyszła
+                continue
+            if fixed and value == "":
                 continue
             self._remember(x, run, step["id"], rounds_at(x, run, sid), value)
 

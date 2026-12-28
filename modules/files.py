@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import time
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +37,48 @@ def find_files(ctx, folder, pattern, recursive):
         if path.is_file():
             found.append(str(path))
     return sorted(found)
+
+
+@MODULE.block("wait_file", "Czekaj na plik", "Waits until a file is there and completely written, e.g. a download, and returns its path. which=new: only a file that came "
+              "after the macro started, each one once, so a loop gets the next one every round; any: also one that is there already. pattern: *.mp3, or several: *.jpg, *.png.",
+              help="Czeka, aż w folderze pojawi się plik, i rusza dalej dopiero, gdy jest zapisany w całości. Daje jego ścieżkę.\n\n"
+                   "Pomija pliki, które przeglądarka jeszcze pobiera, i czeka, aż rozmiar przestanie się zmieniać, więc trwa to co najmniej 3 sekundy. "
+                   "„Nowy” to plik dodany po starcie makra, a w pętli każdy obrót dostaje następny. Gdy znasz nazwę, wpisz ją jako wzorzec. "
+                   "Po upływie czasu klocek kończy się błędem. Żeby plik sam uruchamiał makro, użyj „Start”.\n\n"
+                   "Przykład: po kliknięciu „Pobierz” w Operze folder ~/Pobrane, wzorzec *.epub.",
+              gives=Gives("plik", "file", "/home/jan/Pobrane/ksiazka.epub"), kind="wait",
+              folder=folder("Folder"), pattern=text("Wzorzec nazwy", "*"), which=choice("Który", {"new": "nowy, dodany po starcie makra", "any": "może już tam być"}, "new"),
+              timeout=number("Czekaj najwyżej (sekundy)", 300))
+def wait_file(ctx, folder, pattern, which, timeout):
+    from engine.starts import SETTLE, UNFINISHED, Folder, being_written
+    place, end = Folder(folder, pattern, False), time.monotonic() + timeout
+    given, began = ctx.shared.setdefault("files", []), ctx.shared.get("began", time.time()) if which == "new" else 0
+    since: dict[str, tuple] = {}
+    if not place.root.is_dir():
+        raise ValueError(f"there is no folder {folder}")
+    while True:
+        now, ready, coming = time.monotonic(), [], {}
+        for path in place.files():
+            try:
+                about = os.stat(path)
+            except OSError:
+                continue
+            if about.st_ctime < began or [path, about.st_ctime_ns] in given:
+                continue
+            state = (about.st_size, about.st_mtime_ns)
+            coming[path] = since[path] if path in since and since[path][0] == state else (state, now)
+            quiet = max(now - coming[path][1], time.time() - about.st_ctime if which == "any" else 0)       # leżący od dawna jest gotowy od razu
+            if about.st_size and quiet >= SETTLE and not any(os.path.exists(path + tail) for tail in UNFINISHED) and not being_written(path):
+                ready.append((about.st_ctime_ns, path))
+        since = coming
+        if ready:
+            when, path = min(ready)
+            given.append([path, when])
+            return path
+        if now >= end:
+            raise ValueError(f"no whole file came to {folder} within {timeout:g} s" + (f"; still being written: {', '.join(map(os.path.basename, coming))}"[:300] if coming else ""))
+        ctx.progress(f"plik się zapisuje: {os.path.basename(next(iter(coming)))}" if coming else "czeka na plik")
+        ctx.sleep(0.5)
 
 
 @MODULE.block("read_file", "Czytaj plik", "Reads the text of a file: plain text, epub, pdf or docx. lines: empty for the "

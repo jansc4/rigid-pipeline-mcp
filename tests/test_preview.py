@@ -49,6 +49,15 @@ def test_a_preview_is_not_on_the_way(engine):  # noqa: F811
     assert go(engine)["status"] == "done" and seen(engine, g, "see") == []
 
 
+def test_a_typed_value_goes_through_blocks_that_only_count(engine):  # noqa: F811
+    g = Draw(engine)
+    g.add("cut", "edit_text", content="Zdjęcie - Anna - Opera", do="take", start=" - ", end=" - ")
+    g.add("see", "preview")
+    g.link("cut.result -> see.field.value")
+    go(engine)
+    assert seen(engine, g, "see") == [("", "Anna")]
+
+
 def test_a_picture_is_a_small_copy(engine, tmp_path):  # noqa: F811
     path = tmp_path / "Zdjęcie.PNG"
     Image.new("RGBA", (3000, 1500), (255, 0, 0, 255)).save(path, "PNG")

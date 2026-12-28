@@ -205,6 +205,8 @@ class Block:
         """Rodzaj wyniku z takimi ustawieniami: pytanie o liczbę i odczytana liczba to liczby, a nie tekst."""
         if args.get("answer") == "path":
             return "file"
+        if self.name == "edit_text" and args.get("do") == "split":
+            return "list"
         return "number" if "number" in (args.get("answer"), args.get("what")) else self.gives.kind
 
     def view(self) -> dict:
@@ -251,7 +253,7 @@ class Context:
                  memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None,
                  settings: dict | None = None, shared: dict | None = None, macro: str = "",
                  single: bool = False, by: str = "user", quick: bool = False, stop: Callable[[], None] = lambda: None,
-                 reveal: Callable[[str], str] = lambda text: text):
+                 reveal: Callable[[str], str] = lambda text: text, within: str = ""):
         self.reveal = reveal            # znacznik hasła -> hasło, patrz engine/secret.py
         self._stopping = stopping
         self._allowed = allowed
@@ -260,6 +262,7 @@ class Context:
         self.settings = settings or {}  # ustawienia z okna: db (domyślna baza), backups (folder kopii)
         self.shared = {} if shared is None else shared      # wspólne dla kroków jednego uruchomienia, np. wybrane okno
         self.macro = macro
+        self.within = within or macro   # makro, w którym leży klocek: inne niż macro, gdy działa w środku innego
         self.quick = quick              # człowiek zaraz robi następny krok: bez zrzutu na koniec i bez ruszania myszy
         self.single, self.by = single, by       # krok wykonywany osobno i kto go zlecił: user | model
         self.shot: str | None = None    # id zrzutu po tym kroku, patrz modules/_desk.py

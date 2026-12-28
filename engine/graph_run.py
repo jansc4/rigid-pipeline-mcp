@@ -155,7 +155,7 @@ class GraphRun(Previews):
                 self._give(x, run, s["id"], _outs(self.blocks["start"], output))
         run["steps"][starts[0]] = {"state": "done"}
         self._give(x, run, starts[0], {f"param.{p['name']}": run["values"][p["name"]] for p in x["params"]})
-        self._preview(x, run, starts[0], names=set(run["values"]))
+        self._preview(x, run, starts[0], names=set(run["values"]), first=True)
         self._follow(x, run, starts[0], "start")
 
     def _follow(self, x: dict, run: dict, sid: str, way: str | None = None) -> None:
