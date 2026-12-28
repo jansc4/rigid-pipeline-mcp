@@ -260,7 +260,7 @@ def test_a_password_and_a_changing_text_on_the_input_of_a_command(engine, tmp_pa
         engine.wait("w", 5)
         if n == 0:
             plan = str(engine.runs["w"]["ask"]["plan"])
-            assert "stdin: ••••••" in plan and "sekret1" not in plan and on_disk(tmp_path, "sekret1") == []
+            assert "po starcie wpisze: ••••••" in plan and "sekret1" not in plan and on_disk(tmp_path, "sekret1") == []
             engine.op_allow("user", "w")
         ended(engine)                               # za drugim razem bez pytania, choć tekst jest inny
         assert (tmp_path / "dostal.txt").read_text() == f"sekret1\n{text}"

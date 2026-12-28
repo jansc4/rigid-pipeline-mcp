@@ -185,6 +185,9 @@ def _programs() -> dict[str, int]:
 
 # --- komenda bash ---------------------------------------------------------
 
+WHERE = "Gdzie uruchomić (puste = folder domowy)"
+
+
 @MODULE.block("bash", "Komenda bash", "Runs a bash command and returns {output, errors, code}; an exit code other than 0 "
               "stops the macro at this step. {name} is passed as a variable, already quoted: write ffprobe {file}, "
               "without your own quotes. Long text goes to input, which the command reads from stdin. The user approves "
@@ -192,16 +195,17 @@ def _programs() -> dict[str, int]:
               "It waits until the command ends and at the timeout kills it with everything it started; shell aliases don't work. To open an app use start_program. "
               "Prefer the file and database blocks when they can do it.",
               help="Uruchamia komendę bash i daje to, co wypisała, błędy oraz kod. Kod inny niż 0 to błąd klocka: za „dalej” kod to zawsze 0, a inne kody sprawdzisz za kropką „błąd”, np. klockiem „Wybierz drogę”.\n\n"
-                   "O zgodę na daną komendę pyta raz. Wartości wstawiaj jako {nazwa}, bez własnych cudzysłowów, a długi tekst "
-                   "podaj na wejście. Bez sudo. "
+                   "„Gdzie uruchomić” to folder, w którym terminal stałby przed wpisaniem komendy. Gdy w komendzie są pełne ścieżki, zostaw go pustego. "
+                   "„Co wpisać po starcie” to tekst, który w terminalu wpisałbyś dopiero, gdy komenda już działa i o coś pyta, np. hasło. Większość komend tego nie potrzebuje. "
+                   "Wartości wstawiaj jako {nazwa}, bez własnych cudzysłowów. O zgodę na daną komendę pyta raz. Bez sudo. "
                    "Czeka, aż komenda się skończy, a po limicie czasu zamyka ją razem ze wszystkim, co uruchomiła. Aliasy i funkcje z ~/.bash_aliases tu nie działają. "
                    "Do otwarcia programu z oknem użyj „Uruchom program”: zna aliasy i idzie dalej od razu.\n\n"
-                   "Przykład: ffprobe {plik}.",
+                   "Przykład: komenda ffprobe {plik}, reszta pól bez zmian.",
               gives=Gives("wynik", "record", "output: 125.4, code: 0"),
               kind="system",
-              command=replace(bash_command("Komenda"), secret=True), folder=folder("Folder", "~"),
+              command=replace(bash_command("Komenda"), secret=True), folder=folder(WHERE, "~"),
               timeout=number("Limit czasu w sekundach", 120),
-              input=replace(long_text("Tekst na wejściu komendy (stdin)", optional=True), secret=True),
+              input=replace(long_text("Co wpisać po starcie komendy, np. hasło (stdin)", optional=True), secret=True),
               outputs={"output": "wynik", "errors": "błędy", "code": ("kod wyjścia", "number")})
 def bash(ctx, command, folder, timeout, input):
     if timeout <= 0:
@@ -241,7 +245,7 @@ def _approved(ctx, command, folder: str, stdin: str = "") -> Path:
     exact = [command.raw, str(where)] + ([] if command.fixed else [values, stdin])
     plan = [{"text": command.raw}, *({"text": f"{{{k}}} = {v[:300]}"} for k, v in values.items())]
     if stdin:
-        plan.append({"text": f"stdin: {stdin[:300]}"})
+        plan.append({"text": f"po starcie wpisze: {stdin[:300]}"})
     ctx.need_consent("bash" if command.fixed else "bash_values", str(where),
                      f"bash {hashlib.sha256(json.dumps(exact).encode()).hexdigest()}", plan, lasting=True)
     return where
@@ -353,7 +357,7 @@ def _alive(state: dict[str, str]) -> bool:
                    "które poczeka, aż pojawi się okno programu. Gdy potrzebny jest wynik komendy, użyj „Komenda bash”.\n\n"
                    "Przykład: nazwa ImgNote, komenda imgnote.",
               gives=Gives("program", "text", "started"), kind="system",
-              name=text(NAME), command=bash_command("Komenda, tak jak w terminalu"), folder=folder("Folder", "~"))
+              name=text(NAME), command=bash_command("Komenda, tak jak w terminalu"), folder=folder(WHERE, "~"))
 def start_program(ctx, name, command, folder):
     unit = _unit(name)
     if has_mark(repr(command)):
