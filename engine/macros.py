@@ -356,8 +356,40 @@ def check_params(params: Any) -> list[dict]:
         name = check_name(str(p["name"]))
         if any(o["name"] == name for o in out):
             raise MacroError(f"parameter {name} is given twice")
-        out.append({"name": name, "value": p.get("value", "")})
+        out.append({"name": name, "value": p.get("value", ""), **_param_extras(p)})
+    known = {o["name"]: o for o in out}
+    for o in out:
+        for other, values in o.get("when", {}).items():
+            if other == o["name"] or not known.get(other, {}).get("choices"):
+                raise MacroError(f"{o['name']} can depend only on another parameter with choices, not on {other}")
+            o["when"][other] = [v for v in values if v in known[other]["choices"]]
     return out
+
+
+def _param_extras(p: dict) -> dict:
+    """Typ, lista do wyboru i warunek pokazania: przydają się, gdy makro jest klockiem w innym makrze."""
+    from engine.ports import TYPES
+    out: dict[str, Any] = {}
+    if p.get("type"):
+        if str(p["type"]).removesuffix("[]") not in TYPES:
+            raise MacroError(f"unknown type {p['type']!r}; known: {', '.join(TYPES)}, with [] at the end for a list")
+        out["type"] = str(p["type"])
+    if p.get("choices"):
+        if not isinstance(p["choices"], list):
+            raise MacroError("choices must be a list")
+        out["choices"] = list(dict.fromkeys(str(c).strip() for c in p["choices"] if str(c).strip()))
+    if p.get("when"):
+        if not isinstance(p["when"], dict) or not all(isinstance(v, list) for v in p["when"].values()):
+            raise MacroError('when looks like {"command": ["open", "save"]}')
+        out["when"] = {str(k): [str(v) for v in vs] for k, vs in p["when"].items()}
+    return out
+
+
+def needed(param: dict, params: list[dict], values: dict) -> bool:
+    """Czy ten parametr dotyczy wybranej komendy. Nie wiadomo, dopóki komenda przychodzi z zewnątrz: wtedy tak."""
+    start = {p["name"]: p.get("value") for p in params}
+    now = {name: values.get(name, start.get(name)) for name in param.get("when", {})}
+    return all(v is None or has_ref(v) or str(v) in param["when"][name] for name, v in now.items())
 
 
 def new_step(blocks: dict[str, Block], raw: dict, graph: bool = False) -> dict:

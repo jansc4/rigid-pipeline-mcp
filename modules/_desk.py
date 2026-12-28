@@ -32,6 +32,7 @@ from jeepney.wrappers import unwrap_msg
 from engine.blocks import NeedsWindow
 from modules import _picture as pic
 from modules._escape import EscapeKey
+from modules._kwin import layout
 from modules._kwin import look as pointer
 from modules._portal import PortalInput, state_dir
 
@@ -77,8 +78,47 @@ def windows() -> list[dict]:
     return [w for uid in ids if (w := window_info(uid)) and w["normal"]]
 
 
-def find_window(wanted: str | dict, loose: bool = False) -> dict | None:
-    """loose: gdy nic nie pasuje do tytułu, szukaj okna tego samego programu. Przeglądarka ma w tytule nazwę
+_pages: dict[str, float] = {}               # tytuł karty z oknem makr -> kiedy ostatnio się odezwała
+
+
+def own_page(title: str) -> None:
+    """Okno makr bywa też kartą DeepSeek Harness i wtedy ma jej tytuł."""
+    if len(title) > 2:
+        _pages[title] = time.monotonic()
+
+
+def is_own(window: dict) -> bool:
+    return window["title"].startswith((OWN_TITLE, *(clean(t) for t, seen in list(_pages.items()) if time.monotonic() - seen < 45)))
+
+
+def monitor(window: dict, screens: list[list[int]]) -> int:
+    """Numer monitora od lewej, na którym leży środek okna; 0, gdy na żadnym."""
+    x, y, w, h = window["rect"]
+    x, y = x + w / 2, y + h / 2
+    return next((n for n, (a, b, c, d) in enumerate(screens, 1) if a <= x < a + c and b <= y < b + d), 0)
+
+
+def _one_of(name: str, found: list[dict], several: str, screen: int) -> dict:
+    """Jedno z kilku pasujących okien albo pytanie do człowieka."""
+    try:
+        now = layout()
+    except Exception:                       # bez tego nadal da się zapytać
+        raise NeedsWindow(name, found) from None
+    order = [i.strip("{}") for i in now["order"]]
+    found = sorted(found, key=lambda w: order.index(u) if (u := w["id"].strip("{}")) in order else len(order))
+    placed = [{**w, "monitor": monitor(w, now["screens"])} for w in found]
+    if several == "monitor":
+        found = [w for w in placed if w["monitor"] == screen]
+    if several == "ask" or not found or found[0]["id"].strip("{}") not in order:
+        raise NeedsWindow(name, placed)
+    return found[0]
+
+
+def find_window(wanted: str | dict, loose: bool = False, several: str = "ask", screen: int = 1) -> dict | None:
+    """several: co, gdy pasuje kilka: ask (NeedsWindow), recent (ostatnio używane) albo monitor (na tym o numerze
+    screen). Przy recent i monitor liczy się każde okno tego programu, a nie tylko to wskazane.
+
+    loose: gdy nic nie pasuje do tytułu, szukaj okna tego samego programu. Przeglądarka ma w tytule nazwę
     karty, więc „Kot – Opera” po zmianie karty nazywa się inaczej, a „Opera” zostaje.
 
     Kawałek tytułu, nazwa programu albo okno wskazane przez człowieka: {name, id, title}. Id okna zostaje
@@ -87,21 +127,23 @@ def find_window(wanted: str | dict, loose: bool = False) -> dict | None:
     name = window_name(wanted)
     wanted = clean(name).casefold()
     listed = windows()
-    if same := [w for w in listed if w["id"].strip("{}") == str(chosen.get("id")).strip("{}")]:
+    if several == "ask" and (same := [w for w in listed if w["id"].strip("{}") == str(chosen.get("id")).strip("{}")]):
         return same[0]
     found = not chosen and [w for w in listed if wanted == w["title"].casefold()] or \
         [w for w in listed if wanted in w["title"].casefold() or wanted == w["app"].casefold()]
+    if several != "ask" and chosen.get("app"):
+        found = [w for w in listed if w["app"] == chosen["app"]]
     if not found and loose:
         parts = re.split(r" [-–—] ", clean(chosen.get("title") or name))
         program = parts[-1].casefold() if len(parts) > 1 else ""
         found = [w for w in listed if chosen.get("app") and w["app"] == chosen["app"] or program and
                  (w["title"].casefold() == program or re.search(rf" [-–—] {re.escape(program)}$", w["title"].casefold()))]
     if len(found) > 1:              # okno makr otwarte w tej samej przeglądarce to prawie nigdy nie to
-        found = [w for w in found if not w["title"].startswith(OWN_TITLE)] or found
-    if len(found) > 1:
+        found = [w for w in found if not is_own(w)] or found
+    if len(found) > 1 and several == "ask":
         found = [w for w in found if w["title"] == chosen.get("title")] or found
-    if len(found) > 1:
-        raise NeedsWindow(name, found)
+    if len(found) > 1 or found and several == "monitor":
+        return _one_of(name, found, several, screen)
     return found[0] if found else None
 
 

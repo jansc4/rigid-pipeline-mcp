@@ -52,7 +52,7 @@ class NeedsWindow(ValueError):
         titles = "; ".join(w["title"] for w in windows) or "none"
         super().__init__(f"there is no window {name!r}; open windows: {titles}" if none else
                          f"{len(windows)} windows match {name!r}: {titles}. Give the whole title of one of them")
-        self.name, self.windows = name, [{"id": w["id"], "title": w["title"], "app": w["app"]} for w in windows]
+        self.name, self.windows = name, [{k: w[k] for k in ("id", "title", "app", "monitor") if k in w} for w in windows]
 
 
 @dataclass(frozen=True)
@@ -76,8 +76,8 @@ def long_text(label: str, optional: bool = False) -> Field:
     return Field(label, "long", "" if optional else None, not optional)
 
 
-def number(label: str, default: float | None = None, advanced: bool = False) -> Field:
-    return Field(label, "number", default, default is None, advanced=advanced)
+def number(label: str, default: float | None = None, advanced: bool = False, when: dict[str, list[str]] | None = None) -> Field:
+    return Field(label, "number", default, default is None, advanced=advanced, when=when)
 
 
 def items(label: str, optional: bool = False, when: dict[str, list[str]] | None = None) -> Field:

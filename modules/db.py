@@ -98,6 +98,10 @@ def _backup(ctx, con, path: Path) -> None:
               "e.g. {books}, or a single result such as {m}. The table is created when missing. columns: empty to use all "
               "fields under their own names, or a list such as [\"writer = author\", \"status = 'new'\"]. key: the "
               "column(s) that tell whether a row is already there.",
+              help="Zapisuje listę do tabeli w bazie: wszystko albo nic. Tabelę utworzy sam, jeśli jej nie ma.\n\n"
+                   "W „kolumnach” możesz zmienić nazwy, na przykład autor = author. Klucz mówi, po czym rozpoznać wiersz, "
+                   "który już jest.\n\n"
+                   "Przykład: zapisz {ksiazki} do tabeli ksiazki z kluczem isbn.",
               gives=Gives("zapisane", "record", "added: 12, skipped: 3", auto=False),
               kind="db",
               rows=items("Lista z wcześniejszego kroku"), table=table("Tabela", new=True),
@@ -151,6 +155,9 @@ def save_rows(ctx, rows, table, columns, key, if_exists, db):
 
 @MODULE.block("get_rows", "Pobierz z tabeli", f"Reads rows from a database table as a list; use it in an each block, where "
               f"{{item.title}} is a column. {FILTER_HELP}",
+              help="Czyta wiersze z tabeli jako listę. Możesz je filtrować, sortować i ograniczyć ich liczbę.\n\n"
+                   "Listę podłącz do ramki „Dla każdego”, a w niej {item.kolumna} to wartość z wiersza.\n\n"
+                   "Przykład: tabela ksiazki, warunek rok > 1960.",
               gives=Gives("wiersze", "rows", '[{"title": "Solaris", "year": 1961}, …]'),
               kind="db", can_try=True,
               table=table("Tabela"), filter=filters("Filtr"), sort=text("Sortuj według kolumny", ""),
@@ -171,6 +178,9 @@ def get_rows(ctx, table, filter, sort, descending, limit, db):
 
 @MODULE.block("delete_rows", "Usuń wiersze", "Deletes the rows that match the filter, after the user allows it in the window. "
               f"A backup of the database is made first. {FILTER_HELP}",
+              help="Usuwa z tabeli wiersze, które spełniają warunki. Najpierw pyta Cię o zgodę i robi kopię bazy.\n\n"
+                   "Warunki są wymagane, więc nie skasujesz całej tabeli przez przypadek.\n\n"
+                   "Przykład: usuń z tabeli zadania wiersze, w których stan = zrobione.",
               gives=Gives("usuniete", "record", "deleted: 4", auto=False),
               kind="db",
               table=table("Tabela"), filter=filters("Które wiersze", required=True), db=database("Baza"),
@@ -201,6 +211,10 @@ def delete_rows(ctx, table, filter, db):
 @MODULE.block("sql", "SQL", "Runs one SQLite statement, for what the other database blocks can't do. {name} is passed as a "
               "value, so don't put quotes around it. Reading works at once and returns a list of rows; any change waits "
               "for the user's permission and is preceded by a backup.",
+              help="Wykonuje jedno polecenie SQL na bazie SQLite. Czytanie działa od razu, a zmiany wymagają Twojej zgody i "
+                   "robią kopię bazy.\n\n"
+                   "Użyj go, gdy inne klocki bazy nie wystarczą. Wartości wstawiaj jako {nazwa}, bez cudzysłowów.\n\n"
+                   "Przykład: SELECT autor, count(*) AS ile FROM ksiazki GROUP BY autor.",
               gives=Gives("wiersze", "rows", '[{"title": "Solaris"}, …]'),
               kind="db",
               query=sql_text("Polecenie SQL"), db=database("Baza"))

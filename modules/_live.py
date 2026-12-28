@@ -298,7 +298,7 @@ class Live:
         return place
 
     def _ours(self, window: dict) -> bool:
-        return window["title"].startswith(desk.OWN_TITLE) or bool(self.back and self.back in window["title"])
+        return desk.is_own(window) or bool(self.back and self.back in window["title"])
 
     # --- krok ---------------------------------------------------------
 

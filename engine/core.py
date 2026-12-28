@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from engine import flow, graph, macros as m
+from engine.graph_edit import GraphEdit, grow
 from engine.graph_run import GraphRun
 from engine.inner import InnerRuns
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
@@ -40,7 +41,7 @@ def home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rigid-pipeline-mcp"
 
 
-class Engine(GraphRun, InnerRuns):
+class Engine(GraphRun, GraphEdit, InnerRuns):
     def __init__(self, folder: Path | None = None, blocks: dict[str, Block] | None = None):
         self.folder = folder or home()
         self.blocks = blocks or load_modules()
@@ -100,6 +101,7 @@ class Engine(GraphRun, InnerRuns):
         if is_graph(macro):
             self._faces(macro)
             graph.prune(macro, self.blocks)
+            grow(macro, self.blocks)
         macro["updated"] = time.time()
         m.write_json(self.folder / "macros" / f"{macro['id']}.json", macro)
         self._faces_of_others(macro)
@@ -330,7 +332,7 @@ class Engine(GraphRun, InnerRuns):
                            "to click it in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting" and run["ask"].get("windows"):
             out["question"] = run["ask"]["question"]
-            out["next"] = (f"If you know which window it is, macro_change step {n} and macro_continue. If not, the user can "
+            out["next"] = (f"If you know which window it is, macro_change step {m.number_of(where, run['ask']['step'])} and macro_continue. If not, the user can "
                            "pick it with a button in the macro window (macro_window gives its address).")
         elif run["status"] == "waiting":
             out["question"] = run["ask"]["question"]
@@ -405,7 +407,8 @@ class Engine(GraphRun, InnerRuns):
         return f"Don't rebuild or change it: macro_run(macro={x['name']!r}{values})."
 
     def op_edit(self, by: str, macro: str, name: str | None = None, desc: str | None = None,
-                params: Any = None) -> dict:
+                params: Any = None, renamed: dict | None = None) -> dict:
+        """renamed: {stara: nowa} przenosi na nową nazwę parametru odwołania {stara} i linie, także w makrach, które mają to makro jako klocek."""
         x = self._macro(macro)
         if name is not None:
             name = str(name).strip()
@@ -421,6 +424,7 @@ class Engine(GraphRun, InnerRuns):
             x["desc"] = str(desc).strip()
         if checked is not None:
             x["params"] = checked
+            self._rename_params(x, dict(renamed or {}))
         self._save_macro(x)
         return x
 
@@ -443,7 +447,8 @@ class Engine(GraphRun, InnerRuns):
         self._touch()
 
     def op_add(self, by: str, macro: str, step: dict, after=None, before=None, inside=None,
-               branch: str = "steps") -> dict:
+               branch: str = "steps", link: list | None = None) -> dict:
+        """link: [klocek, kropka, in | out], z której w grafie wyciągnięto linię do nowego klocka."""
         x = self._macro(macro)
         new = m.new_step(self.blocks, self._pinned(step), is_graph(x))
         self._check_circle(x, [new])
@@ -454,10 +459,16 @@ class Engine(GraphRun, InnerRuns):
         self._change(x, by, f"add {new['block']}")
         steps.insert(i, new)
         self._inserted(x, new, steps, i, parent)
-        if is_graph(x) and after not in (None, ""):
+        if is_graph(x) and "x" not in step and after in (None, ""):
+            self._free_spot(x, new, parent)
+        if is_graph(x) and (link or after not in (None, "")):
             wires = list(x["wires"])
             try:
-                self._splice(x, steps[i - 1], new, "x" in step)
+                if link:
+                    self._faces(x)
+                    self._join(x, link, new)
+                else:
+                    self._splice(x, steps[i - 1], new, "x" in step)
             except MacroError:          # tu nie pasuje, więc makro zostaje takie, jakie było
                 steps.pop(i)
                 x["wires"] = wires
@@ -657,6 +668,9 @@ class Engine(GraphRun, InnerRuns):
         if not x["steps"]:
             raise MacroError("this macro has no steps yet")
         values = {p["name"]: p["value"] for p in x["params"]}
+        for p in x["params"]:
+            if p.get("choices") and str(now := (params or {}).get(p["name"], p["value"])) not in p["choices"] and m.needed(p, x["params"], params or {}):
+                raise MacroError(f"{p['name']} must be one of {', '.join(p['choices'])}; got {str(now)[:60]!r}")
         if unknown := set(params or {}) - set(values):
             raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
@@ -685,6 +699,11 @@ class Engine(GraphRun, InnerRuns):
                 run["steps"].pop(step["id"], None)
                 run.get("memory", {}).pop(step["id"], None)
                 run["frames"].pop(step["id"], None)
+            self._launch(x, run)
+            return x
+        if run["status"] == "waiting" and run["ask"].get("early"):      # pytanie dotyczyło dalszego kroku, a makro jeszcze nie ruszyło
+            run["windows_known"] = skip
+            run["steps"].pop(run["ask"]["step"], None)
             self._launch(x, run)
             return x
         path = self._path(run)          # odpowiedź i pominięcie dotyczą miejsca, które naprawdę stoi
@@ -1142,9 +1161,33 @@ class Engine(GraphRun, InnerRuns):
 
     def _work(self, mid: str, run: dict) -> None:
         """Wątek jednego uruchomienia."""
-        ending = self._go(mid, run, lambda: False)
+        ending = self._unclear_window(run) or self._go(mid, run, lambda: False)
         self._drop_mouse(mid, self._token(run))
         self._end(run, *ending)
+
+    def _unclear_window(self, run: dict) -> tuple | None:
+        """Zanim makro czegokolwiek dotknie, pyta o okna, do których już teraz pasuje kilka. Raz na uruchomienie."""
+        if run.get("windows_known"):
+            return None
+        from modules import _desk as desk
+        with self.lock:
+            x = copy.deepcopy(self.macros[run["macro"]])
+            names = dict(run["values"])
+        for step, _ in m.walk(x["steps"]):
+            if step["block"] != "window" or step["args"].get("several", "ask") != "ask" \
+                    or not is_graph(x) and any(m.find(x, p)["block"] == "if" for p in m.ancestors(x, step["id"])):
+                continue
+            try:
+                desk.find_window(m.fill(step["args"]["name"], names))
+            except NeedsWindow as many:
+                with self.lock:
+                    run["steps"][step["id"]] = {"state": "waiting"}
+                    run["ask"] = {"none": False, "early": True, "step": step["id"], "question": str(many), "who": "user", "window": many.name, "windows": many.windows}
+                return ("waiting",)
+            except Exception:                   # nazwa z późniejszego kroku albo brak pulpitu: wyjdzie w swoim miejscu
+                pass
+        run["windows_known"] = True
+        return None
 
     def _go(self, mid: str, run: dict, halted: Callable[[], bool]) -> tuple:
         """Krok po kroku aż do końca albo przerwy. mid to makro z wierzchu: jego dotyczy zatrzymanie."""

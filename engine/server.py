@@ -32,10 +32,11 @@ from engine.core import Engine, home
 from engine.macros import MacroError, write_json
 from engine.ports import is_graph
 from modules import _extension
+from modules._desk import own_page
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
-OPS = ("graph", "link", "unlink", "place", "memory", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
+OPS = ("graph", "link", "unlink", "place", "memory", "duplicate", "fold", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
        "run", "resume", "allow", "live", "stop", "reset")
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
@@ -90,6 +91,7 @@ class App:
     async def state(self, request: Request):
         """Stan dla okna. Z since=rev czeka do 20 s na nowszą zmianę."""
         since, end = request.query_params.get("since"), time.monotonic() + 20
+        own_page(request.query_params.get("title", ""))
         while since == str(self.engine.rev) and time.monotonic() < end:
             if await request.is_disconnected() or (self.server and self.server.should_exit):
                 break
@@ -164,6 +166,9 @@ class App:
                 return {**schema(Context(settings=e.settings()), args.get("db") or ""), "default": e.settings()["db"]}
             except ValueError as problem:
                 raise MacroError(str(problem)) from None
+        if op == "targets":
+            with e.lock:
+                return {"targets": e.op_targets(by, **args)}
         if op == "default_db":
             if by != "user":
                 raise MacroError("only the user can change the default database, in the window")

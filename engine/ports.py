@@ -124,7 +124,9 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
         out += [Port(f"row.{r['name']}", "in", "any", r["name"]) for r in step.get("rows", [])]
     if block.name == "macro":
         face = step.get("face") or {"params": [], "results": []}
-        out += [Port(f"arg.{p['name']}", "in", p["type"], p["name"]) for p in face["params"]]
+        wired = {w["to"][1].removeprefix("arg."): None for w in x["wires"] if w["to"][0] == step["id"]}      # wartość z linii poznamy dopiero w pracy
+        values = {**{p["name"]: p.get("value") for p in face["params"]}, **args.get("values", {}), **wired}
+        out += [Port(f"arg.{p['name']}", "in", p["type"], p["name"]) for p in face["params"] if m.needed(p, [], values)]
         out += [Port(f"result.{r['name']}", "out", r["type"], r["name"]) for r in face["results"]]
     if block.gives:
         out.append(Port("result", "out", known_type(block.gives.kind), "wynik"))

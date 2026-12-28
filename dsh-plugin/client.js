@@ -946,7 +946,7 @@ function createMacroWindow(React, api) {
       ['waiting', 'failed', 'stopped'].includes(status) && earlier.length > 0 && !question?.consent && h('label', { style: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' } }, 'Zacznij od kroku',
         h('select', { value: start, onChange: (e) => setStart(e.target.value) }, h('option', { value: '' }, 'tego samego'), earlier.map((s) => h('option', { key: s.id, value: s.id }, nameOfStep(s)))),
         spot && h('span', { className: 'rpw-soft' }, 'Jeśli element był w okienku, które się zamknęło, wybierz krok, który je otwiera.')),
-      many && h('div', { className: 'rpw-row' }, question.windows.map((w) => h(Btn, { key: w.id, onClick: () => edit('change', { step: question.step, args: { name: picked(w, plain(question.window)) } }).then((ok) => ok && edit('resume', {})) }, w.title))),
+      many && h('div', { className: 'rpw-row' }, question.windows.map((w) => h(Btn, { key: w.id, onClick: () => edit('change', { step: question.step, args: { name: picked(w, plain(question.window)) } }).then((ok) => ok && edit('resume', {})) }, w.title, w.monitor ? ` (monitor ${w.monitor})` : ''))),
       status === 'waiting' && question.plan && question.plan.length > 0 && h(Plan, { plan: question.plan }),
       status === 'waiting' && question.consent && h('div', { className: 'rpw-row' },
         h(Btn, { main: true, onClick: () => edit('allow', { yes: true }) }, 'Zezwól'), h(Btn, { onClick: () => edit('allow', { yes: false }) }, 'Nie zezwalaj')),
@@ -1069,7 +1069,7 @@ function createMacroWindow(React, api) {
       (async () => {
         while (!abort.signal.aborted) {
           try {
-            const next = await api.state({ ...(cur ? { macro: cur } : {}), ...(rev === null ? {} : { since: rev }) }, abort.signal);
+            const next = await api.state({ ...(cur ? { macro: cur } : {}), title: document.title, ...(rev === null ? {} : { since: rev }) }, abort.signal);
             if (abort.signal.aborted) return;
             rev = next.rev;
             setOffline('');

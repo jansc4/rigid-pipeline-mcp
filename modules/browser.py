@@ -30,6 +30,10 @@ HOW = ("element: the text people see on it (a button's text, a field's label), o
 
 @MODULE.block("open_page", "Otwórz stronę", "Opens a web page and waits until it loads. browser=mine: the user's own browser (needs its "
               "extension), agent: the Chrome shared with the agent. The browser blocks after it work in this tab. They don't use the mouse. Start with it or with go_to_tab. Returns the page's title.",
+              help="Otwiera stronę w przeglądarce i czeka, aż się wczyta. Następne klocki przeglądarki pracują w tej karcie.\n\n"
+                   "Zacznij od niego każde makro na stronie WWW. Myszy nie zajmuje, więc możesz w tym czasie pracować. Do "
+                   "karty, która już jest otwarta, służy „Przejdź do karty”.\n\n"
+                   "Przykład: adres https://example.com, a potem „Pobierz tekst ze strony”.",
               gives=Gives("strona", "text", "Rozdział 1 - Moja powieść", auto=False), kind="browser",
               address=text("Adres strony"), new_tab=flag("W nowej karcie", True),
               timeout=number("Ile sekund czekać na stronę", 30, advanced=True),
@@ -47,6 +51,10 @@ def open_page(ctx, address, new_tab, timeout, browser):
 @MODULE.block("browser_tabs", "Lista kart", "Lists the open tabs as records with id, title and url. For an each loop: inside it use "
               "go_to_tab with tab {item.id}. The order may differ from the tab bar; when the order matters, use repeat and "
               "go_to_tab with to=next instead.",
+              help="Daje listę otwartych kart: id, tytuł i adres każdej.\n\n"
+                   "Przydaje się z ramką „Dla każdego”, gdy to samo trzeba zrobić na wielu kartach. Jeśli liczy się kolejność "
+                   "na pasku, lepiej użyj „Powtórz” i „Przejdź do karty: następna”.\n\n"
+                   "Przykład: lista kart, ramka „Dla każdego”, a w niej „Przejdź do karty” z {item.id}.",
               gives=Gives("karty", "rows", "id, title: Zdjęcie 1, url"), kind="browser", can_try=True,
               filter=text("Tylko karty, które mają w tytule albo adresie (puste = wszystkie)", ""),
               browser=choice("Która przeglądarka", BROWSERS, "auto"))
@@ -61,7 +69,12 @@ def browser_tabs(ctx, filter, browser):
 
 @MODULE.block("go_to_tab", "Przejdź do karty", "Moves to another open tab; the browser blocks after it work there. to=named: tab is a "
               "part of its title or address, or {item.id} from browser_tabs. next and previous follow the tab bar. Returns the "
-              "tab's title.", gives=Gives("karta", "text", "Zdjęcie 2", auto=False), kind="browser",
+              "tab's title.",
+              help="Przechodzi do innej otwartej karty: następnej, poprzedniej albo tej, której tytuł lub adres podasz.\n\n"
+                   "Działa w Twojej przeglądarce z wtyczką i w Chrome agenta. Bez wtyczki użyj „Klawisz” ze "
+                   "skrótem ctrl+pagedown.\n\n"
+                   "Przykład: w ramce „Powtórz” przejdź do następnej karty i pobierz z niej obraz.",
+              gives=Gives("karta", "text", "Zdjęcie 2", auto=False), kind="browser",
               to=choice("Do której", {"named": "o tej nazwie", "next": "następna", "previous": "poprzednia"}, "named"),
               tab=text("Część tytułu albo adresu, albo {item.id}", ""),
               browser=choice("Która przeglądarka", BROWSERS, "auto"))
@@ -93,7 +106,12 @@ def _named(chrome: Chrome, wanted: str) -> str:
 
 # --- praca na stronie -----------------------------------------------------
 
-@MODULE.block("page_click", "Kliknij na stronie", f"Clicks an element of the web page and waits if a new page loads. {HOW}", kind="browser",
+@MODULE.block("page_click", "Kliknij na stronie", f"Clicks an element of the web page and waits if a new page loads. {HOW}",
+              help="Klika element strony po jego napisie albo selektorze CSS, bez myszy.\n\n"
+                   "Pewniejszy niż „Kliknij” z modułu Ekran, bo nie zależy od wyglądu ani przewinięcia. Gdy pasuje kilka "
+                   "elementów, w ustawieniach zaawansowanych podaj, który z kolei.\n\n"
+                   "Przykład: element „Pobierz” albo css:.download-button.",
+              kind="browser",
               element=text(ELEMENT), nth=number(NTH, 0, advanced=True), timeout=number(WAIT, 10, advanced=True))
 def page_click(ctx, element, nth, timeout):
     _ask(ctx)
@@ -111,7 +129,12 @@ def page_click(ctx, element, nth, timeout):
 
 
 @MODULE.block("page_fill", "Wypełnij pole na stronie", f"Puts the whole text into a field of the web page at once. For a drop-down list give the "
-              f"option's text; for a checkbox yes or no. Never fills passwords. {HOW}", kind="browser",
+              f"option's text; for a checkbox yes or no. Never fills passwords. {HOW}",
+              help="Wpisuje cały tekst w pole na stronie. Na liście rozwijanej wybiera pozycję, a pole wyboru zaznacza (tak) "
+                   "lub odznacza (nie).\n\n"
+                   "Haseł nie wpisuje, zaloguj się sam w tym samym Chrome.\n\n"
+                   "Przykład: element „Szukaj”, tekst {tytul}, z naciśnięciem Enter na końcu.",
+              kind="browser",
               element=text("Nazwa pola albo css:selektor"), content=long_text("Treść"), replace=flag("Zastąp to, co jest w polu", True),
               enter=flag("Naciśnij potem Enter", False), nth=number(NTH, 0, advanced=True), timeout=number(WAIT, 10, advanced=True))
 def page_fill(ctx, element, content, replace, enter, nth, timeout):
@@ -147,6 +170,9 @@ def page_fill(ctx, element, content, replace, enter, nth, timeout):
 
 @MODULE.block("page_text", "Pobierz tekst ze strony", "Returns text from the web page, without the clipboard. Without element: the main content "
               f"of the page. what=link: the address of a link or image instead of the text. {HOW}",
+              help="Pobiera tekst ze strony: główną treść albo wskazany element. Może też oddać adres linku lub obrazu.\n\n"
+                   "Schowka nie rusza. Do zapisania samego obrazka służy „Pobierz obraz ze strony”.\n\n"
+                   "Przykład: element css:.author oddaje nazwisko autora, które potem porównasz w „Jeśli”.",
               gives=Gives("tekst", "text", "Rozdział 1. Był ciemny…"), kind="browser", can_try=True,
               element=text("Napis albo css:selektor (puste = cała treść)", ""),
               what=choice("Co pobrać", {"text": "tekst", "link": "adres linku albo obrazu", "value": "to, co wpisane w polu"}, "text"),
@@ -173,6 +199,9 @@ def page_text(ctx, element, what, all, nth, timeout):
 @MODULE.block("page_image", "Pobierz obraz ze strony", "Saves a picture from the web page as a file, in its original quality, and returns {path, name, "
               "width, height}. Without element: the biggest picture on the page. element: a part of its description (alt), or css:selector. "
               "To put it into another app: window, then paste with what=image and content {obraz.path}. Never overwrites a file.",
+              help="Zapisuje obraz ze strony do pliku w oryginalnej jakości i oddaje jego ścieżkę, nazwę oraz rozmiar.\n\n"
+                   "Bez wskazania elementu bierze największy obraz na stronie.\n\n"
+                   "Przykład: na każdej karcie ze zdjęciem zapisz największy obraz do folderu ~/zdjecia.",
               gives=Gives("obraz", "record", "path: /home/jan/Obrazy/kot.jpg, width: 474"), kind="browser",
               element=text("Opis obrazu albo css:selektor (puste = największy)", ""),
               to=folder("Folder na obraz (puste = folder silnika)", ""), nth=number(NTH, 0, advanced=True),
@@ -196,7 +225,12 @@ def page_image(ctx, element, to, nth, timeout):
 
 
 @MODULE.block("page_wait", "Czekaj na stronie", "Waits for something on the web page, without using a model. until: appears; gone; enabled (a "
-              f"greyed-out button becomes active). {HOW}", kind="wait",
+              f"greyed-out button becomes active). {HOW}",
+              help="Czeka, aż coś na stronie się pojawi, zniknie albo przestanie być wyszarzone.\n\n"
+                   "Wstaw go po kliknięciu, które uruchamia dłuższą pracę strony. Zwykłe wczytanie strony inne klocki czekają "
+                   "same.\n\n"
+                   "Przykład: czekaj, aż przycisk „Pobierz” będzie aktywny.",
+              kind="wait",
               until=choice("Aż", {"appears": "element się pojawi", "gone": "element zniknie", "enabled": "wyszarzony element się uaktywni"}, "appears"),
               element=text(ELEMENT), nth=number(NTH, 0, advanced=True), timeout=number("Najdłużej ile sekund", 60))
 def page_wait(ctx, until, element, nth, timeout):
