@@ -232,6 +232,7 @@ class GraphRun:
         block, sid = self.blocks[step["block"]], step["id"]
         self._give(x, run, sid, _outs(block, output))
         ways = [p.id for p in exits(block, step) if p.id != "error"]
+        output = output["answer"] if block.ways else output
         said = str(output).strip().casefold() if isinstance(output, (str, int, float)) else None
         way = next((w for w in ways if w.removeprefix("case.").casefold() == said), ways[0])
         if len(ways) > 1:

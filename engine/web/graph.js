@@ -270,12 +270,12 @@ function createGraphEditor(React, api, kit) {
       h(Btn, { className: 'rpw-add', onClick: () => save([...list, { name: free('zmienna', [...names, ...macro.params.map((p) => p.name)]), type: 'text' }]) }, 'Dodaj zmienną'));
   }
 
-  const ROWS = { switch: ['Drogi', 'Dodaj drogę'], ask_way: ['Przyciski', 'Dodaj przycisk'], together: ['Drogi, które pracują naraz', 'Dodaj drogę'], result: ['Co makro oddaje', 'Dodaj wynik'] };
+  const ROWS = { switch: ['Drogi', 'Dodaj drogę'], ask_way: ['Przyciski', 'Dodaj przycisk'], together: ['Drogi, które pracują naraz', 'Dodaj drogę'], result: ['Co makro oddaje', 'Dodaj wynik'], perceptron: ['Wejścia: na co patrzy', 'Dodaj wejście', 'wejscie'] };
   function RowFields({ macro, step, block, wires, edit }) {
     const rows = step.rows || [];
     const values = block.own_rows === 'values';
     const save = (next, renamed) => edit('place', { places: [{ step: step.id, rows: next, ...(renamed ? { renamed } : {}) }] });
-    const [title, add] = ROWS[block.name] || ['Wiersze', 'Dodaj wiersz'];
+    const [title, add, base] = ROWS[block.name] || ['Wiersze', 'Dodaj wiersz'];
     const names = rows.map((r) => r.name);
     // „Wybierz drogę” na parametrze z listą: drogi biorą się z tej listy
     const line = wires.find((w) => w.to[0] === step.id && w.to[1] === 'field.value');
@@ -288,7 +288,7 @@ function createGraphEditor(React, api, kit) {
         h(Btn, { square: true, 'aria-label': `Usuń ${r.name}`, onClick: () => save(rows.filter((q) => q !== r)) }, '×')),
       values && !wires.some((w) => w.to[0] === step.id && w.to[1] === 'row.' + r.name) && h('label', null, 'Wartość', h(Draft, { value: show(r.value), placeholder: 'linia albo {nazwa}', onSave: (value) => save(rows.map((q, j) => (j === i ? { ...q, value } : q))) })))),
       missing.length > 0 && h(Btn, { onClick: () => save([...rows, ...missing.map((name) => ({ name }))]) }, `Dodaj z listy: ${missing.join(', ')}`),
-      h(Btn, { className: 'rpw-add', onClick: () => save([...rows, { name: free(values ? 'wynik' : 'nowa', names) }]) }, add));
+      h(Btn, { className: 'rpw-add', onClick: () => save([...rows, { name: free(base || (values ? 'wynik' : 'nowa'), names) }]) }, add));
   }
 
   /* Klocek „Makro”: które makro i jego parametry, tylko te potrzebne do wybranej komendy. */

@@ -199,6 +199,14 @@ class App:
                 return {"shot": e.record_here(**args)}
             except (ValueError, RuntimeError) as problem:
                 raise MacroError(str(problem)) from None
+        if op == "network":
+            from modules._net import manage
+            if by != "user":
+                raise MacroError("only the user can manage a network, in the window")
+            try:
+                return manage(str(e.folder), str(args.get("name") or ""), str(args.get("do") or ""))
+            except ValueError as problem:
+                raise MacroError(str(problem)) from None
         if op == "models":
             from modules.llm import connect
             try:

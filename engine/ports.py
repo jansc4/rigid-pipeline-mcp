@@ -23,7 +23,7 @@ TYPES = ("text", "number", "yes_no", "file", "image", "element", "pattern", "rec
 FROM_KIND = {"files": "file[]", "list": "any[]", "rows": "record[]"}        # rodzaje z Gives
 FROM_FIELD = {"number": "number", "flag": "yes_no", "list": "any[]", "files": "file[]", "folder": "file", "file": "file", "new_file": "file",
               "database": "file", "spot": "element", "patch": "image", "pattern": "pattern", "filter": "any[]", "mapping": "any[]"}
-SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "chapters", "macro", "values")     # samo ustawienie, bez kropki
+SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "chapters", "macro", "values", "network")     # samo ustawienie, bez kropki
 LABELS = {"ok": "dalej", "error": "błąd", "enter": "wejście", "each": "obrót", "next": "następny", "break": "przerwij",
           "item": "element", "i": "numer", "other": "inne", "yes": "tak", "no": "nie"}
 FRAMES = ("repeat", "each")
@@ -87,14 +87,21 @@ def exits(block: Block, step: dict) -> list[Port]:
     if block.own_rows == "cases":
         return rows + [Port(name, "out", "", label) for name, label in block.exits.items()]
     answer = step["args"].get("answer", block.fields["answer"].default) if "answer" in block.fields else None
-    options = step["args"].get("options") or []
+    options = step["args"].get(block.ways or "options") or []
+    fixed = isinstance(options, list) and bool(options) and not any(m.has_ref(o) for o in options)
     if answer == "yes_no":
         out = [Port("yes", "out"), Port("no", "out")]
-    elif answer == "one_of" and isinstance(options, list) and options and not any(m.has_ref(o) for o in options):
-        out = [Port(f"case.{o}", "out", "", str(o)) for o in dict.fromkeys(options)]
+    elif answer == "one_of" and fixed:
+        out = _cases(options)
+    elif block.ways:                    # lista z linii: nie wiadomo, jakie będą wyjścia, więc jest jedno wspólne
+        out = (_cases(options) if fixed else [Port("ok", "out")]) + [Port(name, "out", "", label) for name, label in block.exits.items()]
     else:
         out = [Port(name, "out", "", label) for name, label in (block.exits or {"ok": LABELS["ok"]}).items()]
     return out + ([Port("error", "out")] if block.run or block.name == "macro" else [])
+
+
+def _cases(options: list) -> list[Port]:
+    return [Port(f"case.{o}", "out", "", o) for o in dict.fromkeys(str(o).strip() for o in options) if o]
 
 
 def main_exit(ways: list[Port]) -> Port:

@@ -59,7 +59,7 @@ class NeedsWindow(ValueError):
 class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
-                                    # | database | table | new_table | filter | mapping | sql | bash | spot | patch | pattern | window
+                                    # | database | table | new_table | filter | mapping | sql | bash | spot | patch | pattern | window | network
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -182,6 +182,7 @@ class Block:
     gives: Gives | None = None          # None: klocek nic nie zwraca
     exits: dict[str, str] = field(default_factory=dict)     # wyjścia w grafie: wynik klocka -> etykieta; puste = jedno „dalej”
     own_rows: str = ""                  # wiersze dodawane przez człowieka: cases (wyjścia) | values (wejścia)
+    ways: str = ""                      # pole z listą, której każda pozycja jest osobnym wyjściem; wynik ma wtedy pole answer
     pure: bool = False                  # tylko liczy, więc w grafie nie ma kolejności
     uses: str = ""                      # „mouse”: potrzebuje myszy albo okna
     graph_only: bool = False            # zwykła lista kroków go nie pokazuje
@@ -211,17 +212,17 @@ class Module:
     blocks: list[Block] = field(default_factory=list)
 
     def add(self, name: str, title: str, desc: str, /, run=None, kind="action", branches=(), outputs=None,
-            can_try=False, gives=None, exits=None, own_rows="", pure=False, uses="", graph_only=False, help="", **fields: Field) -> None:
+            can_try=False, gives=None, exits=None, own_rows="", ways="", pure=False, uses="", graph_only=False, help="", **fields: Field) -> None:
         self.blocks.append(Block(name, title, desc, fields, run, self.name, kind, tuple(branches),
                                  can_try, self.title, 
                                  {k: v if isinstance(v, tuple) else (v, "text") for k, v in (outputs or {}).items()}, gives,
-                                 exits or {}, own_rows, pure, uses or self.uses, graph_only, help))
+                                 exits or {}, own_rows, ways, pure, uses or self.uses, graph_only, help))
 
     def block(self, name: str, title: str, desc: str, /, kind: str = "action", outputs: dict[str, str | tuple[str, str]] | None = None,
-              can_try: bool = False, gives: Gives | None = None, exits: dict[str, str] | None = None, own_rows: str = "", pure: bool = False, uses: str = "",
+              can_try: bool = False, gives: Gives | None = None, exits: dict[str, str] | None = None, own_rows: str = "", ways: str = "", pure: bool = False, uses: str = "",
               graph_only: bool = False, help: str = "", **fields: Field):
         def register(fn):
-            self.add(name, title, desc, fn, kind, outputs=outputs, can_try=can_try, gives=gives, exits=exits, own_rows=own_rows, pure=pure, uses=uses,
+            self.add(name, title, desc, fn, kind, outputs=outputs, can_try=can_try, gives=gives, exits=exits, own_rows=own_rows, ways=ways, pure=pure, uses=uses,
                      graph_only=graph_only, help=help, **fields)
             return fn
         return register

@@ -275,12 +275,12 @@ function createGraphEditor(React, api, kit) {
       h(Btn, { className: 'rpw-add', onClick: () => save([...list, { name: free('zmienna', [...names, ...macro.params.map((p) => p.name)]), type: 'text' }]) }, 'Dodaj zmienną'));
   }
 
-  const ROWS = { switch: ['Drogi', 'Dodaj drogę'], ask_way: ['Przyciski', 'Dodaj przycisk'], together: ['Drogi, które pracują naraz', 'Dodaj drogę'], result: ['Co makro oddaje', 'Dodaj wynik'] };
+  const ROWS = { switch: ['Drogi', 'Dodaj drogę'], ask_way: ['Przyciski', 'Dodaj przycisk'], together: ['Drogi, które pracują naraz', 'Dodaj drogę'], result: ['Co makro oddaje', 'Dodaj wynik'], perceptron: ['Wejścia: na co patrzy', 'Dodaj wejście', 'wejscie'] };
   function RowFields({ macro, step, block, wires, edit }) {
     const rows = step.rows || [];
     const values = block.own_rows === 'values';
     const save = (next, renamed) => edit('place', { places: [{ step: step.id, rows: next, ...(renamed ? { renamed } : {}) }] });
-    const [title, add] = ROWS[block.name] || ['Wiersze', 'Dodaj wiersz'];
+    const [title, add, base] = ROWS[block.name] || ['Wiersze', 'Dodaj wiersz'];
     const names = rows.map((r) => r.name);
     // „Wybierz drogę” na parametrze z listą: drogi biorą się z tej listy
     const line = wires.find((w) => w.to[0] === step.id && w.to[1] === 'field.value');
@@ -293,7 +293,7 @@ function createGraphEditor(React, api, kit) {
         h(Btn, { square: true, 'aria-label': `Usuń ${r.name}`, onClick: () => save(rows.filter((q) => q !== r)) }, '×')),
       values && !wires.some((w) => w.to[0] === step.id && w.to[1] === 'row.' + r.name) && h('label', null, 'Wartość', h(Draft, { value: show(r.value), placeholder: 'linia albo {nazwa}', onSave: (value) => save(rows.map((q, j) => (j === i ? { ...q, value } : q))) })))),
       missing.length > 0 && h(Btn, { onClick: () => save([...rows, ...missing.map((name) => ({ name }))]) }, `Dodaj z listy: ${missing.join(', ')}`),
-      h(Btn, { className: 'rpw-add', onClick: () => save([...rows, { name: free(values ? 'wynik' : 'nowa', names) }]) }, add));
+      h(Btn, { className: 'rpw-add', onClick: () => save([...rows, { name: free(base || (values ? 'wynik' : 'nowa'), names) }]) }, add));
   }
 
   /* Klocek „Makro”: które makro i jego parametry, tylko te potrzebne do wybranej komendy. */
@@ -779,6 +779,7 @@ function createMacroWindow(React, api) {
 `;
 
   const ICONS = {
+    perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
     input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
     switch: 'M2 8h4M6 8l4-5h4M6 8h8M6 8l4 5h4', together: 'M2 8h3M5 3v10M5 3h9M5 8h9M5 13h9', macro: 'M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6', compare: 'M3 6h10M3 10h10', calc: 'M8 3v10M3 8h10', compose: 'M3 3h10M8 3v10', from_list: 'M2 4h6M2 8h6M2 12h6M11 5l3 3-3 3',
     browser: 'M8 2a6 6 0 100 12A6 6 0 008 2zM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12',
@@ -792,6 +793,14 @@ function createMacroWindow(React, api) {
 
   // Silnik pisze błędy po angielsku, bo czyta je też model. Najczęstsze tłumaczymy.
   const ERRORS = [
+    [/^the perceptron needs at least 2 outputs/, () => 'Perceptron potrzebuje co najmniej dwóch wyjść.'],
+    [/^the perceptron has no inputs/, () => 'Perceptron nie ma na co patrzeć. Dodaj mu wejście.'],
+    [/^an output can't be named unsure/, () => 'Wyjście nie może nazywać się unsure, bo tak nazywa się „nie wiem”.'],
+    [/^sure_from must be/, () => 'Próg pewności to liczba od 0 do 100.'],
+    [/^the network needs a name/, () => 'Sieć potrzebuje nazwy.'],
+    [/^the perceptron '(.*?)' has not guessed/s, (a) => `Perceptron „${a}” nic jeszcze nie zgadywał od ostatniej nauki w tym uruchomieniu. Klocek „Naucz perceptron” musi stać za nim i mieć tę samą nazwę sieci.`],
+    [/^the answer '(.*?)' is not one of the outputs: (.*)/s, (a, b) => `„${a}” nie jest żadnym z wyjść perceptronu. Są: ${b}.`],
+    [/^the file of the network '(.*?)' is damaged: (.*)/s, (a, b) => `Plik sieci „${a}” jest uszkodzony: ${b}`],
     [/^nothing is saved as \{(.+?)\} \(known: (.*?)\).*/s, (a, b) => `Nic nie jest zapamiętane jako {${a}}. Dostępne: ${b === 'none yet' ? 'na razie nic' : b}. Zwykły nawias klamrowy zapisz jako {{.`],
     [/^nothing earlier in the macro gives \{(.*)\}/s, (a) => `Żaden wcześniejszy krok nie daje {${a}}.`],
     [/^\{(.*?)\} is given only later, in step (\d+)/s, (a, b) => `{${a}} powstaje dopiero w kroku ${b}.`],
@@ -971,7 +980,7 @@ function createMacroWindow(React, api) {
   // Zgody, o które może poprosić klocek (ctx.need_consent).
   // Rodzaje wyników i pól: klocek „daje”, pole „przyjmuje” (engine/flow.py).
   const KINDS = { text: 'tekst', number: 'liczba', file: 'ścieżka', files: 'lista ścieżek', list: 'lista', rows: 'lista wierszy', record: 'dane z polami', pattern: 'wzorzec wyglądu', yes_no: 'tak albo nie', any: 'cokolwiek' };
-  const TAKES = { number: 'liczba', list: 'lista', files: 'lista ścieżek', folder: 'folder', file: 'plik', new_file: 'plik', choice: 'wybór', flag: 'tak/nie', chapters: 'numery rozdziałów', model: 'model',
+  const TAKES = { network: 'nazwa sieci', number: 'liczba', list: 'lista', files: 'lista ścieżek', folder: 'folder', file: 'plik', new_file: 'plik', choice: 'wybór', flag: 'tak/nie', chapters: 'numery rozdziałów', model: 'model',
     database: 'plik bazy', table: 'tabela', new_table: 'tabela', filter: 'warunki', mapping: 'pary kolumna = pole', sql: 'SQL', bash: 'komenda', spot: 'miejsce na obrazie', patch: 'ramka na obrazie', pattern: 'wzorzec wyglądu', window: 'tytuł okna' };
   const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern', 'yes or no': 'yes_no' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
@@ -1127,6 +1136,39 @@ function createMacroWindow(React, api) {
   /* Pola listy podanej jako {nazwa}: do podpowiedzi przy kolumnach. */
   const fieldsOf = (value, hints) => { const m = /^\{([^{}.]+)\}$/.exec(show(value).trim()); const x = m && (hints || []).find((y) => y.name === m[1]); return x ? x.outputs.map(([k]) => k) : []; };
   const DB_FIELDS = { filter: RowsField, mapping: RowsField, table: TableField, new_table: TableField };
+  /* Sieć perceptronu: nazwa, trafność obok najprostszej reguły, kopia i wyczyszczenie. Odświeża się sama, bo uczy się w trakcie makra. */
+  function NetworkField({ label, value, onPick }) {
+    const [found, setFound] = useState({ names: [] });
+    const [error, setError] = useState('');
+    const [text, setText] = useState(value);
+    const name = /[{}]/.test(value) ? '' : value.trim();
+    useEffect(() => setText(value), [value]);
+    useEffect(() => {
+      let alive = true;
+      const load = () => document.hidden || api.call('network', { name }).then((r) => alive && setFound(r), (e) => alive && setError(polish(e.message)));
+      load();
+      const timer = setInterval(load, 3000);
+      return () => { alive = false; clearInterval(timer); };
+    }, [name]);
+    const act = (what) => api.call('network', { name, do: what }).then((r) => { setFound(r); setError(''); }, (e) => setError(polish(e.message)));
+    const rule = (name) => (name === 'najczęstsza odpowiedź' ? 'zawsze najczęstsza odpowiedź' : name === 'ostatnia odpowiedź' ? 'to samo, co poprzednio' : `to, co ostatnio przy takim samym wejściu „${name}”`);
+    const bar = (title, share) => h('div', { className: 'rpw-row', style: { gap: 8 } }, h('span', { className: 'rpw-grow' }, title), h('span', { 'aria-hidden': true, style: { width: 90, height: 8, borderRadius: 4, background: 'var(--line)', overflow: 'hidden' } },
+      h('span', { style: { display: 'block', height: '100%', width: share + '%', background: 'var(--blue)' } })), h('strong', { style: { width: 44, textAlign: 'right' } }, `${share}%`));
+    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+      h('label', null, label, h(Suggest, { options: found.names || [], value: text, onChange: (e) => setText(e.target.value), onBlur: () => text !== value && onPick(text) })),
+      name && !found.exists && h('span', { className: 'rpw-soft' }, 'Ta sieć jeszcze niczego się nie nauczyła.'),
+      found.exists && h('div', { className: 'rpw-box', role: 'group', 'aria-label': 'Czego nauczyła się sieć' },
+        h('span', null, `Dobrych odpowiedzi: ${found.taught}. Trafność na ostatnich ${found.checked}:`),
+        bar('sieć', found.net), bar('najlepsza prosta reguła', found.rule), h('span', { className: 'rpw-soft' }, `Ta reguła: ${rule(found.rule_name)}.`),
+        found.sure > 0 && h('span', { className: 'rpw-soft' }, `Trafność tylko przy pewnych typach (${found.sure}): ${found.sure_right}%.`),
+        found.checked < 30 ? h('span', { className: 'rpw-soft' }, 'To jeszcze za mało odpowiedzi, żeby ufać tym liczbom.')
+          : found.rule >= found.net && h('span', { className: 'rpw-warn' }, 'Prosta reguła jest tu nie gorsza, więc sieć na razie nic nie dodaje.')),
+      name && h('div', { className: 'rpw-row' }, found.exists && h(Btn, { onClick: () => act('copy') }, 'Zapisz kopię'),
+        found.copy && h(Btn, { onClick: () => act('restore'), title: new Date(found.copy * 1000).toLocaleString('pl') }, 'Przywróć kopię'),
+        found.exists && h(Btn, { danger: true, onClick: () => act('clear') }, 'Zapomnij wszystko'),
+        found.undo && h(Btn, { onClick: () => act('undo') }, 'Cofnij')),
+      error && h('p', { className: 'rpw-alert' }, error));
+  }
   function ModelField({ label, url, value, onPick }) {
     const [list, setList] = useState(null);
     const [error, setError] = useState('');
@@ -1222,6 +1264,7 @@ function createMacroWindow(React, api) {
     if (DB_FIELDS[field.type]) return h(DB_FIELDS[field.type], { field, args, value: value === undefined ? '' : field.type === 'table' || field.type === 'new_table' ? show(value) : value, onPick: onSave, fields: fieldsOf(args.rows, hints) });
     if (field.type === 'database') return h(DatabaseField, { label: field.label + ' (puste = domyślna)', value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
     if (field.type === 'model') return h(ModelField, { label: field.label, url: show(args.url), value: show(value), onPick: onSave });
+    if (field.type === 'network') return h(NetworkField, { label: field.label, value: show(value), onPick: onSave });
     if (field.type === 'chapters') {
       return h(ChaptersField, { label: field.label, path: show(args.path), value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
     }
