@@ -451,6 +451,7 @@ class GraphRun:
         self._change(x, by, "memory")
         x["memory"] = checked
         _rename(x, renamed, lambda end: m.find(x, end[0])["block"] == "memory", ("var.",))
+        _rename(x, renamed, lambda end: True, ("name.",))
         for step, _ in m.walk(x["steps"]):
             step["args"] = {k: m.rename_refs(v, renamed) for k, v in step["args"].items()}
             for row in step.get("rows", []):
@@ -483,6 +484,7 @@ class GraphRun:
                 p["when"] = {renamed.get(k, k): v for k, v in p["when"].items()}
         if is_graph(x):
             _rename(x, renamed, lambda end: m.find(x, end[0])["block"] == "input", ("param.",))
+            _rename(x, renamed, lambda end: True, ("name.",))
         for other in self.macros.values():
             users = {s["id"]: s for s, _ in m.walk(other["steps"]) if s["block"] == "macro" and s["args"].get("macro") == x["id"]}
             if users:

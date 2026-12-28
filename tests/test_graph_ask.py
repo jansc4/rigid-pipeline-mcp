@@ -148,3 +148,21 @@ def test_traps_are_pointed_out(engine, tmp_path):  # noqa: F811
     found = " | ".join(texts(engine, g.x))
     for part in ("did you mean {path_to_vault}?", "two questions save", "exit code is always 0", "there is no 'password' in memory"):
         assert part in found, found
+
+
+def test_known_names_show_their_own_dot(engine):  # noqa: F811
+    g = Draw(engine, params={"kto": "ala"}, memory=[{"name": "sejf", "type": "text", "value": "dom"}])
+    g.add("other", "book", name="inny")
+    g.add("cmd", "bash", command="ls {sejf} {kto} {autor}")
+    g.add("log", "log", text="{sejf} {kto}")
+    found = {p["id"]: p["source"] for p in engine.view(g.x)["ports"][g.ids["cmd"]] if p["id"].startswith("name.")}
+    assert found == {"name.sejf": "memory", "name.kto": "param", "name.autor": ""}
+    assert [t for t in texts(engine, g.x) if "no line" in t] == ["{autor} is not in memory and has no line"]
+    engine.op_remove("user", "g", g.ids["cmd"])
+    g.link("start.start -> other.enter", "other.ok -> log.enter")
+    assert said(g.run()) == ["dom ala"]
+    g.link("other.result.title -> log.name.sejf")           # linia wygrywa z Pamięcią
+    linked = said(g.run())
+    assert linked[0] != "dom ala" and linked[0].endswith(" ala")
+    engine.op_memory("user", "g", [{**g.x["memory"][0], "name": "skrytka"}], {"sejf": "skrytka"})
+    assert said(g.run()) == linked and any(w["to"][1] == "name.skrytka" for w in g.x["wires"])

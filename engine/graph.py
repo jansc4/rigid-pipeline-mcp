@@ -294,7 +294,7 @@ def scan(x: dict, blocks: dict[str, Block]) -> dict:
                 problems.append({"step": step["id"], "field": name, "text": f"{name} is empty"})
         for kept in {k for dot in dots(step) if (k := remembers(x, step, dot)) and all(v["name"] != k for v in x["memory"])}:
             problems.append({"step": step["id"], "field": "remember", "text": f"there is no {kept!r} in memory"})
-        for name in (p.id.removeprefix("name.") for p in ports(x, block, step) if p.id.startswith("name.")):
+        for name in (p.id.removeprefix("name.") for p in ports(x, block, step) if p.id.startswith("name.") and not p.source):
             if (step["id"], f"name.{name}") not in wired:
                 close = difflib.get_close_matches(name, bank(x), 1, 0.8)
                 problems.append({"step": step["id"], "field": None, "text": f"{{{name}}} is not in memory and has no line" + (f"; did you mean {{{close[0]}}}?" if close else "")})

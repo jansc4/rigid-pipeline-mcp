@@ -129,6 +129,7 @@ function createGraphEditor(React, api, kit) {
   const typeName = (t) => (TYPES[t.replace('[]', '')] || t) + (t.endsWith('[]') ? ', lista' : '');
   const tint = (t) => ({ '--c': `var(--t-${t.replace('[]', '')})` });
   const FRAMES = ['repeat', 'each'];
+  const FROM = { memory: 'z Pamięci', param: 'z parametru' };
   const WIDTH = 225;
   const key = (sid, side, id) => `${sid}|${side}|${id}`;
   const clean = (name) => name.trim().replace(/[^\p{L}\p{N}_]+/gu, '_').replace(/^_+|_+$/g, '');
@@ -178,7 +179,7 @@ function createGraphEditor(React, api, kit) {
       takes: [...fields,
         ...(block.own_rows === 'questions' ? step.rows || [] : []).map((r) => h('div', { key: 'q' + r.name, className: 'rpg-row' }, h('span', { className: 'lab' }, r.name), h('span', { className: 'val', title: show(r.value) }, show(r.value) || r.name))),
         remembers && h('div', { key: 'remembers', className: 'rpg-row', title: `Gdy ${remembers} ma już wartość w Pamięci, makro o to nie pyta.` }, h('span', { className: 'lab' }, 'Pyta raz'), h('span', { className: 'val' }, remembers)),
-        ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, `{${p.label}}`, has(p) ? linked : h('span', { className: 'val is-miss' }, 'brak'))),
+        ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, `{${p.label}}`, has(p) ? linked : p.source ? h('span', { className: 'val lab', title: `Wartość bierze się po nazwie. Możesz ją zastąpić linią.` }, FROM[p.source]) : h('span', { className: 'val is-miss' }, 'brak'))),
         ...ports.filter((p) => p.side === 'in' && /^row\./.test(p.id)).map((p) => input(p, p.label, has(p) ? linked : typed(((r) => (r.how === 'clear' ? 'wyczyść' : r.value))(step.rows.find((r) => r.name === p.label) || {})))),
         ...ports.filter((p) => p.side === 'in' && /^arg\./.test(p.id)).map((p) => { const typedIn = (step.args.values || {})[p.label]; const q = face.params.find((x) => x.name === p.label); return input(p, p.label, has(p) ? linked : typed(typedIn === undefined ? q && q.value : typedIn)); })],
     };
@@ -407,7 +408,7 @@ function createGraphEditor(React, api, kit) {
       const mine = side === 'in' ? wired(id) : wires.find((w) => w.from[0] === step.id && w.from[1] === id);
       const other = mine && (side === 'in' ? mine.from : mine.to);
       if (!options.length && !mine) return null;
-      const none = side === 'in' ? 'wpisana wartość' : id === 'error' ? (ctx.catches(step.id) ? 'idź do „Gdy błąd”' : 'zatrzymaj makro') : ctx.parents[step.id] || id === 'each' ? 'koniec obrotu' : 'koniec makra';
+      const none = side === 'in' ? FROM[(ports.find((p) => p.side === 'in' && p.id === id) || {}).source] || 'wpisana wartość' : id === 'error' ? (ctx.catches(step.id) ? 'idź do „Gdy błąd”' : 'zatrzymaj makro') : ctx.parents[step.id] || id === 'each' ? 'koniec obrotu' : 'koniec makra';
       const all = other && !options.some((o) => code(o) === code(other)) ? [other, ...options] : options;
       return h('select', { className: 'is-line', 'aria-label': side === 'in' ? `Skąd wartość: ${label}` : `Co po: ${label}`, value: other ? code(other) : '',
         onChange: (e) => { if (!e.target.value) edit('unlink', { wire: mine.id }); else { const end = JSON.parse(e.target.value); edit('link', side === 'in' ? { start: end, end: [step.id, id] } : { start: [step.id, id], end }); } } },

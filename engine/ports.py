@@ -36,6 +36,7 @@ class Port:
     type: str = ""          # puste = kolejność
     label: str = ""
     inner: bool = False     # kropka po wewnętrznej stronie ramki
+    source: str = ""        # skąd {nazwa} ma wartość bez linii: memory | param
 
     def view(self) -> dict:
         return {**asdict(self), "label": self.label or LABELS.get(self.id, self.id)}
@@ -65,8 +66,9 @@ def bank(x: dict) -> dict[str, str]:
 
 
 def holes(x: dict, block: Block, step: dict) -> list[str]:
-    """{nazwy} w ustawieniach, których makro nie zna: każda dostaje własną kropkę."""
-    known = set(bank(x))
+    """{nazwy} użyte w ustawieniach: każda ma własną kropkę. Te z Pamięci i z parametrów mają wartość także bez linii."""
+    known = set()
+    own = bank(x)
     if any(m.find(x, a)["block"] in FRAMES for a in m.ancestors(x, step["id"])):
         known |= {"i", "item"}
     found: dict[str, None] = {}
@@ -75,7 +77,8 @@ def holes(x: dict, block: Block, step: dict) -> list[str]:
             continue
         used = m.bash_unknown(value, known) if block.fields[name].type == "bash" and isinstance(value, str) else \
             [r.split(".")[0] for r in m.refs(value)]
-        found.update(dict.fromkeys(n for n in used if n not in known))
+        # klocek „Makro” pokazuje już swoje wartości przy parametrach
+        found.update(dict.fromkeys(n for n in used if n not in known and not (n in own and block.fields[name].type == "values")))
     return list(found)
 
 
@@ -126,7 +129,8 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
     for name, f in block.fields.items():
         if f.type not in SETTINGS and not f.advanced and not f.graph_only and block.name != "start":       # „Start” musi znać ustawienia, zanim makro ruszy
             out.append(Port(f"field.{name}", "in", f.takes or FROM_FIELD.get(f.type, "text"), f.label))
-    out += [Port(f"name.{n}", "in", "any", n) for n in holes(x, block, step)]
+    params = {p["name"] for p in x["params"]}
+    out += [Port(f"name.{n}", "in", "any", n, source="param" if n in params else "memory" if n in bank(x) else "") for n in holes(x, block, step)]
     if block.own_rows in ("values", "changes"):
         out += [Port(f"row.{r['name']}", "in", "any", r["name"]) for r in step.get("rows", [])]
     if block.name == "macro":
