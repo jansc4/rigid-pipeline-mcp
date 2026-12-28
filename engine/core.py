@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from engine import flow, graph, macros as m
+from engine.graph_edit import GraphEdit, grow
 from engine.graph_run import GraphRun
 from engine.inner import InnerRuns
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
@@ -40,7 +41,7 @@ def home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rigid-pipeline-mcp"
 
 
-class Engine(GraphRun, InnerRuns):
+class Engine(GraphRun, GraphEdit, InnerRuns):
     def __init__(self, folder: Path | None = None, blocks: dict[str, Block] | None = None):
         self.folder = folder or home()
         self.blocks = blocks or load_modules()
@@ -100,6 +101,7 @@ class Engine(GraphRun, InnerRuns):
         if is_graph(macro):
             self._faces(macro)
             graph.prune(macro, self.blocks)
+            grow(macro, self.blocks)
         macro["updated"] = time.time()
         m.write_json(self.folder / "macros" / f"{macro['id']}.json", macro)
         self._faces_of_others(macro)
@@ -405,7 +407,8 @@ class Engine(GraphRun, InnerRuns):
         return f"Don't rebuild or change it: macro_run(macro={x['name']!r}{values})."
 
     def op_edit(self, by: str, macro: str, name: str | None = None, desc: str | None = None,
-                params: Any = None) -> dict:
+                params: Any = None, renamed: dict | None = None) -> dict:
+        """renamed: {stara: nowa} przenosi na nową nazwę parametru odwołania {stara} i linie, także w makrach, które mają to makro jako klocek."""
         x = self._macro(macro)
         if name is not None:
             name = str(name).strip()
@@ -421,6 +424,7 @@ class Engine(GraphRun, InnerRuns):
             x["desc"] = str(desc).strip()
         if checked is not None:
             x["params"] = checked
+            self._rename_params(x, dict(renamed or {}))
         self._save_macro(x)
         return x
 
@@ -443,7 +447,8 @@ class Engine(GraphRun, InnerRuns):
         self._touch()
 
     def op_add(self, by: str, macro: str, step: dict, after=None, before=None, inside=None,
-               branch: str = "steps") -> dict:
+               branch: str = "steps", link: list | None = None) -> dict:
+        """link: [klocek, kropka, in | out], z której w grafie wyciągnięto linię do nowego klocka."""
         x = self._macro(macro)
         new = m.new_step(self.blocks, self._pinned(step), is_graph(x))
         self._check_circle(x, [new])
@@ -454,10 +459,16 @@ class Engine(GraphRun, InnerRuns):
         self._change(x, by, f"add {new['block']}")
         steps.insert(i, new)
         self._inserted(x, new, steps, i, parent)
-        if is_graph(x) and after not in (None, ""):
+        if is_graph(x) and "x" not in step and after in (None, ""):
+            self._free_spot(x, new, parent)
+        if is_graph(x) and (link or after not in (None, "")):
             wires = list(x["wires"])
             try:
-                self._splice(x, steps[i - 1], new, "x" in step)
+                if link:
+                    self._faces(x)
+                    self._join(x, link, new)
+                else:
+                    self._splice(x, steps[i - 1], new, "x" in step)
             except MacroError:          # tu nie pasuje, więc makro zostaje takie, jakie było
                 steps.pop(i)
                 x["wires"] = wires
@@ -657,6 +668,9 @@ class Engine(GraphRun, InnerRuns):
         if not x["steps"]:
             raise MacroError("this macro has no steps yet")
         values = {p["name"]: p["value"] for p in x["params"]}
+        for p in x["params"]:
+            if p.get("choices") and str(now := (params or {}).get(p["name"], p["value"])) not in p["choices"] and m.needed(p, x["params"], params or {}):
+                raise MacroError(f"{p['name']} must be one of {', '.join(p['choices'])}; got {str(now)[:60]!r}")
         if unknown := set(params or {}) - set(values):
             raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},

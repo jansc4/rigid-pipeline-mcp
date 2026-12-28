@@ -370,3 +370,9 @@ def test_window_gets_dots_and_the_model_can_run_a_graph(macro):
     text = macro("run", macro="lista (graf)", params={"co": "b"})
     assert "status: done" in text and "b!" in text, text
     assert "switch" not in macro("list")
+
+
+def test_every_block_has_help_for_people(engine):
+    for block in load_modules().values():
+        parts = block.help.split("\n\n")
+        assert len(parts) == 3 and parts[2].startswith("Przykład:"), block.name

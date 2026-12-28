@@ -34,7 +34,7 @@ from engine.ports import is_graph
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
-OPS = ("graph", "link", "unlink", "place", "memory", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
+OPS = ("graph", "link", "unlink", "place", "memory", "duplicate", "fold", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
        "run", "resume", "allow", "live", "stop", "reset")
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
@@ -154,6 +154,9 @@ class App:
                 return {**schema(Context(settings=e.settings()), args.get("db") or ""), "default": e.settings()["db"]}
             except ValueError as problem:
                 raise MacroError(str(problem)) from None
+        if op == "targets":
+            with e.lock:
+                return {"targets": e.op_targets(by, **args)}
         if op == "default_db":
             if by != "user":
                 raise MacroError("only the user can change the default database, in the window")

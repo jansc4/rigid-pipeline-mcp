@@ -225,7 +225,7 @@ class InnerRuns:
             inner = self.macros.get(step["args"].get("macro", "")) if step["block"] == "macro" else None
             if inner is None:
                 continue
-            face = {"name": inner["name"], "params": [{"name": n, "type": t} for n, t in bank({"params": inner["params"]}).items()],
+            face = {"name": inner["name"], "params": [{**p, "type": bank({"params": [p]})[p["name"]]} for p in inner["params"]],
                     "results": self._results(inner)}
             if step.get("face") != face:
                 step["face"], changed = face, True

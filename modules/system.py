@@ -36,6 +36,9 @@ NO_PASSWORD = re.compile(r"(?:^|[;&|(`\n])\s*(?:\w+=\S*\s+)*(sudo|su|pkexec|doas
               "ram_gb, gpu, vram_gb, monitors, disks. now: ram_free_gb, vram_free_gb, disk_free_gb, cpu_percent, "
               "gpu_percent. programs: names of running programs, one per line. The numbers fit an if block, e.g. "
               "{s.vram_free_gb} less 8. A value that can't be read is null.",
+              help="Odczytuje dane komputera: procesor, pamięć, kartę graficzną, dyski i ich bieżące zajęcie.\n\n"
+                   "Każda liczba ma własną kropkę, więc łatwo użyć jej w „Jeśli”.\n\n"
+                   "Przykład: uruchom model tylko wtedy, gdy wolnej pamięci karty jest więcej niż 8 GB.",
               gives=Gives("system", "record", "vram_free_gb: 14.2"),
               kind="system", can_try=True,
               spec=flag("Specyfikacja: procesor, pamięć, grafika, dyski, monitory", True),
@@ -184,6 +187,10 @@ def _programs() -> dict[str, int]:
               "without your own quotes. Long text goes to input, which the command reads from stdin. The user approves "
               "the exact command once, and again after any change to it. No sudo, no questions, no heredocs with {name}. "
               "Prefer the file and database blocks when they can do it.",
+              help="Uruchamia komendę bash i daje to, co wypisała, błędy oraz kod. Kod inny niż 0 to błąd klocka.\n\n"
+                   "O zgodę na daną komendę pyta raz. Wartości wstawiaj jako {nazwa}, bez własnych cudzysłowów, a długi tekst "
+                   "podaj na wejście. Bez sudo.\n\n"
+                   "Przykład: ffprobe {plik}.",
               gives=Gives("wynik", "record", "output: 125.4, code: 0"),
               kind="system",
               command=bash_command("Komenda"), folder=folder("Folder", "~"),

@@ -49,9 +49,18 @@ class GraphRun:
             if kind == "name":
                 names[name] = self._value(x, run, w["from"])
             else:
-                given[kind, name] = self._value(x, run, w["from"])
+                try:
+                    given[kind, name] = self._value(x, run, w["from"])
+                except MacroError:
+                    if kind != "row":       # „Wynik” oddaje puste, gdy makro szło inną drogą
+                        raise
+                    given[kind, name] = ""
         fields = {n: v for (kind, n), v in given.items() if kind == "field"}
-        args = self._arguments(block, {**step, "args": {n: v for n, v in step["args"].items() if n not in fields}}, names)
+        typed = {n: v for n, v in step["args"].items() if n not in fields}
+        if block.name == "macro":           # jeszcze pusta zmienna: niech zostanie wartość początkowa parametru
+            typed["values"] = {n: v for n, v in (typed.get("values") or {}).items()
+                               if m.whole_ref(v) in names or m.whole_ref(v) not in {k["name"] for k in x["memory"]}}
+        args = self._arguments(block, {**step, "args": typed}, names)
         args.update({n: m.convert(n, block.fields[n], _fit(block.fields[n], v)) for n, v in fields.items()})
         if empty := [n for n, f in block.fields.items() if f.required and n not in args]:
             raise MacroError(f"{', '.join(empty)} is empty")
@@ -292,10 +301,18 @@ class GraphRun:
         return x
 
     def op_place(self, by: str, macro: str, places: list) -> dict:
-        """[{step, x, y, w, h, rows, renamed: {stara: nowa}}]: miejsce na ekranie i wiersze klocków."""
+        """[{step, x, y, w, h, rows, renamed: {stara: nowa}, inside: ramka albo ""}]: miejsce na ekranie i wiersze klocków."""
         x = self._graph_of(macro)
         ready = [(m.step_id(x, p["step"]), m.check_place(self.blocks[m.find(x, m.step_id(x, p["step"]))["block"]], p), p.get("renamed") or {}) for p in places]
+        moves = [(m.step_id(x, p["step"]), p["inside"]) for p in places if p.get("inside") is not None]
+        moves = [(sid, frame) for sid, frame in moves if next(iter(m.ancestors(x, sid)), "") != frame]
+        for sid, _ in moves:
+            self._guard(x, sid, moving=True)
+        trial = copy.deepcopy(x)            # zły ruch ma niczego nie zmienić
+        for sid, frame in moves:
+            self._put(trial, sid, frame)
         self._change(x, by, "place")
+        x["steps"] = trial["steps"]
         for sid, values, renamed in ready:
             m.find(x, sid).update(values)
             _rename(x, renamed, lambda end, sid=sid: end[0] == sid, ("case.", "row."))
@@ -321,6 +338,27 @@ class GraphRun:
         self._save_macro(x)
         return x
 
+    def _rename_params(self, x: dict, renamed: dict) -> None:
+        if not renamed:
+            return
+        for step, _ in m.walk(x["steps"]):
+            step["args"] = {k: m.rename_refs(v, renamed) for k, v in step["args"].items()}
+            for row in step.get("rows", []):
+                if "value" in row:
+                    row["value"] = m.rename_refs(row["value"], renamed)
+        for p in x["params"]:
+            if "when" in p:
+                p["when"] = {renamed.get(k, k): v for k, v in p["when"].items()}
+        if is_graph(x):
+            _rename(x, renamed, lambda end: m.find(x, end[0])["block"] == "input", ("param.",))
+        for other in self.macros.values():
+            users = {s["id"]: s for s, _ in m.walk(other["steps"]) if s["block"] == "macro" and s["args"].get("macro") == x["id"]}
+            if users:
+                _rename(other, renamed, lambda end, users=users: end[0] in users, ("arg.",))
+                for s in users.values():
+                    if s["args"].get("values"):
+                        s["args"]["values"] = {renamed.get(k, k): v for k, v in s["args"]["values"].items()}
+
     def _did(self, x: dict, names: dict, sid: str, output: Any) -> None:
         """Klocek wykonany osobno (np. nagrany) też ma już wynik."""
         run = self._any_run(x, names)
@@ -329,10 +367,19 @@ class GraphRun:
         self._give(x, run, sid, _outs(self.blocks[m.find(x, sid)["block"]], output))
         self._save_run(run)
 
+    def _make_room(self, x: dict, new: dict, dx: float) -> None:
+        for s in m.locate(x["steps"], new["id"])[0]:
+            if s is not new and s["block"] != "memory" and s.get("x", 0) >= new["x"] - 60:
+                _shift(s, dx)
+
     def _splice(self, x: dict, old: dict, new: dict, placed: bool) -> None:
         """Klocek dodany za innym wchodzi w jego linię, więc nagrywanie samo łączy kroki."""
         if not placed:
-            new.update(x=old.get("x", 0) + graph.GAP, y=old.get("y", 0))
+            new.update(x=old.get("x", 0) + old.get("w", 225) + graph.GAP - 225, y=old.get("y", 0))
+            for s in m.locate(x["steps"], new["id"])[0]:       # sąsiedzi po prawej robią miejsce
+                if s is not new and s.get("x", 0) > old.get("x", 0) and abs(s.get("y", 0) - new["y"]) < 200 and s["x"] < new["x"] + 240:
+                    self._make_room(x, new, new.get("w", 225) + graph.GAP - 225)
+                    break
         ways, onward = (exits(self.blocks[s["block"]], s) for s in (old, new))
         if not ways or self.blocks[new["block"]].pure or new["block"] in ("memory", "input"):
             return
@@ -341,6 +388,11 @@ class GraphRun:
         graph.link(x, self.blocks, [old["id"], way], [new["id"], "enter"])
         if wire and onward:
             graph.link(x, self.blocks, [new["id"], main_exit(onward).id], wire["to"])
+
+
+def _shift(step: dict, dx: float) -> None:
+    for s, _ in m.walk([step]):
+        s["x"] = s.get("x", 0) + dx
 
 
 def _run_pure(block: Block, args: dict) -> Any:

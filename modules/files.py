@@ -18,6 +18,10 @@ MODULE = Module("files", "Pliki")
 
 @MODULE.block("find_files", "Znajdź pliki", "Finds files in a folder. Returns a list of full paths: give save_as, "
               "then use it as the list of an each block. pattern: for example *.epub.",
+              help="Szuka plików w folderze i daje listę ich pełnych ścieżek.\n\n"
+                   "Wzorzec *.epub znajdzie wszystkie epuby, a * wszystko. Listę podłącz do ramki „Dla każdego” albo do "
+                   "klocka, który przyjmuje wiele plików.\n\n"
+                   "Przykład: folder ~/Pobrane, wzorzec *.pdf.",
               gives=Gives("pliki", "files", '["/home/jan/ksiazka.epub", …]'),
               kind="files", can_try=True,
               folder=folder("Folder"), pattern=text("Wzorzec nazwy", "*"), recursive=flag("Szukaj też w podfolderach", True))
@@ -37,6 +41,9 @@ def find_files(ctx, folder, pattern, recursive):
 @MODULE.block("read_file", "Czytaj plik", "Reads the text of a file: plain text, epub, pdf or docx. lines: empty for the "
               "whole file, or a range such as 10-50. You see only the beginning, but save_as keeps the full text for "
               "later steps. chapters: only for an epub, numbers such as 1,3-5 from get_metadata.",
+              help="Czyta tekst z pliku tekstowego, epub, pdf albo docx.\n\n"
+                   "Możesz wybrać tylko część: linie (10-50) albo rozdziały epuba (1,3-5).\n\n"
+                   "Przykład: rozdział 3 z książki, a potem „Wklej tekst” w programie do czytania.",
               gives=Gives("tekst", "text", "Rozdział 1. …"),
               kind="files", can_try=True,
               path=file("Plik"), chapters=chapters("Rozdziały epuba, np. 1,3-5 (puste = wszystkie)"),
@@ -88,6 +95,10 @@ def _plain(ctx, path: Path) -> str:
               "content is just {name}: it is written whole, never retype it. A list gets one line per item. "
               "mode: new stops if the file already exists, append adds at the end, overwrite needs the user's "
               "permission. Only text you write yourself goes in parts of about 30 lines: first new, then append.",
+              help="Zapisuje tekst do pliku i oddaje jego ścieżkę. Lista trafia do pliku po jednej pozycji w wierszu.\n\n"
+                   "Tryb „nowy” zatrzyma się, gdy plik już istnieje, „dopisz” dodaje na końcu, a „nadpisz” zapyta Cię o "
+                   "zgodę.\n\n"
+                   "Przykład: treść {wynik}, plik ~/notatki/wynik.txt.",
               gives=Gives("plik", "file", "/home/jan/wynik.txt", auto=False),
               kind="files", path=new_file("Plik"), content=replace(long_text("Treść"), takes="any"),
               mode=choice("Tryb", {"new": "nowy plik", "append": "dopisz", "overwrite": "nadpisz"}, "new"),
@@ -136,6 +147,10 @@ def _unfinished_line(path: Path) -> bool:
 
 @MODULE.block("file_hash", "Suma kontrolna", "SHA1 of a file's contents. The same hash means the same contents, whatever "
               "the name.",
+              help="Liczy sumę kontrolną SHA1 zawartości pliku. Taka sama suma oznacza taką samą zawartość, bez względu na "
+                   "nazwę.\n\n"
+                   "Przydaje się do szukania kopii tego samego pliku.\n\n"
+                   "Przykład: porównaj sumy dwóch plików w „Jeśli”.",
               gives=Gives("suma", "text", "3f786850e387…"),
               kind="files", can_try=True, path=file("Plik"))
 def file_hash(ctx, path):
@@ -160,6 +175,10 @@ IF_EXISTS = {"stop": "zatrzymaj się", "number": "dopisz numer", "overwrite": "n
 @MODULE.block("move_files", "Przenieś", "Moves files or folders into a folder and returns the list of new paths. Give the "
               "whole list at once, not in a loop: the user sees all of it in the window and allows it once. "
               "new_name renames, for a single file.",
+              help="Przenosi pliki lub foldery do wybranego folderu. Pokaże Ci całą listę i zapyta o zgodę.\n\n"
+                   "Podaj od razu całą listę, zamiast przenosić po jednym w pętli, to zapyta tylko raz. Nowa nazwa działa dla "
+                   "jednego pliku.\n\n"
+                   "Przykład: przenieś {pliki} do ~/Książki.",
               gives=Gives("przeniesione", "files", '["/home/jan/nowy/a.txt", …]', auto=False),
               kind="files",
               files=files("Pliki lub foldery"), to=folder("Folder docelowy"), new_name=text("Nowa nazwa (tylko dla jednego pliku)", ""),
@@ -171,6 +190,9 @@ def move_files(ctx, files, to, new_name, if_exists):
 @MODULE.block("copy_files", "Kopiuj", "Copies files or folders into a folder and returns the list of new paths. The "
               "originals stay. Give the whole list at once. new_name: for a single file. Only overwriting needs the "
               "user's permission.",
+              help="Kopiuje pliki lub foldery do wybranego folderu, a oryginały zostawia.\n\n"
+                   "O zgodę pyta tylko wtedy, gdy coś ma zostać nadpisane.\n\n"
+                   "Przykład: skopiuj {plik} do ~/kopia pod nową nazwą.",
               gives=Gives("skopiowane", "files", '["/home/jan/kopia/a.txt", …]', auto=False),
               kind="files",
               files=files("Pliki lub foldery"), to=folder("Folder docelowy"), new_name=text("Nowa nazwa (tylko dla jednego pliku)", ""),
@@ -180,7 +202,11 @@ def copy_files(ctx, files, to, new_name, if_exists):
 
 
 @MODULE.block("delete_files", "Usuń", "Moves files or folders to the system trash, so they can be restored. Give the whole "
-              "list at once: the user sees all of it in the window and allows it once.", kind="files",
+              "list at once: the user sees all of it in the window and allows it once.",
+              help="Przenosi pliki lub foldery do kosza systemowego, więc można je przywrócić. Zawsze pyta o zgodę.\n\n"
+                   "Podaj całą listę naraz, żeby zgodzić się tylko raz.\n\n"
+                   "Przykład: usuń {kopie} znalezione wcześniej w makrze.",
+              kind="files",
               files=files("Pliki lub foldery"))
 def delete_files(ctx, files):
     done = ctx.memory.setdefault("done", {})
@@ -321,6 +347,10 @@ BORING = {"node_modules", "bower_components", "venv", "Pods"}   # i wszystkie fo
 @MODULE.block("analyze_folder", "Przejrzyj folder", "A short summary of a folder: number of files, size and the most common "
               "types. The user sees the folder tree in the window. tree=true shows it to you too (with macro_do; "
               "use save=false when you only want to look).",
+              help="Krótkie podsumowanie folderu: ile jest plików, ile zajmują i jakich są rodzajów. W oknie zobaczysz też "
+                   "drzewo folderów.\n\n"
+                   "Do dalszej pracy z plikami użyj „Znajdź pliki”, bo ten klocek tylko opisuje.\n\n"
+                   "Przykład: folder ~/Pobrane, zanim zaczniesz w nim sprzątać.",
               gives=Gives("folder", "record", "files: 120, size: 1,4 GB"),
               kind="files", can_try=True,
               folder=folder("Folder"), tree=flag("Pokaż drzewo także modelowi"),
@@ -382,6 +412,9 @@ FIELDS = {"title": "tytuł", "author": "autor", "series": "seria", "year": "rok"
 @MODULE.block("get_metadata", "Dane pliku", "Title, author, series, year and more from an epub, audio, pdf or docx. The "
               "fields have the same names for every type and are empty when unknown, so with save_as=m a name can be "
               "built as {m.author} - {m.title}{m.ext}. For an epub also the numbered list of chapters for read_file.",
+              help="Odczytuje dane z epuba, pliku audio, pdf albo docx: tytuł, autora, serię, rok i inne.\n\n"
+                   "Każde pole ma własną kropkę, a pola bez wartości są puste. Dla epuba daje też listę rozdziałów.\n\n"
+                   "Przykład: podłącz „autor” i „tytuł” do klocka „Tekst”, żeby złożyć nazwę pliku.",
               gives=Gives("dane", "record", "title: Solaris, author: Stanisław Lem"),
               kind="files", can_try=True, path=file("Plik"), outputs=FIELDS)
 def get_metadata(ctx, path):
