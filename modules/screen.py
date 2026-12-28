@@ -43,7 +43,7 @@ REOPEN_WAIT = 15        # okienko otwarte na nowo bywa puste, dopóki program ni
               name=window("Nazwa okna"),
               several=choice("Gdy pasuje kilka okien", {"ask": "zapytaj na starcie i zapamiętaj wybór", "recent": "weź ostatnio używane",
                                                         "monitor": "weź to na wybranym monitorze"}, "ask"),
-              monitor=number("Numer monitora, licząc od lewej", 1, when={"several": ["monitor"]}),
+              monitor=number("Numer monitora od lewej (gdy jeden jest nad drugim: od góry)", 1, when={"several": ["monitor"]}),
               timeout=number("Ile sekund czekać na okno", 10, advanced=True))
 def choose_window(ctx, name, several, monitor, timeout):
     wanted, name = name, desk.window_name(name)
