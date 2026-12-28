@@ -1309,24 +1309,37 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
         ask, mid = leaf["ask"], run["macro"]
         if not ask or not ask.get("popup"):
             return
+        from modules import _form
+        from modules._desk import OWN_TITLE
         from modules._popup import Question
 
         def still() -> bool:
             return self.runs.get(mid) is run and run["status"] == "waiting" and leaf["ask"] is ask
 
-        def reply(answer: str) -> str | None:
+        def reply(answer: Any) -> str | None:
             with self.lock:
                 if still():
                     try:
                         self.op_resume("user", mid, answer)
                     except MacroError as e:
-                        return {"number": "To musi być liczba.", "path": "Nie ma takiego pliku ani folderu."}.get(ask.get("answer"), str(e))
+                        said = str(e)
+                        return "To musi być liczba." if "must be a number" in said else "Nie ma takiego pliku ani folderu. Podaj pełną ścieżkę." if "no file or folder" in said else said
+            return None
         text = ask["question"] + ("\nOdpowiedź to też zgoda na mysz i klawiaturę." if ask.get("allows") else "")
         if ask.get("after"):
             text = f"{ask['after']}\n{text}"
-        if hidden := ask.get("answer") in ("password", "fields"):       # pole w powiadomieniu jest jedno, pokazuje litery i zostaje w historii
-            text += "\nWpisz hasło w oknie makr." if ask["answer"] == "password" else "\nOdpowiedz w oknie makr."
-        Question(self.macros[mid]["name"], text, ask.get("buttons", []), reply, still, typed=not hidden).start()
+        form = None
+        if (kind := ask.get("answer")) in ("password", "path", "fields"):       # pole w powiadomieniu jest jedno, pokazuje litery i zostaje w historii
+            if _form.available():
+                many, name = ask.get("fields"), self.macros[mid]["name"]
+                note = "\n".join(t for t in (ask.get("after"), "Odpowiedź to też zgoda na mysz i klawiaturę." if ask.get("allows") else "") if t)
+
+                def form(token: str) -> None:
+                    _form.ask(f"{OWN_TITLE}: {name}", note, many or [{"id": "result", **{k: ask[k] for k in ("question", "answer", "was") if k in ask}}],
+                              lambda said: reply(said if many else said["result"]), still, token)
+            elif kind != "path":
+                text += "\nWpisz hasło w oknie makr." if kind == "password" else "\nOdpowiedz w oknie makr."
+        Question(self.macros[mid]["name"], text, ask.get("buttons", []), reply, still, form, typed=kind not in ("password", "fields")).start()
 
     def _work(self, mid: str, run: dict) -> None:
         """Wątek jednego uruchomienia."""

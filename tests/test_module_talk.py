@@ -1,7 +1,9 @@
 """Pytania, komunikaty i powiadomienia. Serwer powiadomień jest sztuczny, na osobnym dbus."""
 
+import json
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -12,7 +14,9 @@ from jeepney.io.blocking import open_dbus_connection
 
 from engine.core import Engine
 from engine.macros import MacroError
+from modules import _form as forms
 from modules import _popup as popup
+from test_graph import Draw
 
 NAME = "org.freedesktop.Notifications"
 
@@ -318,3 +322,96 @@ def test_a_password_question_has_no_field_in_the_notification(engine, server):
     start(engine, ask(answer="password"))
     until(lambda: server.shown)
     assert server.shown[0]["actions"] == [] and "w oknie makr" in server.shown[0]["text"]
+
+
+# --- okienko z polami ----------------------------------------------------------
+
+FAKE_FORM = """
+import json, os, sys, time
+heard = open(os.environ["HEARD"], "a")
+def note(**what):
+    heard.write(json.dumps(what) + "\\n"); heard.flush()
+note(asked=json.loads(sys.stdin.readline()), token=os.environ.get("XDG_ACTIVATION_TOKEN"))
+for said in json.loads(os.environ["SAY"]):
+    print(json.dumps(said), flush=True)
+    note(problem=sys.stdin.readline())
+if os.environ["SAY"] == "[]" and os.environ.get("STAY"):
+    note(end=sys.stdin.readline())
+"""
+
+
+@pytest.fixture
+def form(monkeypatch, tmp_path, server):
+    """Zamiast Qt skrypt, który odpowiada tym, co wpisze test."""
+    script, heard = tmp_path / "okienko.py", tmp_path / "slyszane.txt"
+    script.write_text(FAKE_FORM)
+    heard.touch()
+    monkeypatch.setattr(forms, "available", lambda: True)
+    monkeypatch.setattr(forms, "PYTHON", sys.executable)
+    monkeypatch.setattr(forms, "__file__", str(script))
+    monkeypatch.setenv("HEARD", str(heard))
+    monkeypatch.setenv("SAY", "[]")
+    return lambda: [json.loads(line) for line in heard.read_text().splitlines()]
+
+
+def click(server, n):
+    server.acts += [("ActivationToken", "us", (n, "przepustka")), ("ActionInvoked", "us", (n, "form"))]
+
+
+def test_a_password_from_the_small_window(engine, server, form, monkeypatch, tmp_path):
+    monkeypatch.setenv("SAY", '[{"result": "sekret1"}]')
+    run = start(engine, ask(answer="password", question="Hasło?"))
+    until(lambda: server.shown)
+    assert server.shown[0]["actions"] == ["form", "Odpowiedz"] and "oknie makr" not in server.shown[0]["text"]
+    click(server, 1)
+    until(lambda: engine.runs["w"]["status"] == "done")
+    first = until(form)[0]
+    assert first["token"] == "przepustka" and first["asked"]["fields"] == [{"id": "result", "question": "Hasło?", "answer": "password"}]
+    assert first["asked"]["title"].startswith("Makra (Rigid Pipeline)")      # makro nigdy nie wybierze go jako swojego okna
+    assert on_disk(tmp_path, "sekret1") == [] and "sekret1" not in str(run)
+
+
+def test_several_questions_in_the_small_window(engine, server, form, monkeypatch, tmp_path):
+    good = {"result": str(tmp_path), "result.haslo": "sekret1", "result.ile": "3"}
+    monkeypatch.setenv("SAY", json.dumps([{**good, "result": "/brak"}, {**good, "result.ile": "dużo"}, good]))
+    g = Draw(engine)
+    g.add("ask", "ask", question="Gdzie?", answer="path",
+          rows=[{"name": "haslo", "value": "Hasło?", "answer": "password"}, {"name": "ile", "value": "Ile?", "answer": "number"}])
+    g.link("start.start -> ask.enter")
+    engine.op_run("user", "g")
+    until(lambda: server.shown)
+    click(server, 1)
+    until(lambda: engine.runs["g"]["status"] == "done")
+    until(lambda: len(form()) == 4)
+    assert [f["answer"] for f in form()[0]["asked"]["fields"]] == ["path", "password", "number"]
+    assert "Nie ma takiego pliku" in form()[1]["problem"] and "liczba" in json.loads(form()[2]["problem"])["problem"] and form()[3]["problem"] == ""
+    assert '"result.ile": 3' in json.dumps(engine.runs["g"]["outs"])
+    assert "sekret1" not in str(engine.runs["g"])
+
+
+def test_the_small_window_closed_without_an_answer(engine, server, form):
+    start(engine, ask(answer="path"))
+    until(lambda: server.shown)
+    click(server, 1)
+    until(lambda: len(server.shown) == 2)           # powiadomienie wraca
+    assert engine.runs["w"]["status"] == "waiting"
+
+
+@pytest.mark.parametrize("how", ["answer", "stop"])
+def test_the_small_window_closes_when_the_question_is_over(engine, server, form, monkeypatch, tmp_path, how):
+    monkeypatch.setenv("STAY", "1")
+    start(engine, ask(answer="path"))
+    until(lambda: server.shown)
+    click(server, 1)
+    until(form)
+    engine.op_resume("user", "w", answer=str(tmp_path)) if how == "answer" else engine.op_reset("user", "w")
+    assert until(lambda: form()[1:]) == [{"end": ""}]
+    time.sleep(0.3)
+    assert len(server.shown) == 1
+
+
+def test_without_qt_the_notification_points_to_the_macro_window(engine, server, monkeypatch):
+    monkeypatch.setattr(forms, "available", lambda: False)
+    start(engine, ask(answer="password"))
+    until(lambda: server.shown)
+    assert server.shown[0]["actions"] == [] and "oknie makr" in server.shown[0]["text"]

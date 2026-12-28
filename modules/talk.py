@@ -2,7 +2,7 @@
 modules/talk.py — rozmowa makra z człowiekiem: powiadomienie, komunikat i pytanie.
 
 Komunikat i pytanie nie mają funkcji: zatrzymują makro, więc wykonuje je silnik
-(engine/core.py). Odpowiedzieć można w oknie makr albo wprost w powiadomieniu.
+(engine/core.py). Odpowiedzieć można w oknie makr albo w powiadomieniu, a przy kilku polach w okienku z _form.py.
 """
 
 from dataclasses import replace
@@ -47,7 +47,7 @@ MODULE.add("ask", "Zapytaj", "Pauses the macro with a question. who=user: the pe
            who=choice("Kto odpowiada", {"user": "Ja", "model": "Model"}, "user"), remember=replace(text("Zapamiętaj w zmiennej i nie pytaj, gdy już ją ma", ""), graph_only=True), popup=flag(POPUP, True), allows=flag(ALLOWS),
            help="Zatrzymuje makro i zadaje pytanie. Odpowiedzią może być tekst, liczba, tak albo nie, jedna pozycja z Twojej listy, "
                 "ścieżka wybrana z dysku albo hasło. "
-                "Odpowiadasz w oknie makr albo wprost w powiadomieniu.\n\n"
+                "Odpowiadasz w oknie makr albo w powiadomieniu. Przy haśle, ścieżce i kilku pytaniach przycisk „Odpowiedz” w powiadomieniu otwiera małe okienko z polami.\n\n"
                 "Użyj go, gdy decyzja albo wartość zależy od Ciebie i zmienia się przy każdym uruchomieniu. W grafie „tak albo nie” ma wyjścia „tak” i „nie”, "
                 "a lista ma osobne wyjście dla każdej pozycji. Możesz dodać kilka pytań naraz, każde ma własną kropkę z odpowiedzią. Do „Zapytaj” wolno też wrócić linią, np. z „błąd”: wtedy pyta od nowa, nawet gdy zna poprzednią odpowiedź. Hasło widać tylko jako kropki, nie zapisuje się na dysku i przyjmą je tylko klocki „Wklej tekst” "
                 "i „Komenda bash”. W grafie wystarczy linia z „wynik” do zmiennej „do wyłączenia silnika” w Pamięci: gdy zmienna ma już wartość, makro nie pyta. Gdy zaznaczysz zgodę na mysz, makro nie zapyta o nią drugi raz.\n\n"

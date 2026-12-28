@@ -2,7 +2,9 @@
 modules/_popup.py — powiadomienia na pulpicie (org.freedesktop.Notifications).
 
 show() pokazuje zwykłe powiadomienie. Question to pytanie z przyciskami albo
-z polem na odpowiedź (KDE: „inline-reply”). Pytanie czeka w osobnym wątku i samo
+z polem na odpowiedź (KDE: „inline-reply”). Gdy jedno pole nie wystarcza (kilka
+pytań, ścieżka, hasło), przycisk „Odpowiedz” otwiera okienko z _form.py.
+Pytanie czeka w osobnym wątku i samo
 znika, gdy ktoś odpowie w oknie makr. Zamknięcie powiadomienia nic nie zmienia:
 makro dalej czeka.
 """
@@ -20,7 +22,7 @@ _BUS = "org.freedesktop.Notifications"
 _SERVER = DBusAddress("/org/freedesktop/Notifications", _BUS, _BUS)
 APP = "Makra"
 NORMAL, URGENT = 1, 2
-REPLY = "inline-reply"
+REPLY, FORM = "inline-reply", "form"
 
 
 def _call(bus: DBusConnection, method: str, signature: str | None = None, body: tuple = ()):
@@ -42,8 +44,10 @@ class Question:
     """reply dostaje odpowiedź i zwraca błąd do pokazania albo None; still mówi, czy pytanie jest jeszcze aktualne."""
 
     def __init__(self, title: str, text: str, buttons: list[str], reply: Callable[[str], str | None], still: Callable[[], bool],
-                 typed: bool = True):
+                 form: Callable[[str], None] | None = None, typed: bool = True):
+        self.form = form            # otwiera okienko z polami i wraca, gdy się zamknie; dostaje przepustkę do klawiatury od KDE
         self.typed = typed          # False: bez pola na odpowiedź, np. przy haśle
+        self.token = ""
         self.title, self.text, self.buttons, self.reply, self.still = title, text, buttons, reply, still
 
     def start(self) -> None:
@@ -61,7 +65,9 @@ class Question:
             rule = MatchRule(type="signal", interface=_BUS, path="/org/freedesktop/Notifications")
             unwrap_msg(bus.send_and_get_reply(message_bus.AddMatch(rule), timeout=5))
             actions = [v for i, label in enumerate(self.buttons) for v in (f"b{i}", label)] if "actions" in can else []
-            if not self.buttons and self.typed and REPLY in can:
+            if self.form and "actions" in can:
+                actions = [FORM, "Odpowiedz"]
+            elif not self.buttons and self.typed and REPLY in can:
                 actions = [REPLY, "Odpowiedz"]
             problem = ""
             with bus.filter(rule, queue=deque()) as signals:
@@ -71,6 +77,9 @@ class Question:
                     said = self._wait(bus, signals, uid)
                     if said is None:
                         return
+                    if said == FORM and self.form:
+                        self.form(self.token)
+                        continue            # zamknięte bez odpowiedzi: powiadomienie wraca
                     if not (problem := self.reply(said) or ""):
                         return
 
@@ -89,6 +98,10 @@ class Question:
                 continue
             if name == "NotificationReplied":
                 return signal.body[1]
+            if name == "ActivationToken":
+                self.token = signal.body[1]
+            if name == "ActionInvoked" and signal.body[1] == FORM:
+                return FORM
             if name == "ActionInvoked" and signal.body[1].startswith("b") and signal.body[1][1:].isdigit():
                 return self.buttons[int(signal.body[1][1:])]
             if name == "NotificationClosed":
