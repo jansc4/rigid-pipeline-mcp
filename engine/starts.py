@@ -437,7 +437,8 @@ class Starts:
             return None
         if not self.keys.works:
             return "keyboard shortcuts need KDE; its global shortcuts don't answer"
-        return "this shortcut is taken by another program or macro" if name in self.keys.taken else None
+        owner = self.keys.owners.get(name)
+        return "this shortcut is taken" + (f": {owner}" if owner else "") if name in self.keys.taken else None
 
     def _pressed(self, name: str) -> None:
         threading.Thread(target=self.pressed, args=(name.removeprefix("start-"),), name="shortcut", daemon=True).start()

@@ -20,7 +20,7 @@ class Keys:
 
     def __init__(self, names, pressed, keys=None):
         self.names, self.pressed, self.keys = names, pressed, keys
-        self.works, self.taken, self.closed = True, [], False
+        self.works, self.taken, self.owners, self.closed = True, [], {}, False
         Keys.made.append(self)
 
     def on(self):
@@ -186,6 +186,9 @@ def test_shortcut_starts_the_macro_and_asks_when_it_stands(engine, tmp_path, ser
     engine.op_start("user", "k")
     engine.starts.tick()
     keys = Keys.made[-1]
+    keys.taken, keys.owners = ["start-k"], {"start-k": "KWin, Przełącz na pulpit 1"}
+    assert engine._start_view(engine.macros["k"])["problem"] == "this shortcut is taken: KWin, Przełącz na pulpit 1"
+    keys.taken = []
     assert keys.keys["start-k"][0] == 0x10000000 | 0x01000030
     keys.pressed("start-k")
     until(lambda: engine.runs.get("k", {}).get("status") == "failed")

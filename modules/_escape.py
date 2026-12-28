@@ -53,6 +53,7 @@ class GlobalKeys:
         self.names, self.pressed = names, pressed
         self.given = [f"{n}:{keys[n][0]}:{keys[n][1]}" if keys else n for n in names]
         self.taken: list[str] = []      # zajęte przez coś innego
+        self.owners: dict[str, str] = {}        # zajęty klawisz -> kto go ma
         self.process = None
         self.works = True
         self.ready = threading.Event()
@@ -72,6 +73,8 @@ class GlobalKeys:
             word, *names = line.split()
             if word == "pressed":
                 self.pressed(names[0])
+            elif word == "holds":
+                self.owners[names[0]] = " ".join(names[1:])
             elif word == "ok":
                 self.taken = names
                 self.ready.set()
@@ -112,6 +115,14 @@ def _call(bus, method: str, signature: str, body: tuple):
     return unwrap_msg(bus.send_and_get_reply(new_method_call(_ACCEL, method, signature, body), timeout=2))
 
 
+def _owner(bus, code: int) -> str:
+    try:
+        found = _call(bus, "getGlobalShortcutsByKey", "i", (code,))[0]
+        return f"{found[0][3]}, {found[0][1]}".replace("\n", " ") if found else ""
+    except Exception:       # starsze KDE nie zna tego pytania
+        return ""
+
+
 def _say(word: str) -> None:
     print(word, flush=True)
 
@@ -149,6 +160,7 @@ def main(given: list[str]) -> None:
                     got = _call(bus, "setShortcut", "asaiu", (one, keys, _PRESENT | _NO_AUTOLOADING))[0]
                     if on and codes[name] not in got:
                         busy.append(name)
+                        _say(f"holds {name} {_owner(bus, codes[name])}")
                 _say(" ".join(["ok", *busy]))
         finally:
             for name in names:
