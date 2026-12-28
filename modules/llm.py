@@ -31,6 +31,10 @@ ANSWERS = {"text": "tekst", "yes_no": "tak albo nie", "one_of": "jedna z listy",
               "earlier results into the prompt, e.g. Summarize in one sentence: {text}. For many items put it inside an "
               "each block. answer: text; yes_no gives yes or no, ready for an if block; one_of picks from options; "
               "fields returns the fields named in options.",
+              help="Zadaje lokalnemu modelowi jedno krótkie pytanie i daje jego odpowiedź.\n\n"
+                   "Wybierz rodzaj odpowiedzi: przy „tak/nie” i „jedno z listy” klocek ma osobne wyjście na każdą odpowiedź. "
+                   "Lepiej zadać kilka małych pytań niż jedno duże.\n\n"
+                   "Przykład: „Czy ten tekst jest po polsku? {tekst}” z odpowiedzią tak/nie.",
               gives=Gives("odpowiedz", "text", "yes"),
               kind="model", can_try=True,
               prompt=long_text("Pytanie"),

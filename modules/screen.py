@@ -30,6 +30,10 @@ REOPEN_WAIT = 15        # okienko otwarte na nowo bywa puste, dopóki program ni
 
 @MODULE.block("window", "Okno", "Finds a window by a part of its title or by its app's name and brings it to the front. "
               "The screen blocks after it work only inside this window. Start with it. Returns the title.",
+              help="Znajduje okno programu i wysuwa je na wierzch. Następne klocki ekranu pracują tylko w nim.\n\n"
+                   "Zacznij od niego każde makro, które klika w programie. Wybierz okno z listy, to makro pozna je także po "
+                   "zmianie karty.\n\n"
+                   "Przykład: okno Obsidian, a potem „Wklej tekst”.",
               gives=Gives("okno", "text", "Kokoro TTS - Opera", auto=False),
               kind="screen",
               name=window("Nazwa okna"), timeout=number("Ile sekund czekać na okno", 10, advanced=True))
@@ -54,7 +58,13 @@ def choose_window(ctx, name, timeout):
 
 @MODULE.block("click", "Kliknij", "Clicks an element. at: its red number in the last picture (or {\"x\", \"y\"} in that "
               "picture when it has no number), or {\"place\": [50, 50]}: a fixed place in percent of the window, for things that look different every time, such as a photo. right opens a context menu; click its item with the next click, or with "
-              "copy when the item copies something.", kind="screen",
+              "copy when the item copies something.",
+              help="Klika element, który rozpoznaje po wyglądzie, albo stałe miejsce w oknie.\n\n"
+                   "Element wskazujesz na zrzucie. Jeśli makro go nie widzi, zapyta Cię, gdzie jest, a z wyjścia „błąd” "
+                   "możesz poprowadzić własną drogę. Stałe miejsce wybierz dla rzeczy, które za każdym razem wyglądają "
+                   "inaczej, na przykład zdjęć.\n\n"
+                   "Przykład: przycisk „Zapisz” albo prawy przycisk na środku zdjęcia.",
+              kind="screen",
               at=spot("Element"), button=choice("Jak", {"left": "raz", "double": "dwa razy", "right": "prawym przyciskiem"}, "left"),
               timeout=number(WAIT, 5, advanced=True))
 def click(ctx, at, button, timeout):
@@ -66,7 +76,11 @@ def click(ctx, at, button, timeout):
 
 
 @MODULE.block("paste", "Wklej tekst", "Pastes the whole content at once and checks that all of it arrived. at: the field to "
-              "click first; without it, pastes where the cursor is. what=image: content is the path of a picture.", kind="screen",
+              "click first; without it, pastes where the cursor is. what=image: content is the path of a picture.",
+              help="Wkleja cały tekst albo obraz naraz i sprawdza, czy wszystko dotarło.\n\n"
+                   "Wskaż pole, w które ma najpierw kliknąć. Bez wskazania wkleja tam, gdzie jest kursor.\n\n"
+                   "Przykład: treść {rozdzial} do pola programu, który czyta na głos.",
+              kind="screen",
               content=long_text("Treść"), at=spot("Pole, w które wkleić", optional=True),
               what=choice("Co to jest", {"text": "tekst", "image": "obraz z pliku"}, "text"),
               replace=flag("Zastąp to, co jest w polu", False),
@@ -124,6 +138,10 @@ def _check_pasted(ctx, body: str) -> None:
 @MODULE.block("copy", "Kopiuj z okna", "Copies and returns the text, or the path of a PNG when an image was copied. at: what to "
               "click to copy, such as a Copy button or a context menu item; without it, presses ctrl+c on the selection. "
               "Waits until the clipboard has the new content.",
+              help="Kopiuje z okna i daje skopiowany tekst albo ścieżkę obrazu.\n\n"
+                   "Wskaż przycisk „Kopiuj” lub pozycję menu. Bez wskazania naciska ctrl+c na zaznaczeniu. Czeka, aż w "
+                   "schowku pojawi się coś nowego.\n\n"
+                   "Przykład: kliknij „Kopiuj” w dodatku przeglądarki i zapisz tekst do pliku.",
               gives=Gives("schowek", "text", "Rozdział 1. …"),
               kind="screen",
               at=spot("Co kliknąć (puste = Ctrl+C na zaznaczeniu)", optional=True),
@@ -166,7 +184,11 @@ def copy(ctx, at, image_file, keys, wait, timeout):
     return out
 
 
-@MODULE.block("key", "Klawisz", "Presses a key or a shortcut, such as enter, ctrl+a or alt+f4.", kind="screen",
+@MODULE.block("key", "Klawisz", "Presses a key or a shortcut, such as enter, ctrl+a or alt+f4.",
+              help="Naciska klawisz albo skrót, jeden lub kilka razy.\n\n"
+                   "Skróty często są pewniejsze niż klikanie, bo nie zależą od wyglądu okna.\n\n"
+                   "Przykład: ctrl+pagedown przechodzi do następnej karty.",
+              kind="screen",
               keys=text("Klawisz albo skrót, np. ctrl+a"), times=number("Ile razy", 1))
 def key(ctx, keys, times):
     parse_chord(keys)
@@ -180,6 +202,10 @@ def key(ctx, keys, times):
 
 
 @MODULE.block("scroll", "Przewiń", "Scrolls down or up. at: the element to scroll over; without it, the middle of the window.",
+              help="Przewija okno w dół albo w górę.\n\n"
+                   "Gdy w oknie jest kilka przewijanych części, wskaż element w tej właściwej. „Rozpoznaj” potrafi przewijać "
+                   "samo, gdy czegoś szuka.\n\n"
+                   "Przykład: w dół o 5, żeby odsłonić podpis pod zdjęciem.",
               kind="screen", direction=choice("Kierunek", {"down": "w dół", "up": "w górę"}, "down"),
               amount=number("Ile obrotów kółka", 5), at=spot("Nad czym (puste = środek okna)", optional=True),
               timeout=number(WAIT, 5, advanced=True))
@@ -199,7 +225,11 @@ def scroll(ctx, direction, amount, at, timeout):
 
 
 @MODULE.block("drag", "Przeciągnij", "Drags from one element to another with the left button, e.g. to select text or move "
-              "something. start and end work like at in click.", kind="screen",
+              "something. start and end work like at in click.",
+              help="Przeciąga lewym przyciskiem od jednego elementu do drugiego.\n\n"
+                   "Nadaje się do zaznaczania tekstu, przesuwania suwaków i przenoszenia rzeczy.\n\n"
+                   "Przykład: przeciągnij plik z listy do pola wysyłania.",
+              kind="screen",
               start=spot("Skąd"), end=spot("Dokąd"), timeout=number(WAIT, 5, advanced=True))
 def drag(ctx, start, end, timeout):
     first = _find(ctx, "start", start, timeout)
@@ -211,7 +241,12 @@ def drag(ctx, start, end, timeout):
 
 @MODULE.block("wait_for", "Czekaj na element", "Waits for something on the screen, without using a model. until: appears; "
               "gone; enabled (a greyed-out button, pointed at while it is grey, becomes active); still (nothing in the "
-              "window moves any more, at is not needed).", kind="wait",
+              "window moves any more, at is not needed).",
+              help="Czeka, aż element na ekranie się pojawi, zniknie albo uaktywni, lub aż obraz przestanie się zmieniać.\n\n"
+                   "Nie używa modelu, więc sprawdza często i prawie nic nie kosztuje. Gdy czas minie, klocek kończy się "
+                   "błędem.\n\n"
+                   "Przykład: czekaj, aż przycisk „Generuj” znowu będzie aktywny.",
+              kind="wait",
               until=choice("Aż", {"appears": "element się pojawi", "gone": "element zniknie", "enabled": "wyszarzony element się uaktywni",
                                   "still": "obraz się uspokoi"}, "appears"),
               at=spot("Element", optional=True, when={"until": ["appears", "gone", "enabled"]}),
@@ -256,6 +291,10 @@ def wait_for(ctx, until, at, timeout):
               "the macro gets here, so it works for any author; marked: always the text you framed. beside: an element that looks "
               "the same on every page, such as a button near the name; the place is then found by it. Before a loop the "
               "pattern stays the same, inside it is new every round.",
+              help="Zapamiętuje, jak wygląda miejsce w oknie, żeby „Rozpoznaj” mogło je potem porównać.\n\n"
+                   "Zaznacz ramką ciasno sam napis. Jeśli po przewinięciu lub zmianie strony napis się przesuwa, wskaż też "
+                   "„Stały element obok”.\n\n"
+                   "Przykład: nazwisko autora pierwszego zdjęcia, z ikoną profilu jako stałym elementem.",
               gives=Gives("wzorzec", "pattern", "wygląd nazwy autora"), kind="screen",
               at=patch("Co zapamiętać"),
               source=choice("Skąd", {"now": "z ekranu, w trakcie makra", "marked": "z ramki, zawsze to samo"}, "now"),
@@ -309,6 +348,10 @@ def make_pattern(ctx, at, source, beside, timeout):
               "no, or not_visible when the pattern has beside and that element is not on the screen. Without beside it looks in "
               "the whole window and can't tell another author from a name that is not visible. Never stops the macro: use "
               "if with it, e.g. not_equals yes and break inside.",
+              help="Porównuje okno z wzorcem i wychodzi przez „to samo”, „inne” albo „nie widać”.\n\n"
+                   "Zgodność mówi, jak bardzo musi pasować: gdy łapie za dużo, podnieś ją. Bez stałego elementu przy wzorcu "
+                   "szuka w całym oknie, więc podobny napis gdzie indziej może go zmylić. „Wypróbuj na oknie” pokaże procent.\n\n"
+                   "Przykład: wyjście „inne” poprowadź do „przerwij”, a pętla skończy się na innym autorze.",
               exits={"yes": "to samo", "no": "inne", "not_visible": "nie widać"}, gives=Gives("rozpoznane", "text", "yes"), kind="screen",
               pattern=pattern("Wzorzec, np. {wzorzec}"),
               scroll=number("Ile razy najwyżej przewinąć w dół, gdy nie widać (potem wraca)", 0),
@@ -353,6 +396,10 @@ def recognize(ctx, pattern, scroll, timeout, similarity):
 
 @MODULE.block("ask_image", "Zapytaj o obraz", "The local model looks at the window and answers a question about it. Good for "
               "checking a result inside a macro. answer works like in local_model.",
+              help="Lokalny model patrzy na okno i odpowiada na pytanie o to, co widać.\n\n"
+                   "Wolniejsze niż porównanie obrazów, ale rozumie treść. Przy odpowiedzi tak/nie klocek ma dwa wyjścia. "
+                   "Potrzebuje modelu, który przyjmuje obrazy.\n\n"
+                   "Przykład: „Czy na zdjęciu jest pies?”.",
               gives=Gives("odpowiedz", "text", "yes"),
               kind="model",
               prompt=long_text("Pytanie"), answer=choice("Rodzaj odpowiedzi", ANSWERS, "yes_no"),
