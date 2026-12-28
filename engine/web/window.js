@@ -247,6 +247,41 @@ function createMacroWindow(React, api) {
     [/^this page shows the macro window.*/s, () => 'Na tej stronie jest okno makr, a makro nie może w nim pracować. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
     [/^the macro waits for an answer.*/s, () => 'Makro czeka na odpowiedź.'],
   ];
+  // komunikaty grafu, patrz engine/graph.py
+  ERRORS.unshift(
+    [/^an order line and a data line.*/, () => 'Gruba linia kolejności i cienka linia danych nie łączą się ze sobą.'],
+    [/^a block can't be joined with itself/, () => 'Klocek nie może łączyć się sam ze sobą.'],
+    [/^an order line can't cross.*/, () => 'Linia kolejności nie przechodzi przez brzeg ramki. Użyj kropek na jej krawędzi.'],
+    [/^this would run in circles.*/, () => 'To zrobiłoby pętlę bez końca. Do powtarzania służy ramka „Powtórz” albo „Dla każdego”.'],
+    [/^a value leaves a loop.*/, () => 'Wartość z wnętrza pętli wychodzi na zewnątrz przez Pamięć, bo w każdym obrocie jest inna.'],
+    [/^these calculations would need.*/, () => 'Te obliczenia czekałyby na siebie nawzajem.'],
+    [/^a calculation has no moment.*/, () => 'Obliczenie nie ma własnej chwili w makrze, więc zapisz je klockiem „Zmień pamięć”.'],
+    [/^(\S+) doesn't fit (\S+)$/, () => 'Te kropki mają różne rodzaje danych i nie pasują do siebie.'],
+    [/^parallel ways can't meet.*/, () => 'Drogi klocka „Naraz” nie mogą się spotkać. Poprowadź linię z „wszystkie gotowe”, tam makro czeka na wszystkie.'],
+    [/^one of the parallel ways can't end the round.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć obrotu. Poprowadź linię z „wszystkie gotowe”.'],
+    [/^one of the parallel ways can't end the macro.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć makra. Wstaw „Wynik” za „wszystkie gotowe”.'],
+    [/^a graph needs exactly one input.*/, () => 'Graf musi mieć dokładnie jeden klocek „Wejście”.'],
+    [/^\{(.+?)\} is not in memory and has no line/, (a) => `{${a}} nie ma w Pamięci ani wśród parametrów i nie prowadzi do niego linia.`],
+    [/^(\w+(?:, \w+)*) is empty$/, () => 'Wymagane pole jest puste. Wpisz wartość albo podłącz linię.'],
+    [/^(\w+) in memory is still empty/, (a) => `Zmienna ${a} w Pamięci jest jeszcze pusta.`],
+    [/^step (\d+) \((\w+)\) has not given its result yet/, (a) => `Klocek ${a} jeszcze nie pracował, więc nie ma jego wyniku.`],
+    [/^there is no '(.+?)' in memory.*/, (a) => `W Pamięci nie ma zmiennej „${a}”.`],
+    [/^(.+?) must be one of (.*); got (.*)/s, (a, b) => `${a}: wybierz jedno z: ${b}.`],
+    [/^every row needs its own name/, () => 'Każdy wiersz musi mieć własną nazwę.'],
+    [/^this (?:question has no buttons|block has no ways yet)/, () => 'Dodaj temu klockowi co najmniej jeden wiersz.'],
+    [/^answer with one of: (.*)/, (a) => `Odpowiedz jednym z: ${a}.`],
+    [/^the selected blocks start in more than one place.*/, () => 'Zaznaczone klocki zaczynają się w kilku miejscach. Zaznacz klocki, które idą jeden po drugim.'],
+    [/^the selected blocks must be in the same loop.*/, () => 'Zaznacz klocki z tej samej ramki albo same klocki spoza ramek.'],
+    [/^select (?:the blocks to fold first|at least one block).*/, () => 'Zaznacz klocki, które coś robią. „Wejście”, „Wynik” i „Pamięć” zostają na zewnątrz.'],
+    [/^a macro can't be a block inside itself|^macro '.*' would run itself/, () => 'Makro nie może być klockiem w samym sobie.'],
+    [/^this macro is a block in (.*); remove it there first/, (a) => `To makro jest klockiem w: ${a.replace(/'/g, '')}. Najpierw usuń je tam.`],
+    [/^the run of '(.*)' stands in step (\d+).*/s, (a, b) => `Makro „${a}” stoi w kroku ${b} tego makra. Najpierw wybierz w nim „Od początku”.`],
+    [/^the input block stays outside.*/, () => 'Klocek „Wejście” zostaje poza ramkami.'],
+    [/^this block has no dot that fits.*/, () => 'Ten klocek nie ma kropki, która pasuje do tej linii.'],
+    [/^in a graph run the macro again.*/, () => 'W grafie uruchom makro jeszcze raz od początku.'],
+    [/^(.+) can depend only on another parameter.*/, (a) => `${a} może zależeć tylko od parametru z listą do wyboru.`],
+    [/^nothing to undo/, () => 'Nie ma czego cofnąć.'],
+  );
   const polish = (text) => {
     for (const [pattern, say] of ERRORS) { const m = pattern.exec(text); if (m) return say(...m.slice(1)); }
     return text;
@@ -548,7 +583,7 @@ function createMacroWindow(React, api) {
       if (!missing) onAdd({ block: block.name, args, save_as: saveAs.trim() }).then((ok) => ok && onClose());
     };
     return h('form', { className: 'rpw-box', onSubmit: submit, onFocus: last.onFocus },
-      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, atPlace(block.name, args) ? AT_PLACE : block.title)), h(Io, { block, name: saveAs }),
+      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, atPlace(block.name, args) ? AT_PLACE : block.title)), h(Help, { block }), h(Io, { block, name: saveAs }),
       h('div', { className: 'rpw-fields' }, block.fields.filter((f) => !f.advanced && visible(f, args, block.fields)).map((f, i) => h(Field, { key: f.name, name: f.name }, ((() => {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
@@ -735,6 +770,13 @@ function createMacroWindow(React, api) {
       shot && h(Look, { shot, busy, mark, label: 'Podgląd okna: kliknij, żeby wykonać', onPoint: point }));
   }
 
+  /* Pomoc z configu klocka: pierwszy akapit od razu, reszta po rozwinięciu. */
+  function Help({ block, open }) {
+    if (!block || !block.help) return null;
+    const [first, ...rest] = block.help.split('\n\n');
+    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, h('p', null, first),
+      rest.length > 0 && h('details', { open: !!open }, h('summary', null, 'Więcej o tym klocku'), rest.map((t, i) => h('p', { key: i, style: { marginTop: 6 } }, t))));
+  }
   function StepImage({ macro, step, stamp }) {
     const [url, setUrl] = useState(null);
     useEffect(() => {
@@ -840,7 +882,7 @@ function createMacroWindow(React, api) {
         h(Btn, { onClick: () => ctx.edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),
       wrong.length > 0 && !open && h('div', { className: 'rpw-row rpw-mark', style: { color: 'var(--amber)' } }, polish(wrong[0].text)),
       open && h('div', { className: 'rpw-edit', onFocus: last.onFocus },
-        wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))), block && h(Io, { block, name: step.save_as }),
+        h(Help, { block }), wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))), block && h(Io, { block, name: step.save_as }),
         state.error && h('p', { className: 'rpw-alert' }, polish(state.error)),
         locked ? h('p', { className: 'rpw-soft' }, 'Ten krok właśnie działa, więc jest zablokowany dla Ciebie i dla modelu. Pozostałe możesz zmieniać.')
           : h(React.Fragment, null,
@@ -890,14 +932,17 @@ function createMacroWindow(React, api) {
     for (const s of steps) for (const b of ['steps', 'else']) { const found = s[b] && siblingsBefore(s[b], id); if (found) return found; }
     return null;
   };
-  function RunBar({ macro, edit, blocks, numbers }) {
+  function RunBar({ macro, edit: change, blocks, numbers }) {
     const run = macro.run;
+    // gdy makro stoi w środku klocka „Makro”, poprawka kroku dotyczy tamtego makra
+    const inner = run && run.inside && run.inside[run.inside.length - 1];
+    const edit = (op, args) => change(op, inner && op === 'change' ? { ...args, macro: inner.macro } : args);
     const status = !run || (run.status === 'done' && !Object.keys(run.steps).length) ? 'idle' : run.status;      // kroki robione osobno to jeszcze nie uruchomienie
     const [answer, setAnswer] = useState('');
     const question = run && run.ask;
     const [start, setStart] = useState('');
     useEffect(() => { setAnswer(''); setStart(''); }, [question && question.step, status]);
-    const earlier = (run && run.at && siblingsBefore(macro.steps, run.at)) || [];
+    const earlier = (run && run.at && !macro.wires && siblingsBefore(macro.steps, run.at)) || [];
     const from = start ? { start } : {};
     const nameOfStep = (s) => { const b = blocks.find((x) => x.name === s.block); return `${numbers[s.id]}. ${s.title || (b ? b.title : s.block)}`; };
     const reply = (text) => edit('resume', { answer: text });
@@ -956,7 +1001,7 @@ function createMacroWindow(React, api) {
       h(Btn, { onClick: clear }, 'Odznacz')));
   }
 
-  function Editor({ data, edit, back, remove }) {
+  function Editor({ data, edit, back, backTo, remove, toGraph }) {
     const macro = data.macro;
     const run = macro.run;
     const [tab, setTab] = useState('blocks');
@@ -993,7 +1038,7 @@ function createMacroWindow(React, api) {
     const ctx = { macro: macro.id, record: canRecord && setRecording, live: goLive, names: macro.names, problems: macro.problems, best: data.best, blocks: data.blocks, byName, numbers, parents, hintsIn, states: run ? run.steps : {}, frames: run ? run.frames : {}, open, setOpen, edit, drag, picked, pick,
       drop: (place) => { const step = drag.current; drag.current = null; if (step && !step.includes(place.before || place.after || place.inside)) edit('move', { step, ...place }); } };
     return h('div', { className: 'rpw-pane rpw-main' },
-      back && h(Btn, { onClick: back, style: { alignSelf: 'flex-start' } }, h(Icon, { d: 'M10 3L5 8l5 5' }), 'Biblioteka'),
+      back && h(Btn, { onClick: back, style: { alignSelf: 'flex-start' } }, h(Icon, { d: 'M10 3L5 8l5 5' }), backTo || 'Biblioteka'),
       h('div', null,
         h(Draft, { className: 'rpw-plain rpw-name', 'aria-label': 'Nazwa makra', value: macro.name, onSave: (v) => edit('edit', { name: v }) }),
         h(Draft, { className: 'rpw-plain rpw-soft', 'aria-label': 'Opis makra', multiline: true, value: macro.desc, onSave: (v) => edit('edit', { desc: v }),
@@ -1004,6 +1049,7 @@ function createMacroWindow(React, api) {
         h('button', { type: 'button', 'aria-pressed': tab === 'blocks', onClick: () => setTab('blocks') }, 'Klocki'),
         h('button', { type: 'button', 'aria-pressed': tab === 'model', onClick: () => setTab('model') }, 'Co widzi model')),
       byName.window && !recording && !macro.live && h(Btn, { disabled: !!run && run.status === 'running', onClick: () => setRecording({}) }, 'Nagrywaj na podglądzie'),
+      macro.steps.length > 0 && h(Btn, { onClick: toGraph, title: 'Zrobi kopię w edytorze z klockami i liniami. To makro zostanie bez zmian.' }, 'Otwórz jako graf'),
       marks > 1 && h(Btn, { onClick: () => edit('accept', {}) }, 'Zostaw wszystkie zmiany modelu')),
       macro.live ? h(LiveRecorder, { live: macro.live, where: whereIs(macro.live.place), onStop: () => { setRecording(null); edit('live', { on: false }); } })
         : recording && h(Recorder, { macro: macro.id, place: recording, whereIs, onClose: () => setRecording(null), onLive: goLive }),
@@ -1016,17 +1062,21 @@ function createMacroWindow(React, api) {
         : h(Btn, { danger: true, onClick: () => setSure(true) }, 'Usuń makro')));
   }
 
-  function Library({ data, cur, pick, create }) {
+  function Library({ data, cur, pick, create, createGraph }) {
     return h('div', { className: 'rpw-pane' },
-      h('div', { className: 'rpw-row' }, h('h2', { className: 'rpw-grow' }, 'Makra'), h(Btn, { onClick: create }, 'Nowe makro')),
+      h('div', { className: 'rpw-row' }, h('h2', { className: 'rpw-grow' }, 'Makra'), h(Btn, { onClick: create }, 'Nowe makro'), h(Btn, { onClick: createGraph }, 'Nowy graf')),
       data.macros.length === 0 && h('p', { className: 'rpw-soft' }, 'Nie ma jeszcze żadnego makra. Utwórz je tutaj albo poproś o to model.'),
       data.macros.map((m) => h('button', { key: m.id, type: 'button', className: 'rpw-item', 'aria-current': m.id === cur, onClick: () => pick(m.id) },
         h('strong', null, m.name), m.desc && h('span', { className: 'rpw-soft' }, m.desc),
-        h('span', { className: 'rpw-soft' }, `Kroki: ${m.count}` + ({ running: ', działa', failed: ', stoi na błędzie', waiting: ', czeka na odpowiedź', stopped: ', wstrzymane' }[m.status] || '')))));
+        h('span', { className: 'rpw-soft' }, (m.graph ? `Graf, klocki: ${m.count}` : `Kroki: ${m.count}`) + ({ running: ', działa', failed: ', stoi na błędzie', waiting: ', czeka na odpowiedź', stopped: ', wstrzymane' }[m.status] || '')))));
   }
+
+  const tone = (block) => TONES[block && block.kind] || TONES.action;
+  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
 
   return function MacroWindow() {
     const [cur, setCur] = useState(null);
+    const [trail, setTrail] = useState([]);         // z których makr weszło się tu przez klocek „Makro”
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
     const [offline, setOffline] = useState('');
@@ -1079,20 +1129,22 @@ function createMacroWindow(React, api) {
       document.addEventListener('keydown', stop);
       return () => document.removeEventListener('keydown', stop);
     }, [working, edit]);
-    const create = () => {
-      const used = data.macros.map((m) => m.name.toLowerCase()); let name = 'Nowe makro';
-      for (let n = 2; used.includes(name.toLowerCase()); n++) name = `Nowe makro ${n}`;
-      send('create', { name }).then((r) => r && setCur(r.id));
-    };
+    const freeName = (base) => { const used = data.macros.map((m) => m.name.toLowerCase()); let name = base; for (let n = 2; used.includes(name.toLowerCase()); n++) name = `${base} ${n}`; return name; };
+    const create = () => send('create', { name: freeName('Nowe makro') }).then((r) => r && setCur(r.id));
 
     const chosen = data && data.macro && data.macro.id === cur;
-    const library = data && h(Library, { data, cur, pick: (id) => { setError(''); setCur(id); }, create });
-    const editor = chosen && h(Editor, { key: cur, data, edit, back: wide ? null : () => { setError(''); setCur(null); }, remove: () => edit('delete', {}).then((ok) => ok && setCur(null)) });
-    return h('div', { className: 'rpw', ref: root }, h('style', null, CSS),
+    const library = data && h(Library, { data, cur, pick: (id) => { setError(''); setTrail([]); setCur(id); }, create, createGraph: () => send('graph', { name: freeName('Nowy graf') }).then((r) => r && setCur(r.id)) });
+    const isGraph = chosen && !!data.macro.wires;
+    const last = trail.length ? data && data.macros.find((m) => m.id === trail[trail.length - 1]) : null;
+    const back = () => { setError(''); setTrail(trail.slice(0, -1)); setCur(last ? last.id : null); };
+    const remove = () => edit('delete', {}).then((ok) => ok && back());
+    const editor = chosen && (isGraph ? h(GraphEditor, { key: cur, data, edit, send, wide, back, backTo: last && `Wróć: ${last.name}`, remove, open: (id) => { setError(''); setTrail([...trail, cur]); setCur(id); } })
+      : h(Editor, { key: cur, data, edit, back: wide && !last ? null : back, backTo: last && `Wróć: ${last.name}`, remove, toGraph: () => send('graph', { macro: cur }).then((r) => { if (r) { setTrail([]); setCur(r.id); } }) }));
+    return h('div', { className: 'rpw' + (isGraph ? ' rpw-full' : ''), ref: root }, h('style', null, CSS),
       offline && h('p', { className: 'rpw-alert', role: 'alert', style: { margin: 16 } }, offline),
       error && h('div', { className: 'rpw-alert rpw-row', role: 'alert', style: { margin: 16, position: 'sticky', top: 8, zIndex: 3 } }, h('span', { className: 'rpw-grow' }, error), h(Btn, { onClick: () => setError('') }, 'Zamknij')),
       !data ? !offline && h('p', { className: 'rpw-pane rpw-soft' }, 'Łączę z silnikiem…')
-        : wide ? h('div', { className: 'rpw-cols' }, h('div', { className: 'rpw-side' }, library),
+        : wide && !isGraph ? h('div', { className: 'rpw-cols' }, h('div', { className: 'rpw-side' }, library),
           editor || h('div', { className: 'rpw-pane rpw-main rpw-soft' }, cur ? 'Otwieram…' : 'Wybierz makro z listy albo utwórz nowe.'))
           : editor || (cur ? h('p', { className: 'rpw-pane rpw-soft' }, 'Otwieram…') : library));
   };

@@ -1,8 +1,659 @@
-// Plik składany przez build.py z engine/web/window.js. Nie zmieniaj go ręcznie.
+// Plik składany przez build.py z engine/web/graph.js i window.js. Nie zmieniaj go ręcznie.
 window.__ModuleLoader__.load({
   id: 'dsh-rigid-macros',
   factory(require) {
     const React = require('react');
+/*
+ * engine/web/graph.js — graficzny edytor makra: klocki, kropki, linie i ramki pętli.
+ *
+ * Kropki, typy i zasady łączenia liczy silnik (engine/ports.py, engine/graph.py), a ten plik
+ * tylko je rysuje. Nowy klocek nie wymaga tu żadnej zmiany. Pola, nagrywanie i pasek
+ * uruchamiania są wspólne ze zwykłym oknem i przychodzą w `kit` z window.js.
+ */
+function createGraphEditor(React, api, kit) {
+  const h = React.createElement;
+  const { useState, useEffect, useLayoutEffect, useRef, memo } = React;
+  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
+
+  const CSS = `
+.rpw-full { display: flex; flex-direction: column; overflow: hidden; }
+.rpg { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; --order: var(--ink);
+  --t-text: light-dark(#1b7f3b, #62cf85); --t-number: light-dark(#2f5fe0, #7fa2ff); --t-yes_no: light-dark(#a85f00, #f0b04a); --t-file: light-dark(#00798a, #4fd0df);
+  --t-image: light-dark(#b0287f, #ff8fd0); --t-pattern: light-dark(#6a48c8, #b49cff); --t-element: light-dark(#8a4b00, #e3b98a); --t-record: light-dark(#b23a16, #ff9b73); --t-any: light-dark(#6d7380, #a6acb8); }
+.rpg.has-palette { grid-template-columns: 220px minmax(0, 1fr) 330px; }
+.rpg-side { overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); min-width: 0; }
+.rpg-side > * { flex: none; }
+.rpg-side.is-right { border-left: 1px solid var(--line); }
+.rpg-side.is-left { border-right: 1px solid var(--line); gap: 4px; }
+.rpg-side .rpw-bar { padding: 0; position: static; }
+.rpg-side h2 { font-size: 16px; }
+.rpg-side h3 { font-size: 14px; font-weight: 600; margin: 0; }
+.rpg-sep { border-top: 1px solid var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.rpg-pick { display: flex; align-items: center; }
+.rpg-pick > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; border: 0; background: none; padding: 4px 6px; border-radius: 8px; min-height: 36px; }
+.rpg-pick > button:first-child:hover { background: var(--hover); }
+.rpg .rpg-q { flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--soft); font-weight: 600; }
+.rpg .rpg-q:hover { background: var(--hover); color: var(--ink); }
+.rpg-stage { position: relative; overflow: clip; touch-action: none; cursor: grab; outline: none; min-width: 0; min-height: 0;
+  background: radial-gradient(color-mix(in srgb, var(--ink) 16%, transparent) 1.1px, transparent 1.2px) 0 0 / 22px 22px color-mix(in srgb, var(--ink) 4%, var(--bg)); }
+.rpg-stage.is-pan { cursor: grabbing; }
+.rpg-world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+.rpg-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.rpg-wires path { fill: none; }
+.rpg-wires .hit { stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: pointer; }
+.rpg-wires .w { stroke: var(--c); stroke-width: 2; opacity: .85; }
+.rpg-wires .o .w { stroke: var(--order); stroke-width: 3; opacity: .7; }
+.rpg-wires .bad .w { stroke: var(--red); }
+.rpg-wires .was .w { stroke: var(--green); opacity: 1; }
+.rpg-wires .hot .w { stroke: var(--blue); opacity: 1; stroke-width: 4.5; stroke-dasharray: 10 8; animation: rpg-run .5s linear infinite; }
+.rpg-wires g:hover .w, .rpg-wires .sel .w { stroke-width: 4.5; opacity: 1; }
+.rpg-wires .sel .w { stroke: var(--blue); }
+@keyframes rpg-run { to { stroke-dashoffset: -18; } }
+@media (prefers-reduced-motion: reduce) { .rpg-wires .hot .w { animation: none; } }
+.rpg-node { position: absolute; width: 225px; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; box-shadow: 0 2px 8px #0002; cursor: default; user-select: none; -webkit-user-select: none; font-size: 13px; }
+.rpg-node.is-memory { width: 320px; }
+.rpg-node:focus-visible, .rpg-frame:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.rpg-head { position: relative; display: flex; align-items: center; gap: 7px; min-height: 40px; padding: 5px 6px 5px 12px; cursor: move; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; background: color-mix(in srgb, var(--tone, var(--soft)) 13%, var(--card)); }
+.rpg-head .rpw-icon { width: 24px; height: 24px; }
+.rpg-head b { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rpg-head small { color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.rpg .is-sel { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 25%, transparent); }
+.rpg .is-running { border-color: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 30%, transparent); }
+.rpg .is-inside { border-color: var(--blue); }
+.rpg .is-done { border-color: var(--green); }
+.rpg .is-failed { border-color: var(--red); box-shadow: 0 0 0 4px color-mix(in srgb, var(--red) 25%, transparent); }
+.rpg .is-waiting { border-color: var(--amber); box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 28%, transparent); }
+.rpg-body { padding: 6px 0; }
+.rpg-row { position: relative; display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 0 14px; }
+.rpg-row.is-out { justify-content: flex-end; text-align: right; }
+.rpg-row .lab { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+.rpg-row .val { margin-left: auto; flex: 0 1 auto; max-width: 125px; min-width: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rpg-row .val.is-miss { color: var(--amber); }
+.rpg-row.is-tall { flex-direction: column; align-items: flex-start; gap: 0; padding-block: 3px; }
+.rpg-row.is-tall .val { margin: 0; max-width: 100%; }
+.rpg .rpg-row .rpw-anchor { max-height: 24px; max-width: 110px; border-radius: 4px; }
+.rpg-note { padding: 2px 14px 6px; overflow-wrap: anywhere; }
+.rpg .rpg-port { position: absolute; top: 50%; width: 26px; height: 26px; margin-top: -13px; padding: 0; border: 0; background: none; cursor: crosshair; display: grid; place-items: center; border-radius: 50%; }
+.rpg-port::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--c); }
+.rpg-port.is-list::before { background: var(--card); border: 3px solid var(--c); box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--c); }
+.rpg-port.is-order::before { width: 14px; height: 14px; border: 0; border-radius: 0; box-shadow: none; background: var(--order); clip-path: polygon(0 0, 45% 0, 100% 50%, 45% 100%, 0 100%); }
+.rpg-port.is-bad::before { background: var(--red); }
+.rpg-port.is-in { left: -13px; } .rpg-port.is-out { right: -13px; }
+.rpg-port:hover::before { transform: scale(1.3); }
+.rpg-stage.is-wiring .rpg-port { opacity: .18; }
+.rpg-stage.is-wiring .rpg-port.can, .rpg-stage.is-wiring .rpg-port.src { opacity: 1; }
+.rpg-stage.is-wiring .rpg-port.can::before { transform: scale(1.45); }
+.rpg-frame { position: absolute; border: 2px solid color-mix(in srgb, var(--violet) 55%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--violet) 6%, transparent); user-select: none; -webkit-user-select: none; font-size: 13px; }
+.rpg-frame.is-target { background: color-mix(in srgb, var(--blue) 14%, transparent); }
+.rpg-frame > .rpg-head { border-radius: 13px 13px 0 0; border: 0; min-height: 46px; }
+.rpg-gate { position: absolute; background: var(--card); border: 1px solid var(--line); padding: 3px 0; }
+.rpg-gate.is-start { left: -1px; top: 76px; width: 92px; border-radius: 0 10px 10px 0; }
+.rpg-gate.is-end { right: -1px; top: calc(50% - 30px); width: 92px; border-radius: 10px 0 0 10px; }
+.rpg-gate.is-ins { left: -1px; bottom: 26px; width: 225px; border-radius: 0 10px 10px 0; }
+.rpg-gate.is-outs { right: -1px; bottom: 26px; width: 104px; border-radius: 10px 0 0 10px; }
+.rpg-grip { position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; cursor: nwse-resize; background: linear-gradient(135deg, transparent 55%, var(--soft) 56%, transparent 62%, transparent 72%, var(--soft) 73%, transparent 79%); }
+.rpg .rpg-mem { display: grid; grid-template-columns: minmax(0, 1fr) 72px minmax(0, 1fr); gap: 8px; align-items: center; width: 100%; min-height: 30px; padding: 0 16px; text-align: left; border: 0; background: none; }
+.rpg-mem:hover { background: var(--hover); }
+.rpg-mem > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rpg-hist { padding: 4px 16px 8px; background: var(--bg); max-height: 150px; overflow: auto; }
+.rpg-hist div { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.rpg-tools { position: absolute; left: 12px; right: 12px; top: 12px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; z-index: 5; }
+.rpg-tools > * { pointer-events: auto; box-shadow: 0 2px 8px #0002; }
+.rpg-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; z-index: 5; }
+.rpg-pop { position: absolute; width: 250px; max-height: 320px; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; z-index: 8; box-shadow: 0 8px 30px #0005; display: flex; flex-direction: column; gap: 4px; cursor: default; }
+.rpg-pop > * { flex: none; }
+.rpg-box { position: absolute; border: 1px dashed var(--blue); background: color-mix(in srgb, var(--blue) 12%, transparent); z-index: 4; pointer-events: none; }
+.rpg-line { display: grid; grid-template-columns: minmax(0, 1fr) 36px; gap: 6px; align-items: end; }
+.rpg-pip { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin-right: 6px; }
+.rpg select.is-line { font-size: 13px; min-height: 32px; padding: 4px 8px; color: var(--soft); }
+.rpg-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.rpg-group { font-size: 13px; color: var(--soft); margin-top: 8px; }
+.rpg.is-narrow, .rpg.is-narrow.has-palette { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 42%; position: relative; }
+.rpg.is-narrow .is-left { position: absolute; inset: 60px 0 42% 0; z-index: 9; border: 0; }
+.rpg.is-narrow .is-right { border-left: 0; border-top: 1px solid var(--line); }
+`;
+
+  const TYPES = { text: 'tekst', number: 'liczba', yes_no: 'tak/nie', file: 'plik', image: 'obraz', element: 'element', pattern: 'wzorzec', record: 'dane', any: 'cokolwiek' };
+  const TYPE_OPTIONS = Object.entries(TYPES).flatMap(([k, t]) => [[k, t], [k + '[]', t + ', lista']]);
+  const typeName = (t) => (TYPES[t.replace('[]', '')] || t) + (t.endsWith('[]') ? ', lista' : '');
+  const tint = (t) => ({ '--c': `var(--t-${t.replace('[]', '')})` });
+  const FRAMES = ['repeat', 'each'];
+  const WIDTH = 225;
+  const key = (sid, side, id) => `${sid}|${side}|${id}`;
+  const clean = (name) => name.trim().replace(/[^\p{L}\p{N}_]+/gu, '_').replace(/^_+|_+$/g, '');
+  const free = (base, taken) => { let name = base; for (let n = 2; taken.includes(name); n++) name = base + n; return name; };
+  const views = {};           // makro -> gdzie patrzyło okno
+  const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+
+  // --- klocek na płótnie ----------------------------------------------------
+
+  const Dot = ({ sid, port, wired }) => h('button', { type: 'button', tabIndex: -1, 'data-port': key(sid, port.side, port.id), 'aria-label': port.label,
+    className: ['rpg-port', port.side === 'in' ? 'is-in' : 'is-out', !port.type && 'is-order', port.id === 'error' && 'is-bad', port.type.endsWith('[]') && 'is-list', wired && 'is-wired'].filter(Boolean).join(' '),
+    style: port.type ? tint(port.type) : undefined, title: port.type ? `${port.label}: ${typeName(port.type)}` : `${port.label}: kolejność` });
+
+  /* Wartość pola w jednym wierszu. */
+  function Value({ field, value }) {
+    const v = value === undefined ? field.default : value;
+    if (['spot', 'patch'].includes(field.type) && v) {
+      return h('span', { className: 'val' }, v.anchor ? h(EngineImage, { query: { anchor: v.anchor }, className: 'rpw-anchor', alt: field.label }) : v.place ? `${v.place.join(' × ')}%` : 'wskazany');
+    }
+    const choice = field.choices.find((c) => c.value === v);
+    const text = field.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : choice ? choice.label : field.type === 'window' ? nameOf(v) : show(v).replace(/\n/g, ', ');
+    if (!text) return field.required ? h('span', { className: 'val is-miss' }, 'puste') : null;
+    return h('span', { className: 'val', title: text }, text);
+  }
+
+  function rowsOf(step, block, ports, wired) {
+    const at = (side, id) => ports.find((p) => p.side === side && p.id === id);
+    const dot = (p) => h(Dot, { sid: step.id, port: p, wired: wired.has(key(step.id, p.side, p.id)) });
+    const out = (p) => h('div', { key: 'o' + p.id, className: 'rpg-row is-out' }, h('span', { className: p.id === 'error' ? 'rpw-danger' : p.type ? 'lab' : '' }, p.label), dot(p));
+    const input = (p, label, value) => h('div', { key: 'i' + p.id, className: 'rpg-row' }, dot(p), h('span', { className: 'lab' }, label), value);
+    const typed = (v) => (empty(v) ? null : h('span', { className: 'val', title: show(v) }, show(v)));
+    const linked = h('span', { className: 'val lab' }, 'z linii');
+    const has = (p) => wired.has(key(step.id, 'in', p.id));
+    const face = step.face || { params: [] };
+    const fields = block.fields.filter((f) => !f.advanced && !['macro', 'values'].includes(f.type)).map((f) => {
+      const p = at('in', 'field.' + f.name);
+      const on = p && has(p);
+      if (!on && !visible(f, step.args, block.fields)) return null;
+      const long = !on && ['long', 'sql', 'bash'].includes(f.type) && !empty(step.args[f.name]);
+      return h('div', { key: f.name, className: 'rpg-row' + (long ? ' is-tall' : '') }, p && dot(p), h('span', { className: 'lab', title: f.label }, f.label.replace(/ \(.*\)$/, '')), on ? linked : h(Value, { field: f, value: step.args[f.name] }));
+    });
+    return {
+      dot, out,
+      exits: ports.filter((p) => p.side === 'out' && !p.type && !p.inner && p.id !== 'error').map(out),
+      error: ports.filter((p) => p.id === 'error').map(out),
+      gives: ports.filter((p) => p.side === 'out' && p.type && !p.inner).map(out),
+      takes: [...fields,
+        ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, `{${p.label}}`, has(p) ? linked : h('span', { className: 'val is-miss' }, 'brak'))),
+        ...ports.filter((p) => p.side === 'in' && /^row\./.test(p.id)).map((p) => input(p, p.label, has(p) ? linked : typed((step.rows.find((r) => r.name === p.label) || {}).value))),
+        ...ports.filter((p) => p.side === 'in' && /^arg\./.test(p.id)).map((p) => { const typedIn = (step.args.values || {})[p.label]; const q = face.params.find((x) => x.name === p.label); return input(p, p.label, has(p) ? linked : typed(typedIn === undefined ? q && q.value : typedIn)); })],
+    };
+  }
+
+  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, act }) {
+    const place = { left: x, top: y };
+    const cls = [state && 'is-' + state.state, picked && 'is-sel', target && 'is-target'];
+    const common = { 'data-node': step.id, tabIndex: 0, role: 'group', onFocus: (e) => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) act.current.select(step.id); } };
+    if (!block) return h('div', { ...common, className: ['rpg-node', ...cls].filter(Boolean).join(' '), style: place }, h('div', { className: 'rpg-head', 'data-head': true }, h('b', null, step.block)), h('p', { className: 'rpg-note rpw-soft' }, 'Tego klocka nie ma już w modułach.'));
+    const title = step.title || (block.name === 'macro' && step.face && step.face.name) || block.title;
+    const rows = rowsOf(step, block, ports, wired);
+    const enter = ports.find((p) => p.id === 'enter');
+    const word = state && (state.state === 'running' ? state.progress || STATES.running[0] : (STATES[state.state] || [''])[0]);
+    const head = h('div', { className: 'rpg-head', 'data-head': true, style: { '--tone': kit.tone(block) } }, enter && rows.dot(enter), h(BlockIcon, { block }), h('b', { title }, title),
+      FRAMES.includes(block.name) && h('span', { className: 'rpw-soft' }, frame ? `${frame.i} z ${frame.n}` : ''),
+      block.uses === 'mouse' && h('span', { title: 'Używa myszy lub okna', style: { color: 'var(--soft)', display: 'inline-flex' } }, h(Icon, { d: 'M4 2l8 6-4 .8L6 13z' })),
+      h('small', null, n), h('button', { type: 'button', className: 'rpg-q', tabIndex: -1, 'aria-label': `Pomoc: ${block.title}`, title: (block.help || '').split('\n')[0], onClick: () => act.current.help(block.name) }, '?'));
+    if (FRAMES.includes(block.name)) {
+      const inner = (side) => ports.filter((p) => p.inner && p.side === side);
+      return h('div', { ...common, 'aria-label': title, className: ['rpg-frame', ...cls].filter(Boolean).join(' '), style: { ...place, width: w, height } }, head,
+        h('div', { className: 'rpg-gate is-start' }, inner('out').map(rows.out)),
+        h('div', { className: 'rpg-gate is-end' }, inner('in').map((p) => h('div', { key: p.id, className: 'rpg-row' }, rows.dot(p), p.label))),
+        h('div', { className: 'rpg-gate is-ins' }, rows.takes), h('div', { className: 'rpg-gate is-outs' }, rows.exits), h('div', { className: 'rpg-grip', 'data-grip': step.id }));
+    }
+    if (block.name === 'memory') {
+      const list = memory.filter((v) => ports.some((p) => p.id === 'var.' + v.name));
+      return h('div', { ...common, 'aria-label': title, className: ['rpg-node is-memory', ...cls].filter(Boolean).join(' '), style: place }, head, h('div', { className: 'rpg-body' },
+        !list.length && h('p', { className: 'rpg-note rpw-soft' }, 'Nie ma jeszcze zmiennych. Zaznacz ten klocek i dodaj je po prawej.'),
+        list.map((v) => { const now = v.name in values ? values[v.name] : v.value; return h('div', { key: v.name }, h('div', { className: 'rpg-row', style: { padding: 0 } }, ports.filter((p) => p.id === 'var.' + v.name).map((p) => h(React.Fragment, { key: p.side }, rows.dot(p))),
+          h('button', { type: 'button', className: 'rpg-mem', 'aria-expanded': opened.includes(v.name), onClick: () => act.current.open(v.name) }, h('b', null, v.name), h('span', { className: 'rpw-soft' }, typeName(v.type)),
+            now && now.pattern ? h(EngineImage, { query: { anchor: now.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' }) : h('span', { title: show(now) }, empty(now) ? '–' : shorted(show(now))))),
+        opened.includes(v.name) && h('div', { className: 'rpg-hist' }, (history[v.name] || []).length ? [...history[v.name]].reverse().map(([when, what], i) => h('div', { key: i }, h('span', { className: 'rpw-soft' }, when ? `obrót ${when}` : ''), h('span', null, what))) : h('span', { className: 'rpw-soft' }, 'Historia pojawi się po uruchomieniu.'))); })));
+    }
+    return h('div', { ...common, 'aria-label': title, className: ['rpg-node', ...cls].filter(Boolean).join(' '), style: place }, head,
+      h('div', { className: 'rpg-body' }, rows.exits, rows.gives, rows.takes, rows.error,
+        word && !['done', 'inside'].includes(state.state) && h('p', { className: 'rpg-note', style: { color: (STATES[state.state] || [])[1] } }, state.error ? polish(state.error).slice(0, 160) : word)));
+  });
+
+  // --- lista klocków ----------------------------------------------------------
+
+  function Palette({ blocks, only, macros, onPick, onHelp, autoFocus }) {
+    const [find, setFind] = useState('');
+    const match = (t) => t.toLowerCase().includes(find.trim().toLowerCase());
+    const list = blocks.filter((b) => !['input', 'break', 'macro'].includes(b.name) && (!only || only.includes(b.name)) && match(b.title + ' ' + b.group));
+    const own = !only || only.includes('macro') ? macros.filter((x) => match(x.name + ' makro')) : [];
+    const item = (id, block, name, hint, given) => h('div', { key: id, className: 'rpg-pick' },
+      h('button', { type: 'button', title: hint, draggable: !only, onDragStart: (e) => { e.dataTransfer.setData('text/rpg', JSON.stringify(given)); e.dataTransfer.effectAllowed = 'copy'; }, onClick: () => onPick(given) }, h(BlockIcon, { block }), h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } }, name)),
+      onHelp && h('button', { type: 'button', className: 'rpg-q', 'aria-label': `Pomoc: ${name}`, onClick: () => onHelp(block.name) }, '?'));
+    const macroBlock = blocks.find((b) => b.name === 'macro');
+    return h(React.Fragment, null, h('input', { type: 'search', placeholder: 'Szukaj klocka', 'aria-label': 'Szukaj klocka', value: find, autoFocus, onChange: (e) => setFind(e.target.value) }),
+      [...new Set(list.map((b) => b.group))].sort((a, b) => (b === 'Dane i drogi' || b === 'Logika') - (a === 'Dane i drogi' || a === 'Logika')).map((g) => h(React.Fragment, { key: g }, h('p', { className: 'rpg-group' }, g), list.filter((b) => b.group === g).map((b) => item(b.name, b, b.title, (b.help || '').split('\n')[0], { block: b.name, args: {} })))),
+      macroBlock && own.length > 0 && h(React.Fragment, null, h('p', { className: 'rpg-group' }, 'Twoje makra jako klocki'), own.map((x) => item('m' + x.id, macroBlock, x.name, x.desc, { block: 'macro', args: { macro: x.id } }))),
+      !list.length && !own.length && h('p', { className: 'rpw-soft' }, only ? 'Żaden klocek nie pasuje do tej linii.' : 'Nie ma takiego klocka.'));
+  }
+
+  // --- panel po prawej ----------------------------------------------------------
+
+  const Select = ({ label, value, options, onPick, className }) => h('select', { 'aria-label': label, className, value, onChange: (e) => onPick(e.target.value) }, options.map(([v, t]) => h('option', { key: v, value: v }, t)));
+
+  /* Parametry makra: w środku kropki klocka „Wejście”, na zewnątrz pola klocka „Makro”. */
+  function Params({ macro, edit }) {
+    const list = macro.params;
+    const save = (next, renamed) => edit('edit', { params: next, ...(renamed ? { renamed } : {}) });
+    const set = (i, change) => save(list.map((p, j) => { const q = j === i ? { ...p, ...change } : p; const out = { ...q }; for (const k of ['type', 'choices', 'when']) if (empty(out[k]) || (k === 'when' && !Object.values(out.when).length)) delete out[k]; return out; }));
+    const rename = (i, text) => {
+      const name = clean(text); const old = list[i].name;
+      if (!name || name === old) return false;
+      return save(list.map((p, j) => ({ ...p, name: j === i ? name : p.name, ...(p.when ? { when: Object.fromEntries(Object.entries(p.when).map(([k, v]) => [k === old ? name : k, v])) } : {}) })), { [old]: name });
+    };
+    return h('div', { className: 'rpg-sep' }, h('h3', null, 'Parametry makra'),
+      !list.length && h('p', { className: 'rpw-soft' }, 'Wartości, które podajesz przed uruchomieniem. Gdy makro będzie klockiem w innym makrze, staną się jego wejściami.'),
+      list.map((p, i) => {
+        const kind = p.choices ? 'choice' : p.type || '';
+        const gates = list.filter((q) => q !== p && q.choices);
+        const [gate] = Object.keys(p.when || {});
+        return h('div', { key: i, className: 'rpw-box' },
+          h('div', { className: 'rpg-line' }, h('label', null, 'Nazwa', h(Draft, { value: p.name, onSave: (v) => rename(i, v) })), h(Btn, { square: true, 'aria-label': `Usuń parametr ${p.name}`, onClick: () => save(list.filter((q) => q !== p).map(({ when, ...q }) => (when && !(p.name in when) ? { ...q, when } : q))) }, '×')),
+          h('label', null, 'Rodzaj', h(Select, { label: `Rodzaj parametru ${p.name}`, value: kind, options: [['', 'zgadnij z wartości'], ['choice', 'lista do wyboru'], ...TYPE_OPTIONS],
+            onPick: (v) => (v === 'choice' ? set(i, { type: 'text', choices: [show(p.value) || 'pierwsza'], value: show(p.value) || 'pierwsza' }) : set(i, { type: v, choices: null })) })),
+          p.choices && h('label', null, 'Do wyboru, po jednej w wierszu', h(Draft, { multiline: true, rows: Math.max(3, p.choices.length), value: p.choices.join('\n'), onSave: (v) => { const next = [...new Set(v.split('\n').map((s) => s.trim()).filter(Boolean))]; return next.length ? set(i, { choices: next, value: next.includes(p.value) ? p.value : next[0] }) : false; } })),
+          h('label', null, 'Wartość na start', p.choices ? h(Select, { label: `Wartość ${p.name}`, value: show(p.value), options: p.choices.map((c) => [c, c]), onPick: (v) => set(i, { value: v }) }) : h(Draft, { value: show(p.value), onSave: (v) => set(i, { value: v }) })),
+          gates.length > 0 && h('label', null, 'Potrzebny', h(Select, { label: `Kiedy potrzebny ${p.name}`, value: gate || '', options: [['', 'zawsze'], ...gates.map((q) => [q.name, `tylko przy niektórych: ${q.name}`])], onPick: (v) => set(i, { when: v ? { [v]: [gates.find((q) => q.name === v).choices[0]] } : null }) })),
+          gate && gates.find((q) => q.name === gate) && h('div', { role: 'group', 'aria-label': `Przy czym potrzebny ${p.name}` }, gates.find((q) => q.name === gate).choices.map((c) => h('label', { key: c, className: 'rpw-check' }, h('input', { type: 'checkbox', checked: p.when[gate].includes(c), onChange: (e) => set(i, { when: { [gate]: e.target.checked ? [...p.when[gate], c] : p.when[gate].filter((x) => x !== c) } }) }), c))));
+      }),
+      h(Btn, { className: 'rpw-add', onClick: () => save([...list, { name: free('parametr', [...list.map((p) => p.name), ...macro.memory.map((v) => v.name)]), value: '' }]) }, 'Dodaj parametr'));
+  }
+
+  function MemoryFields({ macro, step, edit }) {
+    const list = macro.memory;
+    const save = (next, renamed) => edit('memory', { variables: next, ...(renamed ? { renamed } : {}) });
+    const set = (i, change) => save(list.map((v, j) => (j === i ? { ...v, ...change } : v)));
+    const names = list.map((v) => v.name);
+    const shown = empty(step.args.show) ? names : step.args.show;
+    const typedIn = (v, text) => (v.type === 'number' && text.trim() && Number.isFinite(Number(text.replace(',', '.'))) ? Number(text.replace(',', '.')) : v.type.endsWith('[]') ? text.split('\n').filter((l) => l.trim()) : text);
+    return h('div', { className: 'rpg-sep' }, h('h3', null, 'Zmienne w Pamięci'), h('p', { className: 'rpw-soft' }, 'Wspólne dla wszystkich klocków „Pamięć” w tym makrze.'),
+      list.map((v, i) => h('div', { key: i, className: 'rpw-box' },
+        h('div', { className: 'rpg-line' }, h('label', null, 'Nazwa', h(Draft, { value: v.name, onSave: (t) => { const name = clean(t); return name && name !== v.name ? save(list.map((q, j) => (j === i ? { ...q, name } : q)), { [v.name]: name }) : false; } })), h(Btn, { square: true, 'aria-label': `Usuń zmienną ${v.name}`, onClick: () => save(list.filter((q) => q !== v)) }, '×')),
+        h('label', null, 'Rodzaj', h(Select, { label: `Rodzaj zmiennej ${v.name}`, value: v.type, options: TYPE_OPTIONS, onPick: (type) => set(i, { type, mode: type.endsWith('[]') ? 'append' : 'set', value: '' }) })),
+        h('label', null, 'Wartość na start', h(Draft, { multiline: v.type.endsWith('[]'), rows: 2, placeholder: 'pusta', value: v.value === undefined ? '' : show(v.value), onSave: (t) => set(i, { value: typedIn(v, t) }) })),
+        v.type.endsWith('[]') && h('label', null, 'Linia do zmiennej', h(Select, { label: `Co robi linia do ${v.name}`, value: v.mode, options: [['append', 'dopisuje do listy'], ['set', 'zastępuje listę']], onPick: (mode) => set(i, { mode }) })),
+        h('label', { className: 'rpw-check' }, h('input', { type: 'checkbox', checked: v.keep, onChange: (e) => set(i, { keep: e.target.checked }) }), 'zostaw na następny raz'),
+        h('label', { className: 'rpw-check' }, h('input', { type: 'checkbox', checked: shown.includes(v.name), onChange: (e) => { const next = names.filter((n) => (n === v.name ? e.target.checked : shown.includes(n))); if (next.length) edit('change', { step: step.id, args: { show: next.length === names.length ? '' : next } }); } }), 'pokaż w tym klocku'))),
+      h(Btn, { className: 'rpw-add', onClick: () => save([...list, { name: free('zmienna', [...names, ...macro.params.map((p) => p.name)]), type: 'text' }]) }, 'Dodaj zmienną'));
+  }
+
+  const ROWS = { switch: ['Drogi', 'Dodaj drogę'], ask_way: ['Przyciski', 'Dodaj przycisk'], together: ['Drogi, które pracują naraz', 'Dodaj drogę'], result: ['Co makro oddaje', 'Dodaj wynik'] };
+  function RowFields({ macro, step, block, wires, edit }) {
+    const rows = step.rows || [];
+    const values = block.own_rows === 'values';
+    const save = (next, renamed) => edit('place', { places: [{ step: step.id, rows: next, ...(renamed ? { renamed } : {}) }] });
+    const [title, add] = ROWS[block.name] || ['Wiersze', 'Dodaj wiersz'];
+    const names = rows.map((r) => r.name);
+    // „Wybierz drogę” na parametrze z listą: drogi biorą się z tej listy
+    const line = wires.find((w) => w.to[0] === step.id && w.to[1] === 'field.value');
+    const source = line ? (/^param\.(.*)$/.exec(line.from[1]) || [])[1] : (/^\{(.+)\}$/.exec(show(step.args.value)) || [])[1];
+    const choices = block.name === 'switch' && (macro.params.find((p) => p.name === source) || {}).choices;
+    const missing = (choices || []).filter((c) => !names.includes(c));
+    return h('div', { className: 'rpg-sep' }, h('h3', null, title),
+      rows.map((r, i) => h('div', { key: i, className: 'rpg-field' }, h('div', { className: 'rpg-line' },
+        h('label', null, values ? 'Nazwa' : `${i + 1}.`, h(Draft, { value: r.name, onSave: (t) => { const name = values ? clean(t) : t.trim(); return name && !names.includes(name) ? save(rows.map((q, j) => (j === i ? { ...q, name } : q)), { [r.name]: name }) : false; } })),
+        h(Btn, { square: true, 'aria-label': `Usuń ${r.name}`, onClick: () => save(rows.filter((q) => q !== r)) }, '×')),
+      values && !wires.some((w) => w.to[0] === step.id && w.to[1] === 'row.' + r.name) && h('label', null, 'Wartość', h(Draft, { value: show(r.value), placeholder: 'linia albo {nazwa}', onSave: (value) => save(rows.map((q, j) => (j === i ? { ...q, value } : q))) })))),
+      missing.length > 0 && h(Btn, { onClick: () => save([...rows, ...missing.map((name) => ({ name }))]) }, `Dodaj z listy: ${missing.join(', ')}`),
+      h(Btn, { className: 'rpw-add', onClick: () => save([...rows, { name: free(values ? 'wynik' : 'nowa', names) }]) }, add));
+  }
+
+  /* Klocek „Makro”: które makro i jego parametry, tylko te potrzebne do wybranej komendy. */
+  function MacroFields({ step, macros, wired, link, edit, open }) {
+    const params = (step.face || { params: [] }).params;
+    const values = step.args.values || {};
+    const now = (p) => (values[p.name] === undefined ? p.value : values[p.name]);
+    const needed = (p) => Object.entries(p.when || {}).every(([k, list]) => { const gate = params.find((q) => q.name === k); const v = gate && now(gate); return !gate || wired('arg.' + k) || /\{/.test(show(v)) || list.includes(show(v)); });
+    const set = (name, v) => edit('change', { step: step.id, args: { values: { ...values, [name]: v } } });
+    return h(React.Fragment, null,
+      h('label', null, 'Które makro', h('select', { value: step.args.macro || '', onChange: (e) => edit('change', { step: step.id, args: { macro: e.target.value, values: {} } }) }, h('option', { value: '' }, 'wybierz'), macros.map((x) => h('option', { key: x.id, value: x.id }, x.name)))),
+      step.args.macro && h(Btn, { onClick: () => open(step.args.macro) }, 'Otwórz to makro'),
+      params.filter(needed).map((p) => h('div', { key: p.name, className: 'rpg-field' }, !wired('arg.' + p.name) && h('label', null, p.name, p.choices && !/\{/.test(show(now(p)))
+        ? h(Select, { label: p.name, value: show(now(p)), options: [...(p.choices.includes(show(now(p))) ? [] : [[show(now(p)), show(now(p)) || 'wybierz']]), ...p.choices.map((c) => [c, c])], onPick: (v) => set(p.name, v) })
+        : h(Draft, { value: show(now(p)), multiline: true, onSave: (v) => set(p.name, v) })), link('in', 'arg.' + p.name, p.name))));
+  }
+
+  function BlockPanel({ ctx, step, block }) {
+    const { macro, wires, edit, numbers, nameAt, targets, states } = ctx;
+    const last = useLast();
+    const ports = macro.ports[step.id] || [];
+    const state = states[step.id] || {};
+    const locked = state.state === 'running';
+    const wired = (id) => wires.find((w) => w.to[0] === step.id && w.to[1] === id);
+    const say = (end) => { const p = (macro.ports[end[0]] || []).find((q) => q.id === end[1]); return `${numbers[end[0]]}. ${nameAt(end[0])}` + (p && !['enter', 'next', 'break'].includes(p.id) ? `, ${p.label}` : p && p.id !== 'enter' ? `: ${p.label}` : ''); };
+    const code = (end) => JSON.stringify(end);
+    /* Ta sama linia, którą ciągnie się myszą, ale z listy. */
+    const link = (side, id, label) => {
+      const options = targets[`${side}:${id}`] || [];
+      const mine = side === 'in' ? wired(id) : wires.find((w) => w.from[0] === step.id && w.from[1] === id);
+      const other = mine && (side === 'in' ? mine.from : mine.to);
+      if (!options.length && !mine) return null;
+      const none = side === 'in' ? 'wpisana wartość' : id === 'error' ? 'zatrzymaj makro' : ctx.parents[step.id] || id === 'each' ? 'koniec obrotu' : 'koniec makra';
+      const all = other && !options.some((o) => code(o) === code(other)) ? [other, ...options] : options;
+      return h('select', { className: 'is-line', 'aria-label': side === 'in' ? `Skąd wartość: ${label}` : `Co po: ${label}`, value: other ? code(other) : '',
+        onChange: (e) => { if (!e.target.value) edit('unlink', { wire: mine.id }); else { const end = JSON.parse(e.target.value); edit('link', side === 'in' ? { start: end, end: [step.id, id] } : { start: [step.id, id], end }); } } },
+      h('option', { value: '' }, none), all.map((o) => h('option', { key: code(o), value: code(o) }, (side === 'in' ? 'linia z: ' : '') + say(o))));
+    };
+    const save = (args) => edit('change', { step: step.id, args });
+    const field = (f) => {
+      const id = 'field.' + f.name; const on = wired(id);
+      if (!on && !visible(f, step.args, block.fields)) return null;
+      const dot = ports.some((p) => p.side === 'in' && p.id === id);
+      if (block.name === 'change' && f.name === 'name') return h('label', { key: f.name }, f.label, h('select', { value: step.args.name || '', onChange: (e) => save({ name: e.target.value }) }, h('option', { value: '' }, macro.memory.length ? 'wybierz' : 'najpierw dodaj zmienną w Pamięci'), macro.memory.map((v) => h('option', { key: v.name, value: v.name }, v.name))));
+      return h('div', { key: f.name, className: 'rpg-field', 'data-field': f.name },
+        on ? h('span', { className: 'rpw-soft' }, f.label) : h(FieldInput, { ctx: { macro: macro.id }, step: step.id, field: f, value: step.args[f.name], args: step.args, hints: ctx.hints(step.id), onSave: (v) => save({ [f.name]: v }) }), dot && link('in', id, f.label));
+    };
+    const own = block && ['macro', 'memory', 'input'].includes(block.name);
+    const wrong = macro.problems.filter((p) => p.step === step.id);
+    const exits = ports.filter((p) => p.side === 'out' && !p.type);
+    return h('div', { className: 'rpg-side-block', style: { display: 'flex', flexDirection: 'column', gap: 12 }, onFocus: last.onFocus },
+      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('h2', { className: 'rpw-grow' }, block ? block.title : step.block)),
+      block && h(Help, { block }),
+      wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))),
+      state.error && h('p', { className: 'rpw-alert' }, polish(state.error)),
+      step.mark && h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow', style: { color: 'var(--violet)' } }, step.mark.kind === 'added' ? 'Dodał model' : 'Zmienił model'), h(Btn, { onClick: () => edit('accept', { step: step.id }) }, 'Zostaw'), h(Btn, { onClick: () => edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),
+      locked ? h('p', { className: 'rpw-soft' }, 'Ten klocek właśnie działa, więc jest zablokowany. Pozostałe możesz zmieniać.') : block && h(React.Fragment, null,
+        !own && block.fields.filter((f) => !f.advanced).map(field),
+        block.name === 'macro' && h(MacroFields, { step, macros: ctx.macros, wired, link, edit, open: ctx.open }),
+        ports.filter((p) => p.side === 'in' && /^(name|row)\./.test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? `{${p.label}} w treści` : p.label), link('in', p.id, p.label))),
+        block.own_rows && h(RowFields, { macro, step, block, wires, edit }),
+        block.name === 'input' && h(Params, { macro, edit }),
+        block.name === 'memory' && h(MemoryFields, { macro, step, edit }),
+        !own && block.fields.some((f) => f.advanced) && h('details', null, h('summary', null, 'Zaawansowane'), h('div', { className: 'rpg-field', style: { marginTop: 8, gap: 10 } }, block.fields.filter((f) => f.advanced).map(field))),
+        !own && block.fields.length > 0 && h(Hints, { hints: ctx.hints(step.id), field: last, fields: block.fields, best: ctx.best }),
+        exits.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Co potem'), exits.map((p) => h('label', { key: p.id }, p.id === 'each' ? 'początek obrotu' : p.label, link('out', p.id, p.label) || h('span', null, 'nie ma jeszcze dokąd')))),
+        h('div', { className: 'rpg-sep' }, h('label', null, 'Własna nazwa', h(Draft, { value: step.title || '', placeholder: block.title, onSave: (v) => edit('change', { step: step.id, title: v }) }))),
+        block.name !== 'input' && h('div', { className: 'rpw-row' }, h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zwiń w blok'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
+      !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
+      block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
+      (state.view || (!empty(state.output) && !state.output.pattern)) && h('div', { className: 'rpg-sep' }, h('h3', null, 'Ostatni wynik'), h('pre', { className: 'rpw-out' }, state.view || shorted(show(state.output)))),
+      state.output && state.output.pattern && h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' }),
+      state.shot && h(EngineImage, { query: { shot: state.shot }, alt: 'Zrzut z tego klocka' }),
+      state.image && h(StepImage, { macro: macro.id, step: step.id, stamp: state.image + state.seconds }));
+  }
+
+  /* Zwijanie: nazwa nowego bloku. */
+  function Fold({ count, onFold, onClose }) {
+    const [name, setName] = useState('');
+    return h('form', { className: 'rpw-box', onSubmit: (e) => { e.preventDefault(); if (name.trim()) onFold(name.trim()); } },
+      h('strong', null, count > 1 ? `Zwiń klocki (${count}) w jeden` : 'Zwiń w jeden klocek'),
+      h('p', { className: 'rpw-soft' }, 'Powstanie osobne makro, a tutaj zostanie jeden klocek. Wstawisz go też w innych makrach.'),
+      h('label', null, 'Nazwa bloku', h('input', { value: name, autoFocus: true, onChange: (e) => setName(e.target.value) })),
+      h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: !name.trim() }, 'Zwiń'), h(Btn, { onClick: onClose }, 'Anuluj')));
+  }
+
+  // --- cały edytor ----------------------------------------------------------------
+
+  return function GraphEditor({ data, edit, send, back, backTo, open, remove, wide }) {
+    const macro = data.macro; const run = macro.run; const wires = macro.wires;
+    const [view, setView] = useState(views[macro.id] || null);
+    const [picked, setPicked] = useState([]);
+    const [line, setLine] = useState(null);             // zaznaczona linia
+    const [moved, setMoved] = useState({});             // miejsca, których silnik jeszcze nie odesłał
+    const [drag, setDrag] = useState(null);             // {kind: move | size | pan | box | wire, …}
+    const [pop, setPop] = useState(null);               // lista klocków w miejscu upuszczenia linii
+    const [palette, setPalette] = useState(wide);
+    const [help, setHelp] = useState(null);
+    const [folding, setFolding] = useState(false);
+    const [opened, setOpened] = useState([]);
+    const [targets, setTargets] = useState({});
+    const [quiet, setQuiet] = useState(false);          // linie danych tylko przy zaznaczonym
+    const [recording, setRecording] = useState(null);
+    const [sure, setSure] = useState(false);
+    const stage = useRef(null); const world = useRef(null); const svg = useRef(null); const live = useRef({}); const act = useRef({});
+
+    const byName = Object.fromEntries(data.blocks.map((b) => [b.name, b]));
+    const steps = {}; const parents = {}; const numbers = {}; let count = 0;
+    each(macro.steps, (s, parent) => { steps[s.id] = s; parents[s.id] = parent && parent.id; numbers[s.id] = ++count; });
+    const inside = (id) => { const out = []; each(steps[id] ? [steps[id]] : [], (s) => out.push(s.id)); return out; };
+    const sel = picked.filter((id) => steps[id]);
+    const tops = (ids) => ids.filter((id) => { for (let p = parents[id]; p; p = parents[p]) if (ids.includes(p)) return false; return true; });
+    const states = run ? run.steps : {};
+    const running = !!run && run.status === 'running';
+    const v = view || { x: 40, y: 80, z: 0.8 };
+    const nameAt = (id) => { const s = steps[id]; const b = s && byName[s.block]; return s ? s.title || (s.face && s.face.name) || (b ? b.title : s.block) : '?'; };
+
+    useEffect(() => { views[macro.id] = view; }, [view]);
+    useEffect(() => { setMoved({}); }, [macro.updated]);
+    const alone = sel.length === 1 ? sel[0] : null;
+    useEffect(() => {
+      let alive = true; setFolding(false);
+      if (!alone) { setTargets({}); return undefined; }
+      api.call('targets', { macro: macro.id, step: alone }).then((r) => alive && setTargets(r.targets), () => {});
+      return () => { alive = false; };
+    }, [alone, macro.updated]);
+
+    const dragging = drag && drag.kind === 'move' ? new Set(drag.all) : null;
+    const spot = (s) => {
+      const at = { x: s.x || 0, y: s.y || 0, w: s.w || 620, h: s.h || 320, ...moved[s.id] };
+      if (dragging && dragging.has(s.id)) return { ...at, x: at.x + drag.dx, y: at.y + drag.dy };
+      if (drag && drag.kind === 'size' && drag.id === s.id) return { ...at, w: Math.max(380, at.w + drag.dx), h: Math.max(230, at.h + drag.dy) };
+      return at;
+    };
+    const boxOf = (id) => { const at = spot(steps[id]); if (FRAMES.includes(steps[id].block)) return at; const e = world.current.querySelector(`[data-node="${id}"]`); return { ...at, w: e ? e.offsetWidth : WIDTH, h: e ? e.offsetHeight : 120 }; };
+    /** Najgłębsza ramka pod tym punktem. */
+    const frameAt = (x, y, without = []) => {
+      let found = null;
+      each(macro.steps, (s) => { if (FRAMES.includes(s.block) && !without.includes(s.id)) { const b = spot(s); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) found = s.id; } });
+      return found;
+    };
+    const toWorld = (e) => { const r = stage.current.getBoundingClientRect(); return [(e.clientX - r.left - v.x) / v.z, (e.clientY - r.top - v.y) / v.z]; };
+    const zoom = (by, cx, cy) => setView((old) => { const o = old || v; const z = Math.min(2, Math.max(0.15, o.z * by)); return { z, x: cx - (cx - o.x) * z / o.z, y: cy - (cy - o.y) * z / o.z }; });
+    const fit = () => {
+      const all = Object.keys(steps).map(boxOf); const r = stage.current.getBoundingClientRect();
+      if (!all.length || !r.width) return;
+      const left = Math.min(...all.map((b) => b.x)); const top = Math.min(...all.map((b) => b.y)); const w = Math.max(...all.map((b) => b.x + b.w)) - left; const height = Math.max(...all.map((b) => b.y + b.h)) - top;
+      const z = Math.min(1, Math.max(0.15, Math.min((r.width - 60) / w, (r.height - 150) / height)));
+      setView({ z, x: Math.max(30, (r.width - w * z) / 2) - left * z, y: 76 + Math.max(0, (r.height - 150 - height * z) / 2) - top * z });
+    };
+    const reveal = (id) => { const b = boxOf(id); const r = stage.current.getBoundingClientRect(); const x = b.x * v.z + v.x; const y = b.y * v.z + v.y; if (x < 0 || y < 60 || x + b.w * v.z > r.width || y + 60 > r.height) setView({ ...v, x: r.width / 2 - (b.x + b.w / 2) * v.z, y: r.height / 2 - (b.y + Math.min(b.h, 200) / 2) * v.z }); };
+    useLayoutEffect(() => { if (!view) fit(); }, []);
+    const stuck = run && ['failed', 'waiting'].includes(run.status) && run.step ? Object.keys(numbers).find((id) => numbers[id] === run.step) : null;
+    useEffect(() => { if (stuck) { setPicked([stuck]); setLine(null); setHelp(null); reveal(stuck); } }, [stuck, run && run.status]);
+    useEffect(() => {
+      const wheel = (e) => { if (e.target.closest('.rpg-pop, .rpg-hist')) return; e.preventDefault(); const r = stage.current.getBoundingClientRect(); zoom(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), e.clientX - r.left, e.clientY - r.top); };
+      stage.current.addEventListener('wheel', wheel, { passive: false });
+      return () => stage.current && stage.current.removeEventListener('wheel', wheel);
+    }, []);
+
+    // --- linie: końce mierzymy na gotowych kropkach ---
+    const curve = ([x1, y1], [x2, y2]) => { const dx = x2 > x1 ? Math.max(30, Math.min(160, (x2 - x1) / 2)) : Math.min(220, 70 + (x1 - x2) / 5); return `M${x1} ${y1}C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}`; };
+    const lines = () => {
+      if (!svg.current || !world.current) return;
+      const o = world.current.getBoundingClientRect(); const at = {};
+      world.current.querySelectorAll('[data-port]').forEach((e) => { const r = e.getBoundingClientRect(); at[e.dataset.port] = [(r.left + r.width / 2 - o.left) / v.z, (r.top + r.height / 2 - o.top) / v.z]; });
+      svg.current.querySelectorAll('[data-from]').forEach((g) => {
+        const a = g.dataset.from === 'mouse' ? drag && drag.to : at[g.dataset.from]; const b = g.dataset.to === 'mouse' ? drag && drag.to : at[g.dataset.to];
+        for (const p of g.children) p.setAttribute('d', a && b ? curve(a, b) : '');
+      });
+    };
+    useLayoutEffect(lines);
+
+    // --- zmiany ---
+    const place = (places, then) => {
+      setMoved((old) => ({ ...old, ...Object.fromEntries(places.map((p) => [p.step, { ...old[p.step], ...Object.fromEntries(['x', 'y', 'w', 'h'].filter((k) => k in p).map((k) => [k, p[k]])) }])) }));
+      return edit('place', { places }).then((ok) => { if (!ok) setMoved({}); else if (then) then(); });
+    };
+    const fresh = (r) => { if (!r) return []; const now = []; each(r.macro.steps, (s) => now.push(s)); return now.filter((s) => !live.current.known.includes(s.id)); };
+    const chooseNew = (r) => { const list = fresh(r); if (list.length) { const ids = list.map((s) => s.id); setPicked(ids.filter((id) => !list.some((s) => (s.steps || []).some((q) => q.id === id)))); setLine(null); setHelp(null); } return r; };
+    const add = (given, where) => send('add', { macro: macro.id, step: given, ...where }).then(chooseNew);
+    const pickBlock = (given) => {
+      if (alone && !['memory', 'result'].includes(steps[alone].block) && !byName[steps[alone].block].pure) return add(given, { after: alone });
+      const r = stage.current.getBoundingClientRect(); const x = Math.round((r.width / 2 - v.x) / v.z - WIDTH / 2); const y = Math.round((r.height / 2 - v.y) / v.z - 60);
+      return add({ ...given, x, y }, { inside: frameAt(x + WIDTH / 2, y + 60) || undefined });
+    };
+    const drop = (e) => { const raw = e.dataTransfer.getData('text/rpg'); if (!raw) return; e.preventDefault(); const [x, y] = toWorld(e); add({ ...JSON.parse(raw), x: Math.round(x - 60), y: Math.round(y - 20) }, { inside: frameAt(x, y) || undefined }); };
+    const removeNow = () => {
+      if (line) { edit('unlink', { wire: line }); setLine(null); return; }
+      const ids = sel.filter((id) => steps[id].block !== 'input');
+      if (ids.length) edit('remove', { step: ids }).then((ok) => ok && setPicked([]));
+    };
+    const duplicate = () => { if (sel.length) send('duplicate', { macro: macro.id, steps: sel }).then(chooseNew); };
+    const fold = (name) => send('fold', { macro: macro.id, steps: sel, name }).then((r) => { if (chooseNew(r)) setFolding(false); });
+    live.current = { known: Object.keys(steps) };
+    act.current = { select: (id) => { setPicked([id]); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
+
+    // --- mysz na płótnie ---
+    const down = (e) => {
+      if (e.target.closest('.rpg-tools, .rpg-zoom, .rpg-pop')) return;
+      setPop(null);
+      if (e.button > 1) return;
+      const under = document.elementsFromPoint(e.clientX, e.clientY);
+      const dot = under.map((x) => x.closest('[data-port]')).find((x) => x && stage.current.contains(x));
+      const start = { px: e.clientX, py: e.clientY, dx: 0, dy: 0 };
+      const hold = (next) => { stage.current.setPointerCapture(e.pointerId); stage.current.focus({ preventScroll: true }); setDrag({ ...start, ...next }); };
+      if (dot && !e.button) {
+        const [sid, side, id] = dot.dataset.port.split('|');
+        const port = macro.ports[sid].find((p) => p.side === side && p.id === id);
+        e.preventDefault(); hold({ kind: 'wire', sid, side, id, type: port.type, to: toWorld(e), can: null });
+        api.call('targets', { macro: macro.id, step: sid, port: id }).then((r) => setDrag((d) => (d && d.kind === 'wire' && d.sid === sid ? { ...d, can: (r.targets[`${side}:${id}`] || []).map(([s, p]) => key(s, side === 'in' ? 'out' : 'in', p)), blocks: r.targets.blocks } : d)), () => {});
+        return;
+      }
+      if (e.target.closest('button, input, select, textarea')) return;
+      const grip = e.target.closest('[data-grip]');
+      if (grip) { hold({ kind: 'size', id: grip.dataset.grip }); return; }
+      const wire = e.target.closest('[data-wire]');
+      if (wire) { setLine(wire.dataset.wire); setPicked([]); setHelp(null); stage.current.focus({ preventScroll: true }); return; }
+      const node = e.target.closest('[data-node]');
+      if (node && !e.button && (node.classList.contains('rpg-node') || e.target.closest('[data-head]'))) {
+        const id = node.dataset.node;
+        const next = e.shiftKey ? (sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]) : sel.includes(id) ? sel : [id];
+        setPicked(next); setLine(null); setHelp(null);
+        if (!e.shiftKey) hold({ kind: 'move', id, ids: tops(next), all: [...new Set(next.flatMap(inside))] });
+        return;
+      }
+      e.preventDefault();
+      hold(e.shiftKey && !e.button ? { kind: 'box', from: toWorld(e), to: toWorld(e) } : { kind: 'pan', view: v });
+    };
+    const move = (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.px; const dy = e.clientY - drag.py;
+      if (drag.kind === 'pan') { setView({ ...drag.view, x: drag.view.x + dx, y: drag.view.y + dy }); if (Math.abs(dx) + Math.abs(dy) > 3) drag.far = true; }
+      else if (drag.kind === 'wire' || drag.kind === 'box') setDrag({ ...drag, to: toWorld(e) });
+      else { const far = drag.far || Math.abs(dx) + Math.abs(dy) > 3; const next = { ...drag, far, dx: far ? dx / v.z : 0, dy: far ? dy / v.z : 0 }; if (drag.kind === 'move') { const [x, y] = toWorld(e); next.over = frameAt(x, y, drag.all); } setDrag(next); }
+    };
+    const up = (e) => {
+      if (!drag) return;
+      const d = drag; setDrag(null);
+      if (d.kind === 'pan' && !d.far) { setPicked([]); setLine(null); setHelp(null); }
+      else if (d.kind === 'size' && d.far) { const b = spot(steps[d.id]); place([{ step: d.id, w: Math.round(b.w), h: Math.round(b.h) }]); }
+      else if (d.kind === 'move' && !d.far) setPicked((old) => (old.length > 1 ? [d.id] : old));
+      else if (d.kind === 'move') {
+        const over = frameAt(...toWorld(e), d.all);
+        place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && steps[id].block !== 'input' ? { inside: over || '' } : {}) }; }));
+      } else if (d.kind === 'box') {
+        const [x1, x2] = [d.from[0], d.to[0]].sort((a, b) => a - b); const [y1, y2] = [d.from[1], d.to[1]].sort((a, b) => a - b);
+        const hit = Object.keys(steps).filter((id) => { const b = boxOf(id); return FRAMES.includes(steps[id].block) ? b.x >= x1 && b.x + b.w <= x2 && b.y >= y1 && b.y + b.h <= y2 : b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1; });
+        setPicked([...new Set([...sel, ...tops(hit)])]); setLine(null); setHelp(null);
+      } else if (d.kind === 'wire') {
+        const target = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest('[data-port]')).find((x) => x && stage.current.contains(x));
+        const from = [d.sid, d.id];
+        if (target) {
+          const [sid, side, id] = target.dataset.port.split('|');
+          if (sid === d.sid && id === d.id) { const mine = wires.find((w) => (d.side === 'in' ? w.to : w.from).join() === from.join()); if (mine) { setLine(mine.id); setPicked([]); } else act.current.select(d.sid); return; }
+          if (side === d.side) return;
+          edit('link', d.side === 'out' ? { start: from, end: [sid, id] } : { start: [sid, id], end: from });
+        } else if (Math.abs(e.clientX - d.px) + Math.abs(e.clientY - d.py) > 20 && d.blocks) {
+          const r = stage.current.getBoundingClientRect(); const [x, y] = toWorld(e);
+          setPop({ left: Math.max(8, Math.min(e.clientX - r.left, r.width - 262)), top: Math.max(8, Math.min(e.clientY - r.top, r.height - 330)), x, y, link: [d.sid, d.id, d.side], only: d.blocks });
+        }
+      }
+    };
+    const fromPop = (given) => {
+      const x = Math.round(pop.link[2] === 'out' ? pop.x : pop.x - WIDTH); const y = Math.round(pop.y - 20);
+      const p = macro.ports[pop.link[0]].find((q) => q.id === pop.link[1] && q.side === pop.link[2]);
+      // linia kolejności nie przechodzi przez brzeg ramki, więc nowy klocek trafia tam, gdzie jej początek
+      const home = p.type ? frameAt(x, y) : p.inner ? pop.link[0] : parents[pop.link[0]];
+      setPop(null); add({ ...given, x, y }, { inside: home || undefined, link: pop.link });
+    };
+    const keys = (e) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) { if (e.key === 'Escape' && pop) { e.preventDefault(); setPop(null); } return; }
+      const mod = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
+      if (e.key === 'Delete' || e.key === 'Backspace') removeNow();
+      else if (mod && k === 'z') edit('undo', {});
+      else if (mod && k === 'd') duplicate();
+      else if (mod && k === 'a') setPicked(tops(Object.keys(steps)));
+      else if (e.key === 'Escape' && (pop || drag)) { setPop(null); setDrag(null); } else if (/^arrow/.test(k) && sel.length) {
+        const d = { arrowleft: [-20, 0], arrowright: [20, 0], arrowup: [0, -20], arrowdown: [0, 20] }[k];
+        place([...new Set(sel.flatMap(inside))].map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x + d[0]), y: Math.round(b.y + d[1]) }; }));
+      } else return;
+      e.preventDefault();
+    };
+
+    // --- rysowanie ---
+    const wired = new Set(wires.flatMap((w) => [key(w.from[0], 'out', w.from[1]), key(w.to[0], 'in', w.to[1])]));
+    const wiredOf = (id) => [...wired].filter((k) => k.startsWith(id + '|')).join();
+    const cache = useRef({}).current;       // te same obiekty między odświeżeniami, żeby nie rysować klocków bez zmian
+    const same = (name, value) => { const text = JSON.stringify(value); if (!cache[name] || cache[name].text !== text) cache[name] = { text, value }; return cache[name].value; };
+    const setOf = (id) => { const text = wiredOf(id); const name = 'w' + id; if (!cache[name] || cache[name].text !== text) cache[name] = { text, value: new Set(text ? text.split(',') : []) }; return cache[name].value; };
+    const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, states[s.id] || null), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
+      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, act }); };
+    const frames = []; const nodes = [];
+    each(macro.steps, (s) => (FRAMES.includes(s.block) ? frames : nodes).push(s));
+    const taken = macro.taken || []; const hot = running ? taken[taken.length - 1] : null;
+    const near = (w) => sel.includes(w.from[0]) || sel.includes(w.to[0]) || line === w.id;
+    const path = (w) => h('g', { key: w.id, 'data-wire': w.id, 'data-from': key(w.from[0], 'out', w.from[1]), 'data-to': key(w.to[0], 'in', w.to[1]), style: w.type ? tint(w.type) : undefined,
+      className: [w.type ? 'd' : 'o', w.from[1] === 'error' && 'bad', line === w.id ? 'sel' : hot === w.id ? 'hot' : taken.includes(w.id) && 'was'].filter(Boolean).join(' ') }, h('path', { className: 'hit' }), h('path', { className: 'w' }));
+    const can = drag && drag.kind === 'wire' && drag.can;
+    useLayoutEffect(() => {
+      world.current.querySelectorAll('.rpg-port.can, .rpg-port.src').forEach((e) => e.classList.remove('can', 'src'));
+      if (drag && drag.kind === 'wire') world.current.querySelectorAll('[data-port]').forEach((e) => { if (e.dataset.port === key(drag.sid, drag.side, drag.id)) e.classList.add('src'); else if (can && can.includes(e.dataset.port)) e.classList.add('can'); });
+    });
+
+    // --- panel ---
+    const hints = (id) => {
+      const of = (name, x) => ({ name, kind: (x && x.kind) || 'any', outputs: (x && x.fields) || [] });
+      const all = Object.entries(macro.names).map(([name, x]) => of(name, x)); const around = [];
+      for (let p = parents[id]; p; p = parents[p]) around.push(steps[p].block);
+      if (around.includes('each')) all.push(of('item'));
+      if (around.length) all.push({ name: 'i', kind: 'number', outputs: [] });
+      return all;
+    };
+    const macros = data.macros.filter((x) => x.id !== macro.id);
+    const ctx = { macro, wires, edit, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true) };
+    const chosenLine = line && wires.find((w) => w.id === line);
+    const tail = () => {        // nagrane kroki dołączają się na końcu głównej drogi
+      let at = (macro.steps.find((s) => s.block === 'input') || {}).id;
+      for (let n = 0; at && n < count; n++) { const ways = (macro.ports[at] || []).filter((p) => p.side === 'out' && !p.type && !p.inner && p.id !== 'error'); const way = ways.find((p) => p.id === 'all') || ways[0]; const w = way && wires.find((q) => q.from[0] === at && q.from[1] === way.id); if (!w || w.to[1] !== 'enter') break; at = w.to[0]; }
+      return at;
+    };
+    const recordAt = () => { const id = alone && !['memory', 'result'].includes(steps[alone].block) ? alone : tail(); return id ? { after: id } : {}; };
+    const goLive = (p) => edit('live', { on: true, back: document.title, ...p });
+    const whereIs = (p) => (p.after ? `Nowe klocki trafią za ${numbers[p.after] || '…'}. ${steps[p.after] ? nameAt(p.after) : ''}.` : p.inside ? `Nowe klocki trafią do ramki ${numbers[p.inside] || ''}.` : '');
+    const panel = help && byName[help] ? h(React.Fragment, null, h('div', { className: 'rpw-row' }, h(BlockIcon, { block: byName[help] }), h('h2', { className: 'rpw-grow' }, byName[help].title), h(Btn, { onClick: () => setHelp(null) }, 'Zamknij')), h(Help, { block: byName[help], open: true }))
+      : folding && sel.length ? h(Fold, { count: sel.length, onFold: fold, onClose: () => setFolding(false) })
+        : chosenLine ? h(React.Fragment, null, h('h2', null, chosenLine.type ? 'Linia danych' : 'Linia kolejności'), h('p', null, `Z: ${numbers[chosenLine.from[0]]}. ${nameAt(chosenLine.from[0])}`), h('p', null, `Do: ${numbers[chosenLine.to[0]]}. ${nameAt(chosenLine.to[0])}`), chosenLine.type && h('p', { className: 'rpw-soft' }, `Rodzaj: ${typeName(chosenLine.type)}`), h(Btn, { danger: true, onClick: removeNow }, 'Usuń linię'))
+          : alone ? h(BlockPanel, { key: alone, ctx, step: steps[alone], block: byName[steps[alone].block] })
+            : sel.length ? h('div', { className: 'rpw-box' }, h('strong', { role: 'status' }, `Zaznaczone klocki: ${sel.length}`), h(Btn, { main: true, onClick: () => setFolding(true) }, 'Zwiń w jeden klocek'), h(Btn, { onClick: duplicate }, 'Powiel'), h(Btn, { danger: true, onClick: removeNow }, 'Usuń'))
+              : h(React.Fragment, null,
+                h('div', null, h(Draft, { className: 'rpw-plain rpw-name', 'aria-label': 'Nazwa makra', value: macro.name, onSave: (t) => edit('edit', { name: t }) }),
+                  h(Draft, { className: 'rpw-plain rpw-soft', 'aria-label': 'Opis makra', multiline: true, value: macro.desc, onSave: (t) => edit('edit', { desc: t }), placeholder: 'Dopisz jedno zdanie, po którym rozpoznasz to makro.' })),
+                h(Params, { macro, edit }),
+                run && run.log.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Dziennik'), h('div', { className: 'rpw-out' }, run.log.map((l) => shorted(l.text)).join('\n'))),
+                macro.result && h('div', { className: 'rpg-sep' }, h('h3', null, 'Wynik makra'), h('div', { className: 'rpw-out' }, Object.entries(macro.result).map(([k, x]) => `${k}: ${show(x)}`).join('\n'))),
+                h('div', { className: 'rpg-sep rpw-soft' }, h('p', null, 'Przeciągnij linię z kropki na kropkę. Upuszczona w pustym miejscu pokaże pasujące klocki.'), h('p', null, 'Shift i przeciąganie zaznacza wiele klocków, Delete usuwa, Ctrl+D powiela, Ctrl+Z cofa. Kółko myszy przybliża.')),
+                h('details', { className: 'rpg-sep' }, h('summary', null, 'Co widzi model'), h('pre', { className: 'rpw-out rpw-model' }, data.text)),
+                h('div', { className: 'rpw-row' }, sure ? h(React.Fragment, null, h('span', null, 'Usunąć całe makro?'), h(Btn, { danger: true, onClick: remove }, 'Usuń'), h(Btn, { onClick: () => setSure(false) }, 'Zostaw')) : h(Btn, { danger: true, onClick: () => setSure(true) }, 'Usuń makro')));
+    const canRecord = byName.window && !recording && !macro.live && !running;
+    const box = drag && drag.kind === 'box' && { left: Math.min(drag.from[0], drag.to[0]) * v.z + v.x, top: Math.min(drag.from[1], drag.to[1]) * v.z + v.y, width: Math.abs(drag.from[0] - drag.to[0]) * v.z, height: Math.abs(drag.from[1] - drag.to[1]) * v.z };
+    const center = () => { const r = stage.current.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
+    return h('div', { className: ['rpg', palette && 'has-palette', !wide && 'is-narrow'].filter(Boolean).join(' ') }, h('style', null, CSS),
+      palette && h('div', { className: 'rpg-side is-left', role: 'region', 'aria-label': 'Klocki' }, h(Palette, { blocks: data.blocks, macros, onPick: (g) => { pickBlock(g); if (!wide) setPalette(false); }, onHelp: setHelp })),
+      h('div', { ref: stage, className: ['rpg-stage', drag && drag.kind === 'pan' && 'is-pan', drag && drag.kind === 'wire' && 'is-wiring'].filter(Boolean).join(' '), tabIndex: 0, role: 'application', 'aria-label': 'Graf makra', onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: () => setDrag(null), onKeyDown: keys, onDragOver: (e) => { if (e.dataTransfer.types.includes('text/rpg')) e.preventDefault(); }, onDrop: drop,
+        style: { backgroundPosition: `${v.x}px ${v.y}px` } },
+      h('div', { ref: world, className: 'rpg-world', style: { transform: `translate(${v.x}px, ${v.y}px) scale(${v.z})` } }, frames.map(node),
+        h('svg', { ref: svg, className: 'rpg-wires', 'aria-hidden': true }, wires.filter((w) => !w.type || !quiet || near(w)).map(path),
+          drag && drag.kind === 'wire' && h('g', { className: drag.type ? 'd' : 'o', style: drag.type ? tint(drag.type) : undefined, 'data-from': drag.side === 'out' ? key(drag.sid, 'out', drag.id) : 'mouse', 'data-to': drag.side === 'out' ? 'mouse' : key(drag.sid, 'in', drag.id) }, h('path', { className: 'w' }))),
+        nodes.map(node)),
+      box && h('div', { className: 'rpg-box', style: box }),
+      h('div', { className: 'rpg-tools' }, h(Btn, { onClick: back }, h(Icon, { d: 'M10 3L5 8l5 5' }), backTo || 'Biblioteka'), h(Btn, { 'aria-pressed': palette, onClick: () => setPalette(!palette) }, palette ? 'Ukryj klocki' : 'Klocki'),
+        running ? h(Btn, { onClick: () => edit('stop', {}) }, 'Zatrzymaj') : h(Btn, { main: true, onClick: () => edit('run', {}) }, 'Uruchom'),
+        h(Btn, { disabled: !macro.can_undo, onClick: () => edit('undo', {}) }, 'Cofnij'),
+        canRecord && h(Btn, { onClick: () => setRecording(recordAt()) }, 'Nagrywaj')),
+      h('div', { className: 'rpg-zoom' }, h(Btn, { onClick: () => setQuiet(!quiet) }, quiet ? 'Linie danych: przy zaznaczonym' : 'Linie danych: wszystkie'), h(Btn, { square: true, 'aria-label': 'Pomniejsz', onClick: () => zoom(0.8, ...center()) }, '−'), h(Btn, { square: true, 'aria-label': 'Powiększ', onClick: () => zoom(1.25, ...center()) }, '+'), h(Btn, { onClick: fit }, 'Całość')),
+      pop && h('div', { className: 'rpg-pop', style: { left: pop.left, top: pop.top }, role: 'dialog', 'aria-label': 'Dodaj klocek do linii' }, h(Palette, { blocks: data.blocks, only: pop.only, macros, onPick: fromPop, autoFocus: true }))),
+      h('div', { className: 'rpg-side is-right', role: 'region', 'aria-label': 'Ustawienia i przebieg' },
+        h(RunBar, { macro, edit, blocks: data.blocks, numbers }),
+        macro.live ? h(LiveRecorder, { live: macro.live, where: whereIs(macro.live.place || {}), onStop: () => { setRecording(null); edit('live', { on: false }); } })
+          : recording && h(Recorder, { macro: macro.id, place: recording, whereIs, onClose: () => setRecording(null), onLive: goLive }),
+        panel));
+  };
+}
 /*
  * engine/web/window.js — okno z klockami.
  *
@@ -252,6 +903,41 @@ function createMacroWindow(React, api) {
     [/^this page shows the macro window.*/s, () => 'Na tej stronie jest okno makr, a makro nie może w nim pracować. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
     [/^the macro waits for an answer.*/s, () => 'Makro czeka na odpowiedź.'],
   ];
+  // komunikaty grafu, patrz engine/graph.py
+  ERRORS.unshift(
+    [/^an order line and a data line.*/, () => 'Gruba linia kolejności i cienka linia danych nie łączą się ze sobą.'],
+    [/^a block can't be joined with itself/, () => 'Klocek nie może łączyć się sam ze sobą.'],
+    [/^an order line can't cross.*/, () => 'Linia kolejności nie przechodzi przez brzeg ramki. Użyj kropek na jej krawędzi.'],
+    [/^this would run in circles.*/, () => 'To zrobiłoby pętlę bez końca. Do powtarzania służy ramka „Powtórz” albo „Dla każdego”.'],
+    [/^a value leaves a loop.*/, () => 'Wartość z wnętrza pętli wychodzi na zewnątrz przez Pamięć, bo w każdym obrocie jest inna.'],
+    [/^these calculations would need.*/, () => 'Te obliczenia czekałyby na siebie nawzajem.'],
+    [/^a calculation has no moment.*/, () => 'Obliczenie nie ma własnej chwili w makrze, więc zapisz je klockiem „Zmień pamięć”.'],
+    [/^(\S+) doesn't fit (\S+)$/, () => 'Te kropki mają różne rodzaje danych i nie pasują do siebie.'],
+    [/^parallel ways can't meet.*/, () => 'Drogi klocka „Naraz” nie mogą się spotkać. Poprowadź linię z „wszystkie gotowe”, tam makro czeka na wszystkie.'],
+    [/^one of the parallel ways can't end the round.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć obrotu. Poprowadź linię z „wszystkie gotowe”.'],
+    [/^one of the parallel ways can't end the macro.*/, () => 'Jedna droga klocka „Naraz” nie może skończyć makra. Wstaw „Wynik” za „wszystkie gotowe”.'],
+    [/^a graph needs exactly one input.*/, () => 'Graf musi mieć dokładnie jeden klocek „Wejście”.'],
+    [/^\{(.+?)\} is not in memory and has no line/, (a) => `{${a}} nie ma w Pamięci ani wśród parametrów i nie prowadzi do niego linia.`],
+    [/^(\w+(?:, \w+)*) is empty$/, () => 'Wymagane pole jest puste. Wpisz wartość albo podłącz linię.'],
+    [/^(\w+) in memory is still empty/, (a) => `Zmienna ${a} w Pamięci jest jeszcze pusta.`],
+    [/^step (\d+) \((\w+)\) has not given its result yet/, (a) => `Klocek ${a} jeszcze nie pracował, więc nie ma jego wyniku.`],
+    [/^there is no '(.+?)' in memory.*/, (a) => `W Pamięci nie ma zmiennej „${a}”.`],
+    [/^(.+?) must be one of (.*); got (.*)/s, (a, b) => `${a}: wybierz jedno z: ${b}.`],
+    [/^every row needs its own name/, () => 'Każdy wiersz musi mieć własną nazwę.'],
+    [/^this (?:question has no buttons|block has no ways yet)/, () => 'Dodaj temu klockowi co najmniej jeden wiersz.'],
+    [/^answer with one of: (.*)/, (a) => `Odpowiedz jednym z: ${a}.`],
+    [/^the selected blocks start in more than one place.*/, () => 'Zaznaczone klocki zaczynają się w kilku miejscach. Zaznacz klocki, które idą jeden po drugim.'],
+    [/^the selected blocks must be in the same loop.*/, () => 'Zaznacz klocki z tej samej ramki albo same klocki spoza ramek.'],
+    [/^select (?:the blocks to fold first|at least one block).*/, () => 'Zaznacz klocki, które coś robią. „Wejście”, „Wynik” i „Pamięć” zostają na zewnątrz.'],
+    [/^a macro can't be a block inside itself|^macro '.*' would run itself/, () => 'Makro nie może być klockiem w samym sobie.'],
+    [/^this macro is a block in (.*); remove it there first/, (a) => `To makro jest klockiem w: ${a.replace(/'/g, '')}. Najpierw usuń je tam.`],
+    [/^the run of '(.*)' stands in step (\d+).*/s, (a, b) => `Makro „${a}” stoi w kroku ${b} tego makra. Najpierw wybierz w nim „Od początku”.`],
+    [/^the input block stays outside.*/, () => 'Klocek „Wejście” zostaje poza ramkami.'],
+    [/^this block has no dot that fits.*/, () => 'Ten klocek nie ma kropki, która pasuje do tej linii.'],
+    [/^in a graph run the macro again.*/, () => 'W grafie uruchom makro jeszcze raz od początku.'],
+    [/^(.+) can depend only on another parameter.*/, (a) => `${a} może zależeć tylko od parametru z listą do wyboru.`],
+    [/^nothing to undo/, () => 'Nie ma czego cofnąć.'],
+  );
   const polish = (text) => {
     for (const [pattern, say] of ERRORS) { const m = pattern.exec(text); if (m) return say(...m.slice(1)); }
     return text;
@@ -553,7 +1239,7 @@ function createMacroWindow(React, api) {
       if (!missing) onAdd({ block: block.name, args, save_as: saveAs.trim() }).then((ok) => ok && onClose());
     };
     return h('form', { className: 'rpw-box', onSubmit: submit, onFocus: last.onFocus },
-      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, atPlace(block.name, args) ? AT_PLACE : block.title)), h(Io, { block, name: saveAs }),
+      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, atPlace(block.name, args) ? AT_PLACE : block.title)), h(Help, { block }), h(Io, { block, name: saveAs }),
       h('div', { className: 'rpw-fields' }, block.fields.filter((f) => !f.advanced && visible(f, args, block.fields)).map((f, i) => h(Field, { key: f.name, name: f.name }, ((() => {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
@@ -740,6 +1426,13 @@ function createMacroWindow(React, api) {
       shot && h(Look, { shot, busy, mark, label: 'Podgląd okna: kliknij, żeby wykonać', onPoint: point }));
   }
 
+  /* Pomoc z configu klocka: pierwszy akapit od razu, reszta po rozwinięciu. */
+  function Help({ block, open }) {
+    if (!block || !block.help) return null;
+    const [first, ...rest] = block.help.split('\n\n');
+    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, h('p', null, first),
+      rest.length > 0 && h('details', { open: !!open }, h('summary', null, 'Więcej o tym klocku'), rest.map((t, i) => h('p', { key: i, style: { marginTop: 6 } }, t))));
+  }
   function StepImage({ macro, step, stamp }) {
     const [url, setUrl] = useState(null);
     useEffect(() => {
@@ -845,7 +1538,7 @@ function createMacroWindow(React, api) {
         h(Btn, { onClick: () => ctx.edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),
       wrong.length > 0 && !open && h('div', { className: 'rpw-row rpw-mark', style: { color: 'var(--amber)' } }, polish(wrong[0].text)),
       open && h('div', { className: 'rpw-edit', onFocus: last.onFocus },
-        wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))), block && h(Io, { block, name: step.save_as }),
+        h(Help, { block }), wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))), block && h(Io, { block, name: step.save_as }),
         state.error && h('p', { className: 'rpw-alert' }, polish(state.error)),
         locked ? h('p', { className: 'rpw-soft' }, 'Ten krok właśnie działa, więc jest zablokowany dla Ciebie i dla modelu. Pozostałe możesz zmieniać.')
           : h(React.Fragment, null,
@@ -895,14 +1588,17 @@ function createMacroWindow(React, api) {
     for (const s of steps) for (const b of ['steps', 'else']) { const found = s[b] && siblingsBefore(s[b], id); if (found) return found; }
     return null;
   };
-  function RunBar({ macro, edit, blocks, numbers }) {
+  function RunBar({ macro, edit: change, blocks, numbers }) {
     const run = macro.run;
+    // gdy makro stoi w środku klocka „Makro”, poprawka kroku dotyczy tamtego makra
+    const inner = run && run.inside && run.inside[run.inside.length - 1];
+    const edit = (op, args) => change(op, inner && op === 'change' ? { ...args, macro: inner.macro } : args);
     const status = !run || (run.status === 'done' && !Object.keys(run.steps).length) ? 'idle' : run.status;      // kroki robione osobno to jeszcze nie uruchomienie
     const [answer, setAnswer] = useState('');
     const question = run && run.ask;
     const [start, setStart] = useState('');
     useEffect(() => { setAnswer(''); setStart(''); }, [question && question.step, status]);
-    const earlier = (run && run.at && siblingsBefore(macro.steps, run.at)) || [];
+    const earlier = (run && run.at && !macro.wires && siblingsBefore(macro.steps, run.at)) || [];
     const from = start ? { start } : {};
     const nameOfStep = (s) => { const b = blocks.find((x) => x.name === s.block); return `${numbers[s.id]}. ${s.title || (b ? b.title : s.block)}`; };
     const reply = (text) => edit('resume', { answer: text });
@@ -961,7 +1657,7 @@ function createMacroWindow(React, api) {
       h(Btn, { onClick: clear }, 'Odznacz')));
   }
 
-  function Editor({ data, edit, back, remove }) {
+  function Editor({ data, edit, back, backTo, remove, toGraph }) {
     const macro = data.macro;
     const run = macro.run;
     const [tab, setTab] = useState('blocks');
@@ -998,7 +1694,7 @@ function createMacroWindow(React, api) {
     const ctx = { macro: macro.id, record: canRecord && setRecording, live: goLive, names: macro.names, problems: macro.problems, best: data.best, blocks: data.blocks, byName, numbers, parents, hintsIn, states: run ? run.steps : {}, frames: run ? run.frames : {}, open, setOpen, edit, drag, picked, pick,
       drop: (place) => { const step = drag.current; drag.current = null; if (step && !step.includes(place.before || place.after || place.inside)) edit('move', { step, ...place }); } };
     return h('div', { className: 'rpw-pane rpw-main' },
-      back && h(Btn, { onClick: back, style: { alignSelf: 'flex-start' } }, h(Icon, { d: 'M10 3L5 8l5 5' }), 'Biblioteka'),
+      back && h(Btn, { onClick: back, style: { alignSelf: 'flex-start' } }, h(Icon, { d: 'M10 3L5 8l5 5' }), backTo || 'Biblioteka'),
       h('div', null,
         h(Draft, { className: 'rpw-plain rpw-name', 'aria-label': 'Nazwa makra', value: macro.name, onSave: (v) => edit('edit', { name: v }) }),
         h(Draft, { className: 'rpw-plain rpw-soft', 'aria-label': 'Opis makra', multiline: true, value: macro.desc, onSave: (v) => edit('edit', { desc: v }),
@@ -1009,6 +1705,7 @@ function createMacroWindow(React, api) {
         h('button', { type: 'button', 'aria-pressed': tab === 'blocks', onClick: () => setTab('blocks') }, 'Klocki'),
         h('button', { type: 'button', 'aria-pressed': tab === 'model', onClick: () => setTab('model') }, 'Co widzi model')),
       byName.window && !recording && !macro.live && h(Btn, { disabled: !!run && run.status === 'running', onClick: () => setRecording({}) }, 'Nagrywaj na podglądzie'),
+      macro.steps.length > 0 && h(Btn, { onClick: toGraph, title: 'Zrobi kopię w edytorze z klockami i liniami. To makro zostanie bez zmian.' }, 'Otwórz jako graf'),
       marks > 1 && h(Btn, { onClick: () => edit('accept', {}) }, 'Zostaw wszystkie zmiany modelu')),
       macro.live ? h(LiveRecorder, { live: macro.live, where: whereIs(macro.live.place), onStop: () => { setRecording(null); edit('live', { on: false }); } })
         : recording && h(Recorder, { macro: macro.id, place: recording, whereIs, onClose: () => setRecording(null), onLive: goLive }),
@@ -1021,17 +1718,21 @@ function createMacroWindow(React, api) {
         : h(Btn, { danger: true, onClick: () => setSure(true) }, 'Usuń makro')));
   }
 
-  function Library({ data, cur, pick, create }) {
+  function Library({ data, cur, pick, create, createGraph }) {
     return h('div', { className: 'rpw-pane' },
-      h('div', { className: 'rpw-row' }, h('h2', { className: 'rpw-grow' }, 'Makra'), h(Btn, { onClick: create }, 'Nowe makro')),
+      h('div', { className: 'rpw-row' }, h('h2', { className: 'rpw-grow' }, 'Makra'), h(Btn, { onClick: create }, 'Nowe makro'), h(Btn, { onClick: createGraph }, 'Nowy graf')),
       data.macros.length === 0 && h('p', { className: 'rpw-soft' }, 'Nie ma jeszcze żadnego makra. Utwórz je tutaj albo poproś o to model.'),
       data.macros.map((m) => h('button', { key: m.id, type: 'button', className: 'rpw-item', 'aria-current': m.id === cur, onClick: () => pick(m.id) },
         h('strong', null, m.name), m.desc && h('span', { className: 'rpw-soft' }, m.desc),
-        h('span', { className: 'rpw-soft' }, `Kroki: ${m.count}` + ({ running: ', działa', failed: ', stoi na błędzie', waiting: ', czeka na odpowiedź', stopped: ', wstrzymane' }[m.status] || '')))));
+        h('span', { className: 'rpw-soft' }, (m.graph ? `Graf, klocki: ${m.count}` : `Kroki: ${m.count}`) + ({ running: ', działa', failed: ', stoi na błędzie', waiting: ', czeka na odpowiedź', stopped: ', wstrzymane' }[m.status] || '')))));
   }
+
+  const tone = (block) => TONES[block && block.kind] || TONES.action;
+  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
 
   return function MacroWindow() {
     const [cur, setCur] = useState(null);
+    const [trail, setTrail] = useState([]);         // z których makr weszło się tu przez klocek „Makro”
     const [data, setData] = useState(null);
     const [error, setError] = useState('');
     const [offline, setOffline] = useState('');
@@ -1084,20 +1785,22 @@ function createMacroWindow(React, api) {
       document.addEventListener('keydown', stop);
       return () => document.removeEventListener('keydown', stop);
     }, [working, edit]);
-    const create = () => {
-      const used = data.macros.map((m) => m.name.toLowerCase()); let name = 'Nowe makro';
-      for (let n = 2; used.includes(name.toLowerCase()); n++) name = `Nowe makro ${n}`;
-      send('create', { name }).then((r) => r && setCur(r.id));
-    };
+    const freeName = (base) => { const used = data.macros.map((m) => m.name.toLowerCase()); let name = base; for (let n = 2; used.includes(name.toLowerCase()); n++) name = `${base} ${n}`; return name; };
+    const create = () => send('create', { name: freeName('Nowe makro') }).then((r) => r && setCur(r.id));
 
     const chosen = data && data.macro && data.macro.id === cur;
-    const library = data && h(Library, { data, cur, pick: (id) => { setError(''); setCur(id); }, create });
-    const editor = chosen && h(Editor, { key: cur, data, edit, back: wide ? null : () => { setError(''); setCur(null); }, remove: () => edit('delete', {}).then((ok) => ok && setCur(null)) });
-    return h('div', { className: 'rpw', ref: root }, h('style', null, CSS),
+    const library = data && h(Library, { data, cur, pick: (id) => { setError(''); setTrail([]); setCur(id); }, create, createGraph: () => send('graph', { name: freeName('Nowy graf') }).then((r) => r && setCur(r.id)) });
+    const isGraph = chosen && !!data.macro.wires;
+    const last = trail.length ? data && data.macros.find((m) => m.id === trail[trail.length - 1]) : null;
+    const back = () => { setError(''); setTrail(trail.slice(0, -1)); setCur(last ? last.id : null); };
+    const remove = () => edit('delete', {}).then((ok) => ok && back());
+    const editor = chosen && (isGraph ? h(GraphEditor, { key: cur, data, edit, send, wide, back, backTo: last && `Wróć: ${last.name}`, remove, open: (id) => { setError(''); setTrail([...trail, cur]); setCur(id); } })
+      : h(Editor, { key: cur, data, edit, back: wide && !last ? null : back, backTo: last && `Wróć: ${last.name}`, remove, toGraph: () => send('graph', { macro: cur }).then((r) => { if (r) { setTrail([]); setCur(r.id); } }) }));
+    return h('div', { className: 'rpw' + (isGraph ? ' rpw-full' : ''), ref: root }, h('style', null, CSS),
       offline && h('p', { className: 'rpw-alert', role: 'alert', style: { margin: 16 } }, offline),
       error && h('div', { className: 'rpw-alert rpw-row', role: 'alert', style: { margin: 16, position: 'sticky', top: 8, zIndex: 3 } }, h('span', { className: 'rpw-grow' }, error), h(Btn, { onClick: () => setError('') }, 'Zamknij')),
       !data ? !offline && h('p', { className: 'rpw-pane rpw-soft' }, 'Łączę z silnikiem…')
-        : wide ? h('div', { className: 'rpw-cols' }, h('div', { className: 'rpw-side' }, library),
+        : wide && !isGraph ? h('div', { className: 'rpw-cols' }, h('div', { className: 'rpw-side' }, library),
           editor || h('div', { className: 'rpw-pane rpw-main rpw-soft' }, cur ? 'Otwieram…' : 'Wybierz makro z listy albo utwórz nowe.'))
           : editor || (cur ? h('p', { className: 'rpw-pane rpw-soft' }, 'Otwieram…') : library));
   };
