@@ -128,7 +128,7 @@ class _Screen:
         self.monitors = [(m.x, m.y, m.width_in_pixels, m.height_in_pixels) for m in randr.get_monitors(self.root).monitors] \
             or [(0, 0, self.size.width, self.size.height)]
         self.edges = [self._window() for _ in range(4)]
-        self.bar, self.shown, self.mouse, self.at_top, self.place = self._window(), False, None, False, None
+        self.bar, self.shown, self.mouse, self.at = self._window(), False, None, None
         self.lock = threading.RLock()
 
     def _window(self):
@@ -177,7 +177,8 @@ class _Screen:
         w, h = self.wide
         left, low, high = mx + (mw - w) // 2, my + mh - h - 64, my + 12
         top = low - 40 <= y and left - 40 <= x < left + w + 40
-        self.bar.configure(x=left, y=high if top else low)
+        self.at = [left, high if top else low, w, h]
+        self.bar.configure(x=self.at[0], y=self.at[1])
 
     def rested(self, where: dict | None) -> None:
         with self.lock:
@@ -202,7 +203,7 @@ def main() -> None:
     def tell(where: dict | None) -> None:
         screen.rested(where)
         if where:
-            print(json.dumps(where), flush=True)
+            print(json.dumps({**where, "bar": screen.at}), flush=True)     # będzie w tym miejscu na zrzucie
     eyes = threading.Thread(target=_kwin.watch, args=(tell, lambda: going))
     eyes.start()
     print("ready", flush=True)

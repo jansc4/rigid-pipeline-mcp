@@ -435,6 +435,14 @@ def test_frame_bar_and_undo_while_recording(engine, pc, press, monkeypatch):
             time.sleep(0.02)
         box, seen = live.overlay.frames[-1]
         assert seen is found and box[0] <= x < box[0] + box[2]
+    live.seen["bar"] = [60, 60, 100, 30]                # na starym obrazie element pod myszą zasłaniał pasek
+    live.seen["image"][:] = 0
+    live.overlay.frames.clear()
+    live.overlay.rested({**press.where, "x": 90, "y": 72})
+    end = time.monotonic() + 3
+    while not live.overlay.frames and time.monotonic() < end:
+        time.sleep(0.02)
+    assert [found for _, found in live.overlay.frames] == [True]
     live.where = None                                   # dalej tylko zrzuty do kroków, a na nich nie ma paska
     time.sleep(0.2)
     hidden.clear()

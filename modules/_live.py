@@ -159,7 +159,7 @@ class Live:
                 continue
             try:
                 before, drawn = self.seen, None
-                if before and before["under"] == where["under"]:
+                if before and before["under"] == where["under"] and not _within(before["bar"], where):
                     drawn = self._outline(where, before["image"])
                 if (settling := self.done + SETTLING - time.monotonic()) > 0:
                     time.sleep(settling)
@@ -168,7 +168,7 @@ class Live:
                 if image is not None and not self.busy:
                     if drawn:
                         _erase(image, before["image"], drawn)
-                    self.seen = {"under": where["under"], "image": image}
+                    self.seen = {"under": where["under"], "image": image, "bar": where.get("bar")}
                     if where is self.where:
                         self._outline(where, image)
             except (ValueError, RuntimeError, OSError):
@@ -256,6 +256,11 @@ class Live:
                     unwrap_msg(bus.send_and_get_reply(new_method_call(_NOTES, "CloseNotification", "u", (self.note,)), timeout=2))
         except Exception:
             pass                                    # bez powiadomień też da się nagrywać
+
+
+def _within(box: list[int] | None, where: dict, around: int = 60) -> bool:
+    """Czy mysz jest w miejscu, które na tamtym obrazie zasłaniał nasz pasek."""
+    return bool(box) and all(a - around <= p < a + size + around for a, size, p in ((box[0], box[2], where["x"]), (box[1], box[3], where["y"])))
 
 
 def _erase(image, clean, box: list[int]) -> None:
