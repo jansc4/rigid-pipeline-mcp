@@ -47,7 +47,7 @@ def result(block: Block, args: dict, names: dict[str, Known]) -> Known | None:
         options = args.get("options") or []
         wanted = options if isinstance(options, list) else str(options).splitlines()
         return Known("record", None if m.has_ref(options) else {str(o).strip(): (str(o).strip(), "text") for o in wanted if str(o).strip()})
-    return Known(block.gives.kind, dict(block.outputs) or None)
+    return Known(block.result_kind(args), dict(block.outputs) or None)
 
 
 def _of(value: Any) -> Known:

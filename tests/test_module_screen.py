@@ -1,12 +1,14 @@
 """Klocki ekranowe i nagrywanie na sztucznym pulpicie: bez KDE, myszy i schowka."""
 
 import json
+import threading
 import time
 
 import cv2
 import numpy as np
 import pytest
 
+from engine import macros as m
 from engine.blocks import Context
 from engine.core import Engine
 from engine.macros import MacroError
@@ -686,3 +688,79 @@ def test_tight_frame_between_avatar_and_buttons_takes_the_whole_word():
     wanted = page("silverwolf")[y:y + h, x:x + w]
     assert margin and pic.same_look(page("silverwolf"), wanted, margin)[0] >= 95
     assert all(pic.same_look(page(n), wanted, margin)[0] < pic.SAME_LOOK for n in ("silverwolf_", "silverwolf92", "silverwolves"))
+
+
+# --- patrzenie na ramkę ----------------------------------------------------
+
+@pytest.fixture
+def framed(engine, do):
+    """Ramka 80x40 w oknie, w pustym miejscu pulpitu (250, 200)."""
+    shot = do("window", name="Opera")["shot"]
+
+    def _framed(block, **args):
+        return do(block, at={"shot": shot, "x": 230, "y": 180, "w": 80, "h": 40}, **args)
+    return _framed
+
+
+def test_watch_sees_a_change_in_an_empty_frame_and_ignores_the_rest(pc, framed):
+    later = threading.Timer(0.5, lambda: pc.shown.update(a=(260, 210)))
+    pc.shown["b"] = (60, 100)
+    later.start()
+    done = framed("watch", timeout=5)
+    assert done["ok"] and done["output"] == "yes" and done["shot"]
+    assert pc.clicks() == [] and not [e for e in pc.events if e[0] == "key"]
+
+
+def test_watch_gives_up_politely_and_follows_the_window(pc, framed):
+    later = threading.Timer(0.2, lambda: pc.shown.update(b=(60, 150)))
+    later.start()
+    assert framed("watch", timeout=0.6)["output"] == "no"
+    pc.window = [40, 40, 400, 300]                      # samo przesunięcie okna to nie zmiana
+    assert framed("watch", since="marked", timeout=0)["output"] == "no"
+    pc.window = [40, 40, 150, 100]
+    assert "draw the frame again" in framed("watch", since="marked", timeout=0)["error"]
+    assert "needs a timeout" in framed("watch", timeout=0)["error"]
+
+
+def test_watch_in_a_loop_compares_with_the_previous_round(pc, engine, framed):
+    framed("watch", since="last", timeout=0)
+    at = m.find(engine.macros["w"], engine.macros["w"]["steps"][-1]["id"])["args"]["at"]
+    engine.op_remove("user", "w", 2)
+    engine.op_add("user", "w", {"block": "repeat", "args": {"times": 3}})
+    engine.op_add("user", "w", {"block": "watch", "args": {"at": at, "since": "last", "timeout": 0}, "save_as": "z"}, inside=2)
+    engine.op_add("user", "w", {"block": "log", "args": {"text": "{z}"}}, inside=2)
+    engine.op_add("user", "w", {"block": "wait", "args": {"seconds": 0.4}}, inside=2)
+    log = lambda: [line["text"] for line in engine.runs["w"]["log"]]  # noqa: E731
+    for _ in range(2):                                  # nowe uruchomienie zaczyna od nowa
+        pc.shown["a"] = (60, 60)
+        engine.op_run("user", "w")
+        engine.wait("w", 8)
+        engine.op_allow("user", "w")
+        while len(log()) < 1:
+            time.sleep(0.02)
+        pc.shown["a"] = (260, 210)
+        engine.wait("w", 8)
+        assert engine.runs["w"]["status"] == "done", engine.runs["w"]["error"]
+        assert log() == ["no", "yes", "no"]
+
+
+def test_read_text_gives_text_or_a_number(monkeypatch, framed):
+    monkeypatch.setattr("modules._reading.read", lambda home, image, progress: "Pozostało: 1 234,50 zł" if image.shape[:2] == (40, 80) else "zła ramka")
+    assert framed("read_text")["output"] == "Pozostało: 1 234,50 zł"
+    assert framed("read_text", what="number")["output"] == 1234.5
+    monkeypatch.setattr("modules._reading.read", lambda *a: "")
+    assert framed("read_text")["output"] == ""
+    assert "no number" in framed("read_text", what="number")["error"]
+
+
+@pytest.mark.parametrize("text, value", [("37% (12 s)", 37), ("−5,5 °C", -5.5), ("12 345 678", 12345678), ("12 40", 12), ("1 234 zł", 1234), ("brak", None)])
+def test_first_number(text, value):
+    from modules._reading import first_number
+    assert first_number(text) == value
+
+
+def test_alphabet_comes_from_the_model_file():
+    from modules._reading import _alphabet
+    chars = "\n".join("abą" * 60).encode()
+    size = bytes([len(chars) & 127 | 128, len(chars) >> 7])
+    assert _alphabet(b"x\n\x09character\x12" + size + chars + b"rest") == ["", *"abą" * 60, " "]
