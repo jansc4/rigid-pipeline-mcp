@@ -64,6 +64,8 @@ class Live:
         self.where: dict | None = None  # gdzie stoi mysz
         self.seen: dict | None = None   # ostatni obraz do szukania ramki
         self.page: dict | None = None   # element strony pod myszą, gdy stoi ona w self.where
+        self.rested = 0.0               # od kiedy
+        self.after: tuple | None = None # gdzie stała mysz przy ostatnim kliku myszą; może tam być menu
         self.corners: dict[str, list[tuple[float, float]]] = {}     # okno -> gdzie w nim zaczyna się strona
         self.hints = HINTS
         self.done = 0.0                 # kiedy skończył się ostatni krok
@@ -135,6 +137,7 @@ class Live:
                 problem = self._choose(desk.window_info(seen["under"])) or self._do(step)
                 self.page = None if problem or key != "f8" else {"stale": seen}
             else:
+                self.after = (seen["x"], seen["y"], seen["under"])
                 problem = self._record(key, seen)
         finally:
             if self.fresh:
@@ -169,15 +172,18 @@ class Live:
         page = self.page
         if page and page.get("at") == (where["x"], where["y"], where["under"]):
             return page
+        spot = (where["x"], where["y"], where["under"])
         window = desk.window_info(where["under"]) if where["under"] else None
-        if not matches(window) or self._ours(window):
+        if spot == self.after or not matches(window) or self._ours(window):
             return None
         try:
             seen = LINK.call("hover", 2, title=window["title"])
         except ValueError:                              # strona bez dostępu, np. ustawienia przeglądarki
             return None
+        here = self.where                               # mysz stoi, więc strona milczy: liczy się ostatni ruch przed postojem
+        still = 1000 * (time.monotonic() - self.rested) if here and (here["x"], here["y"], here["under"]) == spot else 0
         mouse, scale = seen and seen["mouse"], seen and seen["dpr"]
-        if not mouse or seen["state"] != "ok" or mouse["age"] > FRESH and not self._just_clicked(where):
+        if not mouse or seen["state"] != "ok" or mouse["age"] > FRESH + still and not self._just_clicked(where):
             return None
         x, y, w, h = window["rect"]
         corner = (where["x"] - mouse["x"] * scale - x, where["y"] - mouse["y"] * scale - y)
@@ -241,7 +247,7 @@ class Live:
             self._bar(*self.said)
 
     def _rested(self, where: dict | None) -> None:
-        self.where = where
+        self.where, self.rested = where, time.monotonic()
         if where is None:
             self.page = None
         self.moved.set()

@@ -327,7 +327,7 @@ def pages(web, monkeypatch):
             <div><button>Obserwuj</button> <button>Kopiuj</button></div><p id=opis>Opis pracy {n}</p><img src=/kot{n}.png width=200 height=150 alt="{author} kot {n}">
             <p><input aria-label=Szukaj value=las></p>"""
     recorder = object.__new__(live.Live)
-    recorder.page, recorder.corners, recorder.back = None, {}, ""
+    recorder.page, recorder.corners, recorder.back, recorder.where, recorder.after = None, {}, "", None, None
     window = {"id": "{o}", "title": "", "app": "chromium", "rect": [100, 50, 2000, 1500]}
     monkeypatch.setattr(live.desk, "window_info", lambda uid: {**window, "title": tab()["title"] + " - Chromium"})
     tab = lambda: own.LINK.call("front")            # noqa: E731
@@ -372,7 +372,12 @@ def test_what_covers_the_page_is_not_a_page_element(pages):
     assert over(20, 10, shift=60) is None                               # nad stroną leży menu, mysz jest gdzie indziej
     time.sleep(0.8)
     recorder.page = None
-    assert recorder._page_at({"x": 120, "y": 140, "under": "{o}"}) is None      # strona dawno nie widziała myszy
+    here = {"x": 120, "y": 140, "under": "{o}"}
+    assert recorder._page_at(here) is None                              # strona dawno nie widziała myszy
+    recorder.where, recorder.rested = here, time.monotonic() - 0.7
+    assert recorder._page_at(here)                                      # bo mysz od tamtej pory stoi
+    recorder.after = (120, 140, "{o}")
+    assert recorder._page_at(here) is None                              # tu przed chwilą był klik, więc może wisieć menu
 
 
 def test_only_the_extension_with_the_secret_gets_in(chrome):
