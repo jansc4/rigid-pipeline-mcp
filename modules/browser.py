@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlparse
 from engine.blocks import Gives, Module, choice, flag, folder, long_text, number, text
 from modules._chrome import Chrome, Lost, Page
 
-MODULE = Module("browser", "Przeglądarka")
+MODULE = Module("browser", "Przeglądarka", uses="browser")
 WAIT, NTH = "Ile sekund czekać na element", "Który z kolei, gdy pasuje kilka (0 = ma być jeden)"
 ELEMENT = "Napis na elemencie albo css:selektor"
 HOW = ("element: the text people see on it (a button's text, a field's label), or css:selector. If several fit, the error lists "

@@ -5,9 +5,12 @@ repeat, each, if, break i ask nie mają funkcji: zmieniają kolejność
 kroków, więc wykonuje je sam silnik (engine/core.py).
 """
 
+from dataclasses import replace
+
 from engine.blocks import Gives, Module, choice, items, long_text, number, text
 
 MODULE = Module("logic", "Logika")
+LOOP_EXITS = {"done": "koniec", "broken": "przerwano"}
 
 CONDITIONS = {
     "equals": "jest równe", "not_equals": "jest inne niż",
@@ -17,14 +20,14 @@ CONDITIONS = {
 }
 
 MODULE.add("repeat", "Powtórz", "Repeats the steps inside it. {i} is the current round, from 1.",
-           kind="logic", branches=("steps",), times=number("Ile razy", 2))
+           kind="logic", branches=("steps",), exits=LOOP_EXITS, times=number("Ile razy", 2))
 MODULE.add("each", "Dla każdego", "Runs the steps inside it once per item of a list. {item} is the current item, "
            "{i} its number. list: a JSON list, text with one item per line, or a saved list such as {files}.",
-           kind="logic", branches=("steps",), list=items("Lista"))
+           kind="logic", branches=("steps",), exits=LOOP_EXITS, list=items("Lista"))
 MODULE.add("if", "Jeśli", "Runs the steps inside it only when the condition is true, otherwise the steps in "
            "its else branch. right is not used with empty and not_empty.",
-           kind="logic", branches=("steps", "else"), left=text("Wartość"),
-           **{"is": choice("Warunek", CONDITIONS, "equals")}, right=text("Porównaj z", ""))
+           kind="logic", branches=("steps", "else"), exits={"yes": "tak", "no": "nie"}, left=replace(text("Wartość"), takes="any"),
+           **{"is": choice("Warunek", CONDITIONS, "equals")}, right=replace(text("Porównaj z", ""), takes="any"))
 MODULE.add("break", "Przerwij pętlę", "Leaves the nearest repeat or each. Put it inside an if.", kind="logic")
 MODULE.add("ask", "Zapytaj", "Pauses the macro with a question. who=user: the person answers. who=model: a note to "
            "yourself, you check something and answer. The answer is saved as {answer} (or under save_as).",
@@ -46,12 +49,12 @@ def wait(ctx, seconds):
 
 @MODULE.block("set", "Zapamiętaj", "Remembers a value: give save_as, later steps use it as {name}.",
               gives=Gives("wartosc", "any", "to, co wpiszesz albo wstawisz"),
-              kind="logic", value=text("Wartość"))
+              kind="logic", value=replace(text("Wartość"), takes="any"))
 def set_value(ctx, value):
     return value
 
 
 @MODULE.block("log", "Zapisz w dzienniku", "Writes a line to the macro's log. Useful to check the logic.",
-              text=text("Tekst"))
+              text=replace(text("Tekst"), takes="any"))
 def log(ctx, text):
     return str(text)

@@ -64,6 +64,7 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # tab in DeepSeek Harness (rest
 - Every block shows what it takes and gives; results that don't fit are pointed out before the run.
 - The `bash` block needs permission for its exact command. The permission stays with the macro until the command changes; when a value could act as code (e.g. in `awk` or `bash -c`), it asks again for every new value.
 - Deleted and replaced files go to the system trash (except when `write_file` overwrites). Every change is logged in `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.
+- **Graph macros (engine only, no editor yet)**: the `graph` operation makes a copy of a list macro with blocks joined by order lines and data lines; the list stays as it was. A block declares only its config (`exits`, `gives`, fields), and `engine/ports.py` turns it into dots.
 - Macros are JSON files in `~/.local/share/rigid-pipeline-mcp/macros`; deleted ones go to `trash/` next to it.
 - The engine listens on 127.0.0.1 only and requires a token kept in `engine.json` (readable by you only).
 
@@ -143,6 +144,7 @@ dsh plugin --profile web add "$PWD/dsh-plugin"   # zakładka w DeepSeek Harness 
 - Każdy klocek pokazuje, co dostaje i co daje, a niepasujące wyniki widać przed startem.
 - Klocek `bash` wymaga zgody na dokładną treść komendy. Zgoda zostaje przy makrze, dopóki komenda się nie zmieni; gdy wartość może zadziałać jak kod (np. w `awk` albo `bash -c`), pyta przy każdej nowej wartości.
 - Usunięte i zastąpione pliki trafiają do kosza systemowego (oprócz nadpisania przez `write_file`). Każda zmiana jest zapisana w `~/.local/share/rigid-pipeline-mcp/journal.jsonl`.
+- **Makra jako graf (sam silnik, bez edytora)**: operacja `graph` robi kopię zwykłego makra, w której klocki łączą linie kolejności i linie danych; lista zostaje bez zmian. Klocek deklaruje tylko config (`exits`, `gives`, pola), a kropki robi z niego `engine/ports.py`.
 - Makra to pliki JSON w `~/.local/share/rigid-pipeline-mcp/macros`, a usunięte trafiają do `trash/` obok.
 - Silnik słucha tylko na 127.0.0.1 i wymaga tokenu z `engine.json` (czytasz go tylko Ty).
 

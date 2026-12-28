@@ -20,7 +20,7 @@ from modules import _picture as pic
 from modules._portal import parse_chord
 from modules.llm import ANSWERS, connect, question
 
-MODULE = Module("screen", "Ekran")
+MODULE = Module("screen", "Ekran", uses="mouse")
 WAIT = "Ile sekund czekać na element"
 LOOSE_WAIT = 3          # tyle czekamy na okno o tym tytule, zanim weźmiemy inne tego samego programu
 REOPEN_WAIT = 15        # okienko otwarte na nowo bywa puste, dopóki program nie skończy tej samej pracy
@@ -302,7 +302,7 @@ def make_pattern(ctx, at, source, beside, timeout):
               "no, or not_visible when the pattern has beside and that element is not on the screen. Without beside it looks in "
               "the whole window and can't tell another author from a name that is not visible. Never stops the macro: use "
               "if with it, e.g. not_equals yes and break inside.",
-              gives=Gives("rozpoznane", "text", "yes"), kind="screen",
+              exits={"yes": "to samo", "no": "inne", "not_visible": "nie widać"}, gives=Gives("rozpoznane", "text", "yes"), kind="screen",
               pattern=pattern("Wzorzec, np. {wzorzec}"),
               scroll=number("Ile razy najwyżej przewinąć w dół, gdy nie widać (potem wraca)", 0),
               timeout=number("Ile sekund czekać, aż się pojawi", 3, advanced=True),

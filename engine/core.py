@@ -20,9 +20,11 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from engine import flow, macros as m
+from engine import flow, graph, macros as m
+from engine.graph_run import GraphRun
 from engine.blocks import Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
+from engine.ports import FRAMES, is_graph
 
 LOG_LINES = 200
 UNDO_STEPS = 50
@@ -38,7 +40,7 @@ def home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rigid-pipeline-mcp"
 
 
-class Engine:
+class Engine(GraphRun):
     def __init__(self, folder: Path | None = None, blocks: dict[str, Block] | None = None):
         self.folder = folder or home()
         self.blocks = blocks or load_modules()
@@ -91,6 +93,8 @@ class Engine:
         self.rev += 1
 
     def _save_macro(self, macro: dict) -> None:
+        if is_graph(macro):
+            graph.prune(macro, self.blocks)
         macro["updated"] = time.time()
         m.write_json(self.folder / "macros" / f"{macro['id']}.json", macro)
         self._touch()
@@ -182,7 +186,7 @@ class Engine:
             macro["touched"] = True     # od teraz zmiany modelu są oznaczane do przejrzenia
             self.user_edits[macro["id"]] = self.user_edits.get(macro["id"], 0) + 1
         stack = self.undo.setdefault(macro["id"], [])
-        stack.append(copy.deepcopy({k: macro[k] for k in ("name", "desc", "params", "steps")}))
+        stack.append(copy.deepcopy({k: macro[k] for k in ("name", "desc", "params", "steps", "wires", "memory") if k in macro}))
         del stack[:-UNDO_STEPS]
         macro.setdefault("changes", []).append({"by": by, "text": text, "at": time.time()})
         del macro["changes"][:-30]
@@ -209,7 +213,7 @@ class Engine:
 
     def _name(self, macro: dict, new: dict, given: dict) -> None:
         """Wynik dostaje domyślną nazwę, chyba że ktoś podał własną albo pustą."""
-        if given.get("save_as") is None:
+        if given.get("save_as") is None and not is_graph(macro):
             taken = {p["name"] for p in macro["params"]} | {s.get("save_as") for s, _ in m.walk(macro["steps"])}
             if name := flow.default_name(self.blocks[new["block"]], taken):
                 new["save_as"] = name
@@ -224,7 +228,7 @@ class Engine:
         sid = m.step_id(macro, given[0])
         if inside not in (None, ""):
             step = m.find(macro, sid)
-            if branch not in self.blocks[step["block"]].branches:
+            if branch not in self.blocks[step["block"]].branches or is_graph(macro) and step["block"] not in FRAMES:
                 inner = ", ".join(self.blocks[step["block"]].branches) or "no steps"
                 raise MacroError(f"step {given[0]} ({step['block']}) can hold: {inner}")
             return step[branch], len(step[branch]), (sid, branch)
@@ -234,7 +238,7 @@ class Engine:
     def _inserted(self, macro: dict, step: dict, steps: list, i: int, parent) -> None:
         """Krok wstawiony tuż przed miejscem, w którym stoi makro, ma się wykonać."""
         run = self._paused(macro)
-        if not run or run["status"] == "waiting":
+        if not run or run["status"] == "waiting" or is_graph(macro):
             return
         following = steps[i + 1]["id"] if i + 1 < len(steps) else None
         same_place = tuple(run["in"] or ()) == tuple(parent or ())
@@ -265,12 +269,12 @@ class Engine:
     def view(self, macro: dict) -> dict:
         return {**{k: macro.get(k) for k in ("id", "name", "desc", "params", "steps", "changes", "updated")},
                 "can_undo": bool(self.undo.get(macro["id"])) and not self._running(macro),
-                "run": self._run_view(macro), "live": self.live.view() if self.live and self.live.macro == macro["id"] else None, "request": self.requests.get(macro["id"]),
+                **self._graph_view(macro), "run": self._run_view(macro), "live": self.live.view() if self.live and self.live.macro == macro["id"] else None, "request": self.requests.get(macro["id"]),
                 **self._flow_view(macro)}
 
     def brief(self, macro: dict) -> dict:
         run = self.runs.get(macro["id"])
-        return {"id": macro["id"], "name": macro["name"], "desc": macro["desc"], "params": macro["params"],
+        return {"id": macro["id"], "name": macro["name"], "desc": macro["desc"], "params": macro["params"], "graph": is_graph(macro),
                 "count": sum(1 for _ in m.walk(macro["steps"])), "status": run["status"] if run else None}
 
     def text(self, macro: dict) -> dict:
@@ -419,7 +423,7 @@ class Engine:
     def op_add(self, by: str, macro: str, step: dict, after=None, before=None, inside=None,
                branch: str = "steps") -> dict:
         x = self._macro(macro)
-        new = m.new_step(self.blocks, self._pinned(step))
+        new = m.new_step(self.blocks, self._pinned(step), is_graph(x))
         steps, i, parent = self._place(x, after, before, inside, branch)
         self._name(x, new, step)
         if by == "model" and x.get("touched"):
@@ -427,6 +431,8 @@ class Engine:
         self._change(x, by, f"add {new['block']}")
         steps.insert(i, new)
         self._inserted(x, new, steps, i, parent)
+        if is_graph(x) and after not in (None, ""):
+            self._splice(x, steps[i - 1], new, "x" in step)
         self._save_macro(x)
         return x
 
@@ -438,8 +444,10 @@ class Engine:
         self._guard(x, sid, moving=False)
         old = m.find(x, sid)
         block = self.blocks[old["block"]]
-        merged = m.check_args(block, {**old["args"], **self._pinned({"block": old["block"], "args": args or {}})["args"]})
+        merged = m.check_args(block, {**old["args"], **self._pinned({"block": old["block"], "args": args or {}})["args"]}, is_graph(x))
         merged = {k: v for k, v in merged.items() if v not in (None, "") or block.fields[k].required}
+        if save_as and is_graph(x):
+            raise MacroError("in a graph draw a line from the result to memory")
         name = m.check_name(save_as) if save_as else save_as
         run = self.runs.get(x["id"])
         broken = run and run["status"] == "failed" and run["at"] == sid
@@ -482,6 +490,8 @@ class Engine:
     def op_wrap(self, by: str, macro: str, steps: list, step: dict) -> dict:
         """Wkłada gotowe kroki do nowej pętli albo warunku, w miejscu pierwszego z nich."""
         x = self._macro(macro)
+        if is_graph(x):
+            raise MacroError("in a graph add the loop and move the blocks inside it")
         chosen = self._several(x, steps)
         for sid in chosen:
             self._guard(x, sid, moving=True)
@@ -515,7 +525,7 @@ class Engine:
         sid = m.step_id(x, step)
         steps, i, parent = m.locate(x["steps"], sid)
         run = self._paused(x)
-        stands_here = run and run["at"] == sid
+        stands_here = run and run["at"] == sid and not is_graph(x)
         if not stands_here:
             self._guard(x, sid, moving=True)
         self._change(x, by, f"remove {steps[i]['block']}")
@@ -566,6 +576,8 @@ class Engine:
         if not run:
             return
         spots = [s for s in (run["at"], (run["in"] or [None])[0]) if s]
+        if is_graph(x) and all(m.locate(x["steps"], s) for s in (*spots, *run["frames"])):
+            return
         if all(m.locate(x["steps"], s) for s in spots):
             if not run["at"] or tuple(m.locate(x["steps"], run["at"])[2] or ()) == tuple(run["in"] or ()):
                 return
@@ -611,8 +623,10 @@ class Engine:
         if unknown := set(params or {}) - set(values):
             raise MacroError(f"unknown parameter {', '.join(sorted(unknown))}; it takes: {', '.join(values) or 'none'}")
         run = {"macro": x["id"], "status": "running", "at": x["steps"][0]["id"], "in": None, "frames": {}, "steps": {},
-               "values": {**values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [], "shared": {},
+               "values": {**self._memory_at_start(x), **values, **(params or {})}, "log": [], "ask": None, "error": None, "consents": [], "shared": {},
                "started": time.time()}
+        if is_graph(x):
+            self._begin(x, run)
         self.runs[x["id"]] = run
         self._launch(x, run)
         return x
@@ -624,6 +638,8 @@ class Engine:
         if not run:
             raise MacroError("this macro is already working" if self._running(x) else
                              "there is nothing to continue; use run")
+        if start not in (None, "") and run["at"] and is_graph(x):
+            raise MacroError("in a graph run the macro again from the beginning")
         if start not in (None, "") and run["at"]:
             siblings, now, _ = m.locate(x["steps"], run["at"])
             chosen = next((i for i, s in enumerate(siblings) if s["id"] == m.step_id(x, start)), None)
@@ -644,6 +660,10 @@ class Engine:
             if answer in (None, ""):
                 raise MacroError(f"the macro waits for an answer to: {run['ask']['question']}")
             step = m.find(x, run["at"])
+            if is_graph(x):
+                self._answered(x, run, step, answer)
+                self._launch(x, run)
+                return x
             run["values"]["answer"] = answer
             if step.get("save_as"):
                 run["values"][step["save_as"]] = answer
@@ -728,7 +748,7 @@ class Engine:
         with self.lock:
             x = self._macro(macro)
             self.answered.pop(x["id"], None)
-            new = m.new_step(self.blocks, self._pinned(step))
+            new = m.new_step(self.blocks, self._pinned(step), is_graph(x))
             self._name(x, new, step)
             block = self.blocks[new["block"]]
             if block.run is None:
@@ -779,8 +799,10 @@ class Engine:
                 paused = self._paused(x)
                 stands = paused and (paused["at"], paused["in"])
                 known = {s["id"] for s, _ in m.walk(x["steps"])}
-                self.op_add(by, x["id"], new, after=after, inside=inside, branch=branch)
+                self.op_add(by, x["id"], {k: v for k, v in new.items() if k not in ("x", "y")} if is_graph(x) else new, after=after, inside=inside, branch=branch)
                 result["step"] = next(s["id"] for s, _ in m.walk(x["steps"]) if s["id"] not in known)
+                if is_graph(x):
+                    self._did(x, names, result["step"], output)
                 if stands:                  # krok już się wykonał, więc wznowienie go nie powtórzy
                     paused["at"], paused["in"] = stands
                     self._save_run(paused)
@@ -897,6 +919,8 @@ class Engine:
         with self.lock:
             x = copy.deepcopy(self._macro(ref))
             sid = m.step_id(x, step)
+            if is_graph(x):
+                raise MacroError("trying one block works in list macros only; run the graph")
             if not self.blocks[m.find(x, sid)["block"]].can_try:
                 raise MacroError("this block can't be tried on its own; run the macro")
             last = self.runs.get(x["id"]) or {"values": {}}
@@ -954,6 +978,8 @@ class Engine:
 
     def _advance(self, x: dict, run: dict) -> None:
         """Za krokiem run['at']: następny na tej samej liście albo koniec listy."""
+        if is_graph(x):
+            return self._follow(x, run, run["at"])
         steps, i, parent = m.locate(x["steps"], run["at"])
         run["in"] = list(parent) if parent else None
         run["at"] = steps[i + 1]["id"] if i + 1 < len(steps) else None
@@ -985,7 +1011,7 @@ class Engine:
         self._leave(x, run, step)
 
     def _rounds(self, x: dict, run: dict, step: dict) -> int:
-        times = self._arguments(self.blocks["repeat"], step, self._names(x, run, step["id"]))["times"]
+        times = self._inputs(x, run, step)["times"]
         if not 0 <= times <= MAX_ROUNDS:
             raise MacroError(f"times must be between 0 and {MAX_ROUNDS}, got {times}")
         return int(times)
@@ -993,7 +1019,9 @@ class Engine:
     def _logic(self, x: dict, run: dict, step: dict) -> str | None:
         """Klocki, które zmieniają kolejność. Zwraca 'waiting', gdy trzeba czekać na odpowiedź."""
         kind, sid = step["block"], step["id"]
-        args = self._arguments(self.blocks[kind], step, self._names(x, run, sid))
+        args = self._inputs(x, run, step)
+        if is_graph(x) and kind not in ("ask", "note"):
+            return self._graph_logic(x, run, step, args)
         if kind in ("repeat", "each"):
             frame = {"i": 1, "n": self._rounds(x, run, step)} if kind == "repeat" else \
                     {"i": 1, "n": len(args["list"]), "items": args["list"]}
@@ -1097,8 +1125,10 @@ class Engine:
                         return ("waiting",)
                     self._touch()
                     return None
-                args = self._arguments(block, step, self._names(x, run, sid))
+                args = self._inputs(x, run, step)
             except Exception as e:
+                if is_graph(x) and self._error_way(x, run, sid, _message(e)):
+                    return None
                 run["steps"][sid] = {"state": "failed", "error": _message(e)}
                 return "failed", _message(e)
             state = {"state": "running", "progress": ""}
@@ -1155,6 +1185,8 @@ class Engine:
                 return ("waiting",)
             if error:
                 run["steps"][sid] = {**result, "error": error}
+                if is_graph(x) and self._error_way(x, run, sid, error, result):
+                    return None
                 return "failed", error, ctx.shot
             if output is not None:
                 result["output"] = output
@@ -1165,7 +1197,10 @@ class Engine:
             if step["block"] == "log":
                 run["log"].append({"at": time.time(), "text": output})
                 del run["log"][:-LOG_LINES]
-            self._advance(x, run)
+            if is_graph(x):
+                self._leave_block(x, run, step, output)
+            else:
+                self._advance(x, run)
             self._save_run(run)
         return None
 
