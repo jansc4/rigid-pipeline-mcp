@@ -213,3 +213,7 @@ macro_run(macro="Photos")
 With the user's extension they also work in the user's own browser (Opera): after a `window` step with that browser, or with
 `"browser": "mine"` in `open_page`, `browser_tabs` and `go_to_tab`. Otherwise they work in the same Chrome as your own browser tool, with the same logins, so an element you found there has the same name
 here. Passwords are typed only by the user.
+
+The `my_*` blocks do the same always in the user's own browser. Use them when the user says Opera or "my browser", or when the macro already has them; don't mix them with `page_*`.
+Only they can open a tab in the background, close a tab, send a key to the page, scroll until nothing more loads and collect links:
+`my_collect` with `"filter": "chapter", "limit": 10`, then in `each` `my_open` with `"address": "{item.url}", "where": "back"`, `my_text`, `my_close`.

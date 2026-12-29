@@ -8,7 +8,7 @@
 function createGraphEditor(React, api, kit) {
   const h = React.createElement;
   const { useState, useEffect, useLayoutEffect, useRef, memo } = React;
-  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
+  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
 
   const CSS = `
 .rpw-full { display: flex; flex-direction: column; overflow: hidden; position: relative; }
@@ -440,7 +440,7 @@ function createGraphEditor(React, api, kit) {
     return h('div', { className: 'rpg-side-block', style: { display: 'flex', flexDirection: 'column', gap: 12 }, onFocus: last.onFocus },
       ctx.pack && h('div', { className: 'rpw-row' }, h(Btn, { onClick: () => ctx.pickGroup(ctx.pack) }, `W grupie: ${ctx.pack.name}`), h(Btn, { onClick: () => edit('group', { group: ctx.pack.id, take: [step.id] }) }, 'Wyjmij')),
       h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('h2', { className: 'rpw-grow' }, block ? block.title : step.block)),
-      block && h(Help, { block }),
+      block && h(Help, { block }), h(NeedsExtension, { block }),
       wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))),
       state.error && h('p', { className: 'rpw-alert' }, polish(state.error)),
       step.mark && h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow', style: { color: 'var(--violet)' } }, step.mark.kind === 'added' ? 'Dodał model' : 'Zmienił model'), h(Btn, { onClick: () => edit('accept', { step: step.id }) }, 'Zostaw'), h(Btn, { onClick: () => edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),

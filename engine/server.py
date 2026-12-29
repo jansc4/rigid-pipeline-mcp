@@ -188,6 +188,13 @@ class App:
                 raise MacroError("only the user can change the default model server, in the window")
             e.set_default_llm(str(args.get("url") or "").strip())
             return {"rev": e.rev}
+        if op == "pick":
+            if by != "user":
+                raise MacroError("only the user can point at an element")
+            try:
+                return {"picked": _extension.pick("read" if args.get("which") == "read" else "click")}
+            except ValueError as problem:
+                raise MacroError(str(problem)) from None
         if op == "titles":
             from modules import _desk as desk
             try:

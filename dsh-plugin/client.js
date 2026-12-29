@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
 function createGraphEditor(React, api, kit) {
   const h = React.createElement;
   const { useState, useEffect, useLayoutEffect, useRef, memo } = React;
-  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
+  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
 
   const CSS = `
 .rpw-full { display: flex; flex-direction: column; overflow: hidden; position: relative; }
@@ -445,7 +445,7 @@ function createGraphEditor(React, api, kit) {
     return h('div', { className: 'rpg-side-block', style: { display: 'flex', flexDirection: 'column', gap: 12 }, onFocus: last.onFocus },
       ctx.pack && h('div', { className: 'rpw-row' }, h(Btn, { onClick: () => ctx.pickGroup(ctx.pack) }, `W grupie: ${ctx.pack.name}`), h(Btn, { onClick: () => edit('group', { group: ctx.pack.id, take: [step.id] }) }, 'Wyjmij')),
       h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('h2', { className: 'rpw-grow' }, block ? block.title : step.block)),
-      block && h(Help, { block }),
+      block && h(Help, { block }), h(NeedsExtension, { block }),
       wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))),
       state.error && h('p', { className: 'rpw-alert' }, polish(state.error)),
       step.mark && h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow', style: { color: 'var(--violet)' } }, step.mark.kind === 'added' ? 'Dodał model' : 'Zmienił model'), h(Btn, { onClick: () => edit('accept', { step: step.id }) }, 'Zostaw'), h(Btn, { onClick: () => edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),
@@ -952,6 +952,7 @@ function createMacroWindow(React, api) {
     start: 'M5 3l8 5-8 5z',
     on_error: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.4', input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
     switch: 'M2 8h4M6 8l4-5h4M6 8h8M6 8l4 5h4', together: 'M2 8h3M5 3v10M5 3h9M5 8h9M5 13h9', macro: 'M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6', compare: 'M3 6h10M3 10h10', calc: 'M8 3v10M3 8h10', compose: 'M3 3h10M8 3v10', from_list: 'M2 4h6M2 8h6M2 12h6M11 5l3 3-3 3',
+    extension: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_exists: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_wait: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z',
     browser: 'M8 2a6 6 0 100 12A6 6 0 008 2zM2 8h12M8 2c-4 4-4 8 0 12M8 2c4 4 4 8 0 12',
     repeat: 'M3 8a5 5 0 019-3l1 1M13 3v3h-3M13 8a5 5 0 01-9 3l-1-1M3 13v-3h3', each: 'M2 4h2M2 8h2M2 12h2M7 4h7M7 8h7M7 12h7',
     if: 'M8 2v4M8 6L3 10v4M8 6l5 4v4', break: 'M9 3h4v10H9M10 8H2M5 5L2 8l3 3', set: 'M4 2h8v12l-4-3-4 3z', log: 'M4 2h8v12H4zM6 5h4M6 8h4M6 11h2',
@@ -1084,7 +1085,9 @@ function createMacroWindow(React, api) {
     [/^(\d+) tabs fit '(.*?)', give more of the title: (.*)$/s, (n, t, all) => `Do „${t}” pasuje kilka kart (${n}). Podaj dłuższy kawałek tytułu: ${all}`],
     [/^there is no (next|previous) tab in this window/, (to) => (to === 'next' ? 'Nie ma następnej karty w tym oknie.' : 'Nie ma poprzedniej karty w tym oknie.')],
     [/^the tab this macro worked in was closed/, () => 'Karta, w której pracowało makro, jest zamknięta.'],
-    [/^no web page is open in Chrome.*/, () => 'W Chrome nie widać żadnej strony. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
+    [/^this is the only tab in its window.*/, () => 'To jedyna karta w tym oknie, więc jej nie zamykam.'],
+    [/^there is no page to go (back|forward) to$/, (to) => (to === 'back' ? 'Nie ma dokąd wrócić: to pierwsza strona w tej karcie.' : 'Nie ma następnej strony w tej karcie.')],
+    [/^no web page is open.*/, () => 'W przeglądarce nie widać żadnej strony. Zacznij od „Otwórz stronę” albo „Przejdź do karty”.'],
     [/^the browser with the extension is not connected.*/s, () => 'Twoja przeglądarka nie jest połączona z makrami. Otwórz ją; wtyczka łączy się sama w ciągu pół minuty. Jeśli jej jeszcze nie ma, instrukcja jest w „Nagrywaj w programie”.'],
     [/^the extension has no access to this page.*/s, () => 'Wtyczka nie ma dostępu do tej strony. Otwórz zwykłą stronę internetową albo pozwól wtyczce na dostęp do niej w ustawieniach rozszerzeń.'],
     [/^the page does not answer.*/s, () => 'Strona nie odpowiada. Może pokazuje pytanie, które trzeba zamknąć ręcznie.'],
@@ -1196,7 +1199,7 @@ function createMacroWindow(React, api) {
   const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern', 'yes or no': 'yes_no' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
   const CONSENTS = { screen: (name) => `Oddać makru mysz i klawiaturę${name ? ` do pracy w oknie „${name}”` : ''}? Będzie też robić zrzuty tego okna. Zatrzymasz je przyciskiem „Zatrzymaj”.`,
-    browser: () => 'Oddać makru przeglądarkę: Twoją, gdy makro pracuje w jej oknie albo ma wybraną „moja, przez wtyczkę”, a w innym razie Chrome, którego używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
+    browser: () => 'Oddać makru przeglądarkę: Twoją, gdy makro pracuje w jej oknie albo ma wybraną „moja, przez wtyczkę” albo klocki wtyczki, a w innym razie Chrome, którego używa agent? Będzie otwierać strony, klikać i wpisywać tekst, także na kontach, na które jesteś w niej zalogowany. Mysz zostaje u Ciebie.',
     clipboard: () => 'Pozwolić temu makru czytać schowek? Będzie to robić tylko w klocku „Odczytaj schowek”, a odczytany tekst zostanie w wynikach makra. Zgoda zostaje przy makrze.',
     overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.`,
     move: () => 'Przenieść te pliki?', copy: () => 'Skopiować te pliki? Część zastąpi istniejące, a stare trafią do kosza.', delete: () => 'Przenieść do kosza systemowego?',
@@ -1487,6 +1490,7 @@ function createMacroWindow(React, api) {
     if (['folder', 'file', 'new_file'].includes(field.type)) {
       return h(FolderField, { files: field.type !== 'folder', saving: field.type === 'new_file', label: field.label, value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
     }
+    if (PAGE_FIELDS.includes(field.type)) return h(PageElementField, { field, onPick: onSave }, h(Draft, { value: show(value === undefined ? field.default : value), onSave }));
     return h('label', null, field.label + required, h(Draft, { value: show(value === undefined ? field.default : value), onSave,
       multiline: field.type !== 'number', rows: field.type === 'list' ? 4 : undefined,
       placeholder: field.type === 'list' ? 'Jedna pozycja w wierszu' : undefined }));
@@ -1520,7 +1524,7 @@ function createMacroWindow(React, api) {
       if (!missing) onAdd({ block: block.name, args, save_as: saveAs.trim() }).then((ok) => ok && onClose());
     };
     return h('form', { className: 'rpw-box', onSubmit: submit, onFocus: last.onFocus },
-      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, atPlace(block.name, args) ? AT_PLACE : block.title)), h(Help, { block }), h(Io, { block, name: saveAs }),
+      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('strong', { className: 'rpw-grow' }, atPlace(block.name, args) ? AT_PLACE : block.title)), h(Help, { block }), h(NeedsExtension, { block }), h(Io, { block, name: saveAs }),
       h('div', { className: 'rpw-fields' }, block.fields.filter((f) => !f.advanced && visible(f, args, block.fields)).map((f, i) => h(Field, { key: f.name, name: f.name }, ((() => {
         const set = (e) => setArgs({ ...args, [f.name]: e.target.value });
         const now = args[f.name] === undefined ? show(f.default) : args[f.name];
@@ -1534,6 +1538,7 @@ function createMacroWindow(React, api) {
         if (f.type === 'files') return h(FolderField, { key: f.name, files: true, many: true, label: f.label, value: '', onPick: (v) => setArgs({ ...args, [f.name]: [now, v].filter(Boolean).join('\n') }) },
           h('textarea', { rows: 3, value: now, onChange: set, autoFocus: i === 0, placeholder: 'Jedna ścieżka w wierszu albo {pliki}' }));
         if (['folder', 'file', 'new_file'].includes(f.type)) return h(FolderField, { files: f.type !== 'folder', saving: f.type === 'new_file', key: f.name, label: f.label, value: now, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
+        if (PAGE_FIELDS.includes(f.type)) return h(PageElementField, { key: f.name, field: f, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
         return h('label', { key: f.name }, f.label, f.type === 'choice'
           ? h('select', { value: now, onChange: set }, f.choices.map((c) => h('option', { key: c.value, value: c.value }, c.label)))
           : ['list', 'long', 'sql', 'bash'].includes(f.type) ? h('textarea', { rows: 4, value: now, onChange: set, autoFocus: i === 0, placeholder: f.type === 'list' ? 'Jedna pozycja w wierszu' : undefined })
@@ -1659,11 +1664,43 @@ function createMacroWindow(React, api) {
     if (!extension) return null;
     if (extension.browser) return h('p', { className: 'rpw-soft' }, `Wtyczka działa: ${BROWSER_NAMES[extension.browser] || extension.browser}. Niebieska ramka na stronie oznacza element strony. Wtedy F8 klika go bez myszy, F9 pobiera jego tekst albo obraz, a F10 na niego czeka.`);
     return h('details', { className: 'rpw-soft' }, h('summary', null, 'Nagrywaj elementy stron zamiast ich obrazów (wtyczka do Opery)'),
-      h('ol', { style: { margin: '8px 0 0', paddingLeft: 20 } },
-        h('li', null, 'Otwórz w Operze adres ', h('code', null, 'opera:extensions'), ' i włącz „Tryb dewelopera”.'),
-        h('li', null, 'Kliknij „Wczytaj rozpakowane” i wybierz folder ', h('code', { style: { userSelect: 'all', overflowWrap: 'anywhere' } }, extension.folder), '.'),
-        h('li', null, 'Zacznij nagrywanie od nowa. Tutaj pojawi się napis „Wtyczka działa”.')));
+      h(LoadExtension, { folder: extension.folder }));
   }
+  function LoadExtension({ folder }) {
+    return h('ol', { style: { margin: '8px 0 0', paddingLeft: 20 } },
+        h('li', null, 'Otwórz w Operze adres ', h('code', null, 'opera:extensions'), ' i włącz „Tryb dewelopera”.'),
+        h('li', null, 'Kliknij „Wczytaj rozpakowane” i wybierz folder ', h('code', { style: { userSelect: 'all', overflowWrap: 'anywhere' } }, folder), '.'),
+        h('li', null, 'Poczekaj chwilę, aż wtyczka się połączy. Nagrywanie w programie zacznij potem od nowa.'));
+  }
+  /* Klocki wtyczki bez wtyczki nic nie zrobią, więc mówimy to od razu przy klocku. */
+  let extensionNow = null;
+  const setExtension = (e) => { extensionNow = e; };
+  function NeedsExtension({ block }) {
+    if (!block || block.module !== 'my_browser' || !extensionNow) return null;
+    const { browser, folder } = extensionNow;
+    if (browser) return h('p', { className: 'rpw-soft' }, `Połączona przeglądarka: ${BROWSER_NAMES[browser] || browser}.`);
+    return h('div', { className: 'rpw-warn' }, h('p', null, 'Wtyczka nie jest teraz połączona. Jeśli już ją masz, otwórz przeglądarkę, a połączy się w pół minuty.'),
+      h('details', null, h('summary', null, 'Jak wczytać wtyczkę'), h(LoadExtension, { folder })));
+  }
+  /* Element strony: napis, selektor albo wskazanie w przeglądarce. */
+  function PageElementField({ field, onPick, children }) {
+    const [busy, setBusy] = useState(false);
+    const [said, setSaid] = useState('');
+    const alive = useRef(true);
+    useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+    const go = () => {
+      setBusy(true); setSaid('');
+      api.call('pick', { which: field.type === 'read_element' ? 'read' : 'click' }).then((r) => {
+        if (!alive.current) return;
+        setBusy(false);
+        if (r.picked) { onPick(r.picked.element); setSaid(r.picked.label ? `Wskazano: ${r.picked.label}` : 'Wskazano.'); } else setSaid('Nic nie wskazano.');
+      }, (e) => { if (alive.current) { setBusy(false); setSaid(polish(e.message)); } });
+    };
+    return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 } }, h('label', null, field.label, children),
+      h('div', { className: 'rpw-row' }, h(Btn, { onClick: go, disabled: busy }, 'Wskaż na stronie'),
+        h('span', { className: 'rpw-soft', role: 'status' }, busy ? 'Przejdź do przeglądarki i kliknij element. Esc rezygnuje.' : said)));
+  }
+  const PAGE_FIELDS = ['page_element', 'read_element'];
   function LiveRecorder({ live, extension, where, onStop }) {
     return h('div', { className: 'rpw-box', ref: useShown() },
       h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, 'Nagrywanie w programie'), h(Btn, { onClick: onStop }, 'Zakończ')),
@@ -1791,6 +1828,7 @@ function createMacroWindow(React, api) {
       text = /empty/.test(a.is || '') ? `${left} ${how}` : `${left} ${how} ${right || '(puste)'}`;
     } else if (step.block === 'repeat') text = `${show(a.times === undefined ? 2 : a.times)} razy`;
     else if (step.block === 'wait') text = `${show(a.seconds === undefined ? 1 : a.seconds)} s`;
+    else if (block.module === 'my_browser') text = block.fields.filter((f) => !f.advanced && f.type !== 'flag' && show(a[f.name] === undefined ? f.default : a[f.name]).trim()).map(label).join(', ');
     else text = block.fields.filter((f) => !f.graph_only).map((f) => (block.fields.length > 1 ? `${f.label}: ` : '') + label(f)).join(', ');
     if (text.length > 160) text = text.slice(0, 160) + '…';
     return text + (step.save_as ? (text ? ', ' : '') + `zapamiętaj jako {${step.save_as}}` : '');
@@ -1857,7 +1895,7 @@ function createMacroWindow(React, api) {
         h(Btn, { onClick: () => ctx.edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),
       wrong.length > 0 && !open && h('div', { className: 'rpw-row rpw-mark', style: { color: 'var(--amber)' } }, polish(wrong[0].text)),
       open && h('div', { className: 'rpw-edit', onFocus: last.onFocus },
-        h(Help, { block }), wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))), block && h(Io, { block, name: step.save_as }),
+        h(Help, { block }), h(NeedsExtension, { block }), wrong.map((p, i) => h('p', { key: i, className: 'rpw-warn' }, polish(p.text))), block && h(Io, { block, name: step.save_as }),
         state.error && h('p', { className: 'rpw-alert' }, polish(state.error)),
         locked ? h('p', { className: 'rpw-soft' }, 'Ten krok właśnie działa, więc jest zablokowany dla Ciebie i dla modelu. Pozostałe możesz zmieniać.')
           : h(React.Fragment, null,
@@ -2120,7 +2158,7 @@ function createMacroWindow(React, api) {
   }
 
   const tone = (block) => TONES[block && block.kind] || TONES.action;
-  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
+  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
 
   return function MacroWindow() {
     const [cur, setCur] = useState(null);
@@ -2149,7 +2187,7 @@ function createMacroWindow(React, api) {
             if (abort.signal.aborted) return;
             rev = next.rev;
             setOffline('');
-            setData(next);
+            setExtension(next.extension); setData(next);
             if (cur && !next.macro) setCur(null);
           } catch (e) {
             if (abort.signal.aborted) return;

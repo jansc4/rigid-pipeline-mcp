@@ -33,7 +33,7 @@ async function connect() {
   let trusted = false, beat = 0;
   const say = (what) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(what));
   ws.onopen = () => say({ nonce });
-  ws.onclose = () => { clearInterval(beat); if (socket === mine) socket = null; watch(false); show(false); };
+  ws.onclose = () => { clearInterval(beat); if (stopPicking) stopPicking(null); if (socket === mine) socket = null; watch(false); show(false); };
   ws.onerror = () => {};
   ws.onmessage = async ({ data }) => {
     const job = JSON.parse(data);
@@ -108,6 +108,87 @@ function insert(text, enter) {
     else if (go && el.tagName !== 'INPUT') doc.execCommand(el.isContentEditable ? 'insertParagraph' : 'insertText', false, '\n');
   }
 }
+/* Klawisz wysłany do strony. Skróty samej przeglądarki (np. ctrl+t) tak nie działają. */
+function key({ name, code, number, text, ctrl, alt, shift, meta }) {
+  let el = document.activeElement || document.body;
+  while (el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  const init = { key: name, code, keyCode: number, which: number, ctrlKey: ctrl, altKey: alt, shiftKey: shift, metaKey: meta, bubbles: true, cancelable: true, composed: true };
+  let go = el.dispatchEvent(new KeyboardEvent('keydown', init));
+  if (go && text && !ctrl && !alt && !meta) {
+    go = el.dispatchEvent(new KeyboardEvent('keypress', { ...init, keyCode: text.charCodeAt(0), which: text.charCodeAt(0) }));
+    const field = el.isContentEditable || el.matches('textarea,input');
+    if (go && name === 'Enter' && el.tagName === 'INPUT') { if (el.form) el.form.requestSubmit(); }
+    else if (go && name === 'Enter' && el.matches('a[href],button,summary')) el.click();
+    else if (go && field) document.execCommand(name === 'Enter' && el.isContentEditable ? 'insertParagraph' : 'insertText', false, name === 'Enter' ? '\n' : text);
+  }
+  el.dispatchEvent(new KeyboardEvent('keyup', init));
+}
+/* Część stron przewija nie siebie, tylko duży blok w środku. */
+function scroll(to) {
+  if (to === 'element') {
+    const el = globalThis.__rigidLast;
+    if (el && el.isConnected) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    return {};
+  }
+  const page = document.scrollingElement || document.documentElement;
+  let box = page;
+  if (page.scrollHeight <= innerHeight + 4 || /hidden|clip/.test(getComputedStyle(document.body).overflowY + getComputedStyle(document.documentElement).overflowY)) {
+    let best = 0;
+    for (const el of document.querySelectorAll('*')) {
+      const size = el.clientWidth * el.clientHeight;
+      if (el !== page && el !== document.body && size > best && el.scrollHeight > el.clientHeight + 4 && /auto|scroll|overlay/.test(getComputedStyle(el).overflowY)) { best = size; box = el; }
+    }
+  }
+  const step = Math.round((box === page ? innerHeight : box.clientHeight) * 0.9);
+  box.scrollTo({ top: { top: 0, bottom: box.scrollHeight, down: box.scrollTop + step, up: box.scrollTop - step }[to], behavior: 'instant' });
+  return { height: box.scrollHeight, at: Math.round(box.scrollTop) };
+}
+/* Człowiek wskazuje element: ramka idzie za myszą, a klik zostaje u nas i nic na stronie nie robi. */
+function choose(which) {
+  if (globalThis.__rigidChoice) globalThis.__rigidChoice();
+  if (__rigidFind({ do: 'list', limit: 0 }).state === 'own') return null;
+  return new Promise((done) => {
+    const host = document.createElement('div'), root = host.attachShadow({ mode: 'closed' });
+    const box = document.createElement('div'), bar = document.createElement('div');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none';
+    box.style.cssText = 'position:fixed;display:none;box-sizing:border-box;border:3px solid #2f6fed;border-radius:4px;background:rgba(47,111,237,.12)';
+    bar.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);max-width:80vw;padding:10px 16px;border-radius:8px;background:#1b1e24;color:#fff;font:15px/1.4 system-ui,sans-serif;box-shadow:0 4px 20px rgba(0,0,0,.4)';
+    const say = (text) => { bar.textContent = text; };
+    say('Makra: kliknij element, który ma zapamiętać klocek. Esc rezygnuje.');
+    root.append(box, bar);
+    document.documentElement.append(host);
+    let under = null, found = null;
+    const look = (e) => {
+      const at = e.composedPath()[0];
+      if (at === under) return;
+      under = at;
+      globalThis.__rigidMouse = { x: e.clientX, y: e.clientY, t: performance.now() };
+      const out = __rigidFind({ do: 'hover' });
+      found = out.state === 'ok' && out[which].spec ? out[which] : null;
+      box.style.display = found ? 'block' : 'none';
+      if (found) { const [x, y, w, h] = found.box; Object.assign(box.style, { left: x - 3 + 'px', top: y - 3 + 'px', width: w + 6 + 'px', height: h + 6 + 'px' }); }
+    };
+    const end = (answer) => {
+      for (const [type, fn] of heard) window.removeEventListener(type, fn, true);
+      globalThis.__rigidChoice = null;
+      host.remove();
+      done(answer);
+    };
+    const hold = (e) => { if (e.isTrusted) { e.preventDefault(); e.stopImmediatePropagation(); } };
+    const heard = [['mousemove', (e) => e.isTrusted && look(e)], ['scroll', () => { under = null; box.style.display = 'none'; }],
+      ...['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'auxclick', 'dblclick'].map((type) => [type, hold]),
+      ['click', (e) => {
+        if (!e.isTrusted) return;
+        hold(e);
+        look(e);
+        if (found) end({ spec: found.spec, label: found.label });
+        else say('Tego miejsca nie da się zapamiętać. Kliknij inne albo naciśnij Esc.');
+      }],
+      ['keydown', (e) => { if (e.isTrusted && e.key === 'Escape') { hold(e); end({ gaveUp: true }); } }]];
+    for (const [type, fn] of heard) window.addEventListener(type, fn, true);
+    globalThis.__rigidChoice = () => end(null);
+  });
+}
 function track() {
   if (globalThis.__rigidMouse) return;
   globalThis.__rigidMouse = { x: -1, y: -1, t: -1e9 };
@@ -137,6 +218,30 @@ async function watch(on) {
   for (const t of await chrome.tabs.query({ active: true })) await inPage(t.id, track, [], null).catch(() => {});
 }
 
+// Element można wskazać na dowolnej karcie, którą widać, także gdy człowiek dopiero do niej przejdzie.
+let stopPicking = null;
+async function pick({ which, limit }) {
+  if (stopPicking) stopPicking(null);
+  return new Promise((done) => {
+    const arm = (tab) => inPage(tab, choose, [which]).then((out) => { if (out) stop(out.gaveUp ? null : out); }, () => {});
+    const seen = ({ tabId }) => arm(tabId);
+    const loaded = (tab, change, about) => { if (change.status === 'complete' && about.active) arm(tab); };
+    const timer = setTimeout(() => stop(null), limit * 1000);
+    const stop = stopPicking = async (answer) => {
+      if (stopPicking !== stop) return;
+      stopPicking = null;
+      clearTimeout(timer);
+      chrome.tabs.onActivated.removeListener(seen);
+      chrome.tabs.onUpdated.removeListener(loaded);
+      done(answer);
+      for (const t of await chrome.tabs.query({})) if (!t.discarded) inPage(t.id, () => { if (globalThis.__rigidChoice) globalThis.__rigidChoice(); }, [], null).catch(() => {});
+    };
+    chrome.tabs.onActivated.addListener(seen);
+    chrome.tabs.onUpdated.addListener(loaded);
+    chrome.tabs.query({ active: true, windowType: 'normal' }).then((tabs) => tabs.forEach((t) => arm(t.id)));
+  });
+}
+
 // --- karty ----------------------------------------------------------------
 
 const brief = (t) => ({ id: t.id, title: t.title || '', url: t.url || t.pendingUrl || '', opener: t.openerTabId ?? null, index: t.index, window: t.windowId, active: t.active, loading: t.status !== 'complete' });
@@ -155,7 +260,15 @@ const OPS = {
   front,
   tabs: async () => (await chrome.tabs.query({ windowType: 'normal' })).map(brief),
   tab: async ({ tab }) => brief(await chrome.tabs.get(tab)),
-  open: async ({ url, tab }) => brief(tab ? await chrome.tabs.update(tab, { url }) : await chrome.tabs.create({ url })),
+  open: async ({ url, tab, active }) => brief(tab ? await chrome.tabs.update(tab, { url }) : await chrome.tabs.create({ url, active: active !== false })),
+  close: ({ tab }) => chrome.tabs.remove(tab),
+  // chrome.tabs.goBack pomija strony, na których klikało tylko makro, więc cofa sama strona
+  move: ({ tab, where, mark }) => (where === 'reload' ? chrome.tabs.reload(tab) : inPage(tab, (by, m) => { globalThis.__rigidMark = m; setTimeout(() => history.go(by), 0); }, [where === 'back' ? -1 : 1, mark], null)),
+  mark: ({ tab }) => inPage(tab, () => ({ mark: globalThis.__rigidMark ?? null, url: location.href }), [], null),
+  pick,
+  key: ({ tab, key: k }) => inPage(tab, key, [k], null),
+  scroll: ({ tab, to }) => inPage(tab, scroll, [to], null),
+  selected: ({ tab }) => inPage(tab, () => String(getSelection()), [], null),
   activate: async ({ tab }) => { await chrome.tabs.update(tab, { active: true }); },
   state: ({ tab }) => inPage(tab, state, [], null),
   find: ({ tab, job }) => inPage(tab, find, [job]),

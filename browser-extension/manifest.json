@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Makra (Rigid Pipeline)",
   "description": "Pozwala Twoim makrom wskazywać, klikać i czytać elementy stron. Łączy się tylko z silnikiem makr na tym komputerze.",
-  "version": "1.0.49693.41413",
+  "version": "1.0.62566.37371",
   "minimum_chrome_version": "116",
   "permissions": [
     "scripting",

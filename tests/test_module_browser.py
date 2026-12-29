@@ -355,14 +355,14 @@ def test_recorded_page_elements_fit_the_next_page_too(pages):
              (("author", "f9", author), ("picture", "f9", picture_), ("follow", "f8", follow), ("wait", "f10", follow), ("field", "f9", field))}
     assert recorder._page_step("f9", copy) is None                      # „Kopiuj” zostaje klikiem, po którym czytamy schowek
     assert steps["author"]["title"] == "Pobierz tekst: silverwolf" and "silverwolf" not in steps["author"]["args"]["element"]
-    assert steps["picture"]["block"] == "page_image" and "silverwolf" not in steps["picture"]["args"]["element"]
-    assert (steps["follow"]["block"], steps["follow"]["args"]["element"], steps["wait"]["block"]) == ("page_click", "Obserwuj", "page_wait")
+    assert steps["picture"]["block"] == "my_image" and "silverwolf" not in steps["picture"]["args"]["element"]
+    assert (steps["follow"]["block"], steps["follow"]["args"]["element"], steps["wait"]["block"]) == ("my_click", "Obserwuj", "my_wait")
     assert steps["field"]["args"]["what"] == "value"
     web("open_page", address=web.site + "/work2")
     for name, said in (("author", "marta"), ("field", "las")):
         assert web(steps[name]["block"], **steps[name]["args"]) == said
-    assert web("page_image", **steps["picture"]["args"])["width"] == 300
-    assert "błąd" not in str(web("page_click", **steps["follow"]["args"]))
+    assert web("my_image", **steps["picture"]["args"])["width"] == 300
+    assert "błąd" not in str(web("my_click", **steps["follow"]["args"]))
 
 
 def test_what_covers_the_page_is_not_a_page_element(pages):

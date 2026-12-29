@@ -14,6 +14,7 @@ import hmac
 import itertools
 import json
 import os
+import re
 import secrets
 import shutil
 import threading
@@ -138,6 +139,18 @@ def _error(text: str) -> ValueError:
 LINK = Link()
 
 
+PICK = 60               # tyle sekund strona czeka, aż człowiek wskaże element
+
+
+def pick(which: str) -> dict | None:
+    """Człowiek klika element na stronie, a klik nic na niej nie robi. which: click (przycisk, pole) albo read (tekst, obraz). None: zrezygnował."""
+    try:
+        found = LINK.call("pick", PICK + 5, which=which, limit=PICK)
+    except Lost:
+        return None
+    return found and {"element": re.sub(r"[{}]", r"\g<0>\g<0>", found["spec"]), "label": found["label"]}
+
+
 def matches(window: dict | None) -> bool:
     """Czy to okno należy do przeglądarki z wtyczką."""
     return bool(LINK.browser and window) and LINK.browser in (window.get("app") or window.get("title") or "").casefold()
@@ -169,8 +182,8 @@ class Own:
         self.call("tab", tab=number)
         return OwnPage(self, number)
 
-    def open(self, url: str, page: "OwnPage | None", seconds: float) -> "OwnPage":
-        opened = OwnPage(self, self.call("open", url=url, tab=page and page.number)["id"])
+    def open(self, url: str, page: "OwnPage | None", seconds: float, active: bool = True) -> "OwnPage":
+        opened = OwnPage(self, self.call("open", url=url, tab=page and page.number, active=active)["id"])
         self.ctx.sleep(0.3)                 # zanim zniknie poprzednia strona
         return opened
 
@@ -238,6 +251,35 @@ class OwnPage:
 
     def enter(self) -> None:
         self._call("insert", enter=True)
+
+    def key(self, **key) -> None:
+        self._call("key", key=key)
+
+    def scroll(self, to: str) -> dict:
+        """Przewija i mówi, ile strona ma teraz wysokości; to=element: do tego, który ostatnio znalazło find."""
+        return self._call("scroll", to=to) or {}
+
+    def move(self, where: str) -> bool:
+        """Wstecz, dalej albo odśwież. False: nic się nie zmieniło, bo nie ma dokąd iść."""
+        mark, url = secrets.token_hex(4), self.url()
+        self._call("move", where=where, mark=mark)
+        for _ in range(0 if where == "reload" else 20):
+            self.ctx.sleep(0.15)
+            try:
+                now = self._call("mark")
+            except Lost:
+                return True
+            if not now or now["mark"] != mark or now["url"] != url:
+                return True
+        return where == "reload"
+
+    def selected(self) -> str:
+        return self._call("selected") or ""
+
+    def close(self) -> None:
+        if sum(t["window"] == self._call("tab")["window"] for t in self.chrome.call("tabs")) < 2:
+            raise ValueError("this is the only tab in its window, so it stays open")
+        self._call("close")
 
     def original(self, url: str) -> bytes:
         return base64.b64decode(self._call("picture", 60, url=url) or "")

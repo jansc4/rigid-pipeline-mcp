@@ -68,6 +68,7 @@ class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
                                     # | database | table | new_table | filter | mapping | sql | bash | spot | patch | pattern | window | network
+                                    # | page_element | read_element
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -85,6 +86,11 @@ def text(label: str, default: str | None = None, advanced: bool = False) -> Fiel
 
 def long_text(label: str, optional: bool = False) -> Field:
     return Field(label, "long", "" if optional else None, not optional)
+
+
+def page_element(label: str, default: str | None = None, reads: bool = False) -> Field:
+    """Element strony; w oknie z przyciskiem „Wskaż na stronie”. reads: wskazuje się tekst albo obraz, a nie to, co można kliknąć."""
+    return Field(label, "read_element" if reads else "page_element", default, default is None)
 
 
 def number(label: str, default: float | None = None, advanced: bool = False, when: dict[str, list[str]] | None = None) -> Field:

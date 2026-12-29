@@ -39,9 +39,9 @@ ACTIONS = {                     # klawisz -> (klocek, ustawienia, co pokazać)
     "f10": ("wait_for", {}, "Czekaj na element"),
 }
 PAGE_ACTIONS = {                # to samo w stronie: klawisz -> (klocek, który element, co pokazać)
-    "f8": ("page_click", "click", "Kliknij"),
-    "f9": ("page_text", "read", "Pobierz tekst"),
-    "f10": ("page_wait", "click", "Czekaj na"),
+    "f8": ("my_click", "click", "Kliknij"),
+    "f9": ("my_text", "read", "Pobierz tekst"),
+    "f10": ("my_wait", "click", "Czekaj na"),
 }
 UNDO = "f11"
 HINTS = [("F8", "Kliknij"), ("F7", "Prawy"), ("F9", "Kopiuj"), ("F10", "Czekaj"), ("F5", "Klik w miejsce"), ("F6", "Prawy w miejsce"),
@@ -217,7 +217,7 @@ class Live:
             if spot["kind"] == "button":
                 return None                             # „Kopiuj”: klik i to, co trafi do schowka
             if spot["kind"] == "image":
-                block, label = "page_image", "Pobierz obraz"
+                block, label = "my_image", "Pobierz obraz"
             elif spot["kind"] == "field":
                 args = {"what": "value"}
         if not spot["spec"]:
@@ -240,7 +240,7 @@ class Live:
     def _hint(self, page: dict | None) -> None:
         """F9 nad stroną robi co innego, więc pasek mówi, co."""
         step = page and self._page_step("f9", page)
-        what = "Kopiuj" if not step else "Obraz" if step["block"] == "page_image" else "Tekst"
+        what = "Kopiuj" if not step else "Obraz" if step["block"] == "my_image" else "Tekst"
         hints = [(k, what if k == "F9" else v) for k, v in HINTS]
         if hints != self.hints:
             self.hints = hints

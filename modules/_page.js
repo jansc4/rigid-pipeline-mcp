@@ -146,6 +146,26 @@
     return { state: 'ok', mouse, size, dpr: devicePixelRatio, click: describe(press), read: describe(deep.closest('button,[role=button]') || deep) };
   }
 
+  // Linki albo obrazy z całej strony lub z jednej jej części, każdy adres raz.
+  if (job.do === 'collect') {
+    const area = flat(job.element) ? search() : null;
+    if (area && area.bad) return { state: 'bad' };
+    if (area && !area.hits.length) return { state: 'none', count: 0, near: [...new Set(listed().map(about))].slice(0, 25) };
+    const rows = new Map();
+    for (const { el } of seen) {
+      if (area && !area.hits.some((x) => x.el.contains(el))) continue;
+      if (job.what === 'pictures') {
+        const url = el.tagName === 'IMG' && (el.currentSrc || el.src);
+        if (url && Math.min(el.naturalWidth, el.naturalHeight) >= 100 && !rows.has(url)) rows.set(url, { text: flat(el.alt), url, width: el.naturalWidth, height: el.naturalHeight });
+      } else if (el.matches('a[href]') && /^https?:/.test(el.href)) {
+        const text = names(el)[0] || flat(el.querySelector('img[alt]')?.alt), old = rows.get(el.href);
+        if (!old) rows.set(el.href, { text: text || '', url: el.href });
+        else if (!old.text) old.text = text || '';          // najpierw miniatura, potem ten sam link z tytułem
+      }
+    }
+    return { state: 'ok', rows: [...rows.values()] };
+  }
+
   const { hits, bad } = search();
   if (bad) return { state: 'bad' };
   if (job.do === 'exists') return { state: 'ok', found: job.nth ? hits.length >= job.nth : hits.length > 0 };

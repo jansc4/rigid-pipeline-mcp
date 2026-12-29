@@ -21,7 +21,7 @@ FITS = {"number": ("number", "text"), "list": ("list", "files", "rows", "text", 
         "window": ("text",), "pattern": ("pattern",)}
 # które z nich pokazać w oknie na górze
 BEST = {"number": ("number",), "list": ("files", "list", "rows"), "files": ("files", "file"), "folder": ("file",), "file": ("file",),
-        "new_file": ("file",), "text": ("text", "number"), "long": ("text",), "database": ("file",), "pattern": ("pattern",)}
+        "new_file": ("file",), "text": ("text", "number"), "page_element": ("text",), "read_element": ("text",), "long": ("text",), "database": ("file",), "pattern": ("pattern",)}
 NEEDS = {"number": "a number", "list": "a list", "files": "a list of paths", "folder": "a path", "file": "a path", "new_file": "a path",
          "database": "a path", "chapters": "chapter numbers", "pattern": "a pattern"}
 

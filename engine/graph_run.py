@@ -546,7 +546,7 @@ def _outs(block: Block, output: Any) -> dict:
 def _fit(field, value: Any) -> Any:
     if field.type in ("list", "files") and not isinstance(value, (list, str, dict)):
         return [value]
-    if field.type in ("text", "long", "folder", "file", "new_file") and field.takes != "any" and not isinstance(value, str):
+    if field.type in ("text", "page_element", "read_element", "long", "folder", "file", "new_file") and field.takes != "any" and not isinstance(value, str):
         return json.dumps(value, ensure_ascii=False, default=str)
     return value
 

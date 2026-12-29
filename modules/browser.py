@@ -113,9 +113,9 @@ def _named(chrome: Chrome, wanted: str) -> str:
                    "Przykład: element „Pobierz” albo css:.download-button.",
               kind="browser",
               element=text(ELEMENT), nth=number(NTH, 0, advanced=True), timeout=number(WAIT, 10, advanced=True))
-def page_click(ctx, element, nth, timeout):
+def page_click(ctx, element, nth, timeout, browser="auto"):
     _ask(ctx)
-    with _browser(ctx) as chrome:
+    with _browser(ctx, browser) as chrome:
         page = _page(ctx, chrome)
         page.front()
         before = {t["id"] for t in chrome.tabs()}
@@ -137,11 +137,11 @@ def page_click(ctx, element, nth, timeout):
               kind="browser",
               element=text("Nazwa pola albo css:selektor"), content=long_text("Treść"), replace=flag("Zastąp to, co jest w polu", True),
               enter=flag("Naciśnij potem Enter", False), nth=number(NTH, 0, advanced=True), timeout=number(WAIT, 10, advanced=True))
-def page_fill(ctx, element, content, replace, enter, nth, timeout):
+def page_fill(ctx, element, content, replace, enter, nth, timeout, browser="auto"):
     body = content if isinstance(content, str) else "\n".join(map(str, content)) if isinstance(content, list) else \
         json.dumps(content, ensure_ascii=False)
     _ask(ctx)
-    with _browser(ctx) as chrome:
+    with _browser(ctx, browser) as chrome:
         page = _page(ctx, chrome)
         page.front()
         place = {"pool": "field", "element": element, "nth": nth}
@@ -177,9 +177,9 @@ def page_fill(ctx, element, content, replace, enter, nth, timeout):
               element=text("Napis albo css:selektor (puste = cała treść)", ""),
               what=choice("Co pobrać", {"text": "tekst", "link": "adres linku albo obrazu", "value": "to, co wpisane w polu"}, "text"),
               all=flag("Wszystkie pasujące, jako lista", False), nth=number(NTH, 0, advanced=True), timeout=number(WAIT, 10, advanced=True))
-def page_text(ctx, element, what, all, nth, timeout):
+def page_text(ctx, element, what, all, nth, timeout, browser="auto"):
     _ask(ctx)
-    with _browser(ctx) as chrome:
+    with _browser(ctx, browser) as chrome:
         page = _page(ctx, chrome)
         if str(element).strip():
             values = _find(ctx, page, timeout, do="read", element=element, what=what, all=all, nth=nth,
@@ -207,12 +207,12 @@ def page_text(ctx, element, what, all, nth, timeout):
               to=folder("Folder na obraz (puste = folder silnika)", ""), nth=number(NTH, 0, advanced=True),
               timeout=number(WAIT, 10, advanced=True),
               outputs={"path": ("ścieżka", "file"), "name": "nazwa pliku", "width": ("szerokość", "number"), "height": ("wysokość", "number")})
-def page_image(ctx, element, to, nth, timeout):
+def page_image(ctx, element, to, nth, timeout, browser="auto"):
     target = Path(to).expanduser() if to else Path(ctx.settings["home"]) / "pictures"
     if not target.is_absolute() or to and not target.is_dir():
         raise ValueError(f"there is no folder {to}")
     _ask(ctx)
-    with _browser(ctx) as chrome:
+    with _browser(ctx, browser) as chrome:
         page = _page(ctx, chrome)
         found = _find(ctx, page, timeout, do="image", pool="image", element=element, nth=nth)
         data = _picture(page, found)
@@ -233,11 +233,11 @@ def page_image(ctx, element, to, nth, timeout):
               kind="wait",
               until=choice("Aż", {"appears": "element się pojawi", "gone": "element zniknie", "enabled": "wyszarzony element się uaktywni"}, "appears"),
               element=text(ELEMENT), nth=number(NTH, 0, advanced=True), timeout=number("Najdłużej ile sekund", 60))
-def page_wait(ctx, until, element, nth, timeout):
+def page_wait(ctx, until, element, nth, timeout, browser="auto"):
     _ask(ctx)
     if not str(element).strip():
         raise ValueError("give element: what to wait for")
-    with _browser(ctx) as chrome:
+    with _browser(ctx, browser) as chrome:
         page, started = _page(ctx, chrome), time.monotonic()
         while True:
             try:
