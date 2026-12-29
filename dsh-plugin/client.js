@@ -80,6 +80,7 @@ function createGraphEditor(React, api, kit) {
 .rpg-row.is-tall { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; padding-block: 3px; }
 .rpg-row.is-tall > .lab, .rpg-row.is-tall > .val { flex: none; line-height: 18px; }
 .rpg-row.is-tall .val { margin: 0; max-width: 100%; }
+.rpg-row.is-tall .val.is-code { font: 11px/15px ui-monospace, monospace; white-space: pre; max-height: 90px; }
 .rpg-row.is-new { padding: 0 14px; color: var(--soft); border-top: 1px dashed var(--line); }
 .rpg-row.is-new button:not(.rpg-port) { flex: 1; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 4px 0; min-height: 26px; cursor: pointer; }
 .rpg .rpg-row .rpw-anchor { display: block; min-height: 26px; max-height: 84px; max-width: 196px; object-fit: contain; border-radius: 6px; margin: 2px 0; }
@@ -155,9 +156,9 @@ function createGraphEditor(React, api, kit) {
       return h('span', { className: 'val' }, v.anchor ? h(EngineImage, { query: { anchor: v.anchor }, className: 'rpw-anchor', alt: field.label }) : v.place ? `${v.place.join(' × ')}%` : 'wskazany');
     }
     const choice = field.choices.find((c) => c.value === v);
-    const text = field.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : choice ? choice.label : field.type === 'window' ? nameOf(v) : show(v).replace(/\n/g, ', ');
+    const text = field.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : choice ? choice.label : field.type === 'window' ? nameOf(v) : field.type === 'python' ? show(v) : show(v).replace(/\n/g, ', ');
     if (!text) return field.required ? h('span', { className: 'val is-miss' }, 'puste') : null;
-    return h('span', { className: 'val', title: text }, text);
+    return h('span', { className: 'val' + (field.type === 'python' ? ' is-code' : ''), title: text }, text);
   }
 
   function rowsOf(step, block, ports, wired, remembers) {
@@ -173,7 +174,7 @@ function createGraphEditor(React, api, kit) {
       const p = at('in', 'field.' + f.name);
       const on = p && has(p);
       if (!on && !visible(f, step.args, block.fields)) return null;
-      const long = !on && !empty(step.args[f.name]) && (['long', 'sql', 'bash'].includes(f.type) || (['spot', 'patch'].includes(f.type) && !!step.args[f.name].anchor));
+      const long = !on && !empty(step.args[f.name]) && (['long', 'sql', 'bash', 'python'].includes(f.type) || (['spot', 'patch'].includes(f.type) && !!step.args[f.name].anchor));
       return h('div', { key: f.name, className: 'rpg-row' + (long ? ' is-tall' : '') }, p && dot(p), h('span', { className: 'lab', title: f.label }, f.label.replace(/ \(.*\)$/, '')), on ? linked : h(Value, { field: f, value: step.args[f.name] }));
     });
     return {
@@ -184,7 +185,7 @@ function createGraphEditor(React, api, kit) {
       takes: [...fields,
         ...(block.own_rows === 'questions' ? step.rows || [] : []).map((r) => h('div', { key: 'q' + r.name, className: 'rpg-row' }, h('span', { className: 'lab' }, r.name), h('span', { className: 'val', title: show(r.value) }, show(r.value) || r.name))),
         remembers && h('div', { key: 'remembers', className: 'rpg-row', title: `Gdy ${remembers} ma już wartość w Pamięci, makro o to nie pyta.` }, h('span', { className: 'lab' }, 'Pyta raz'), h('span', { className: 'val' }, remembers)),
-        ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, `{${p.label}}`, has(p) ? linked : p.source ? h('span', { className: 'val lab', title: `Wartość bierze się po nazwie. Możesz ją zastąpić linią.` }, FROM[p.source]) : h('span', { className: 'val is-miss' }, 'brak'))),
+        ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, block.name === 'python' ? p.label : `{${p.label}}`, has(p) ? linked : p.source ? h('span', { className: 'val lab', title: `Wartość bierze się po nazwie. Możesz ją zastąpić linią.` }, FROM[p.source]) : h('span', { className: 'val is-miss' }, 'brak'))),
         ...ports.filter((p) => p.side === 'in' && /^row\./.test(p.id)).map((p) => input(p, p.label, has(p) ? linked : typed(((r) => (r.how === 'clear' ? 'wyczyść' : r.value))(step.rows.find((r) => r.name === p.label) || {})))),
         ...ports.filter((p) => p.side === 'in' && /^arg\./.test(p.id)).map((p) => { const typedIn = (step.args.values || {})[p.label]; const q = face.params.find((x) => x.name === p.label); return input(p, p.label, has(p) ? linked : typed(typedIn === undefined ? q && q.value : typedIn)); })],
     };
@@ -453,7 +454,7 @@ function createGraphEditor(React, api, kit) {
         block.name === 'start' && h(Outside, { macro, edit, send: ctx.send, autostart: ctx.autostart }),
         !own && block.fields.filter((f) => !f.advanced).map(field),
         block.name === 'macro' && h(MacroFields, { step, macros: ctx.macros, wired, link, edit, open: ctx.open }),
-        ports.filter((p) => p.side === 'in' && (block.own_rows === 'changes' ? /^name\./ : /^(name|row)\./).test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? `{${p.label}} w treści` : p.label), link('in', p.id, p.label))),
+        ports.filter((p) => p.side === 'in' && (block.own_rows === 'changes' ? /^name\./ : /^(name|row)\./).test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? (block.name === 'python' ? `${p.label} w kodzie` : `{${p.label}} w treści`) : p.label), link('in', p.id, p.label))),
         block.own_rows === 'questions' && h(Questions, { step, edit }), block.own_rows === 'changes' && h(Changes, { macro, step, block, wires, link, edit }),
         ['cases', 'values'].includes(block.own_rows) && h(RowFields, { macro, step, block, wires, edit }),
         block.name === 'input' && h(Params, { macro, edit }),
@@ -865,6 +866,10 @@ function createMacroWindow(React, api) {
 :where(.rpw) :is(input, textarea, select) { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 9px;
   min-height: 36px; padding: 7px 10px; width: 100%; min-width: 0; }
 .rpw textarea { resize: vertical; display: block; }
+.rpw-codebox { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 13px; }
+.rpw-codebox.is-big { position: fixed; inset: 4vh 5vw; z-index: 60; padding: 14px; gap: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); box-shadow: 0 12px 60px #0006; }
+.rpw-codebox.is-big textarea { flex: 1; resize: none; }
+.rpw textarea.rpw-code { font: 13px/1.5 ui-monospace, 'JetBrains Mono', Consolas, monospace; white-space: pre; overflow: auto; tab-size: 4; }
 .rpw .rpw-plain { resize: none; border-color: transparent; background: transparent; padding: 2px 6px; margin: 0 -6px; width: calc(100% + 12px); min-height: 0; }
 .rpw .rpw-plain:hover { border-color: var(--line); }
 .rpw .rpw-name { font-size: 19px; font-weight: 600; }
@@ -945,6 +950,7 @@ function createMacroWindow(React, api) {
 `;
 
   const ICONS = {
+    python: 'M5 4L1 8l4 4M11 4l4 4-4 4M9 2L7 14',
     clipboard: 'M5 3H3v11h10V3h-2M5 2h6v3H5zM6 8h4M6 11h4',
     seen_before: 'M8 2a6 6 0 100 12A6 6 0 008 2zM5 8l2 2 4-4', mark_done: 'M2 8l4 4 8-8', edit_text: 'M2 3h8M6 3v8M9 12l5-5M9 7l5 5',
     preview: 'M1 8c3-6 11-6 14 0-3 6-11 6-14 0M8 6a2 2 0 100 4 2 2 0 000-4', sound: 'M2 6v4h3l4 3V3L5 6zM11 6c1 1 1 3 0 4M13 4c2 2 2 6 0 8',
@@ -963,6 +969,9 @@ function createMacroWindow(React, api) {
     skipped: ['pominięty', 'var(--soft)'], waiting: ['czeka na odpowiedź', 'var(--amber)'], inside: ['w środku', 'var(--blue)'] };
 
   // Silnik pisze błędy po angielsku, bo czyta je też model. Najczęstsze tłumaczymy.
+  const pythonError = (e) => e.replace(/^TypeError: the result is bytes;.*/s, 'wynik to bajty. Zamień je na tekst przez .decode() albo zapisz do pliku i oddaj ścieżkę.')
+    .replace(/^TypeError: the result is (\w+), which other blocks.*/s, 'wynik to $1, a tego inne klocki nie przyjmą. Zamień go na tekst, liczbę, listę albo ścieżkę.')
+    .replace(/^TypeError: the result is nested too deep.*/s, 'wynik jest zbyt głęboko zagnieżdżony albo zawiera sam siebie.');
   const ERRORS = [
     [/^another on_error block already catches.*/, () => 'Drugi klocek „Gdy błąd” w tym samym miejscu nic nie złapie. Zostaw jeden albo ustaw „tylko z podłączonych linii”.'],
     [/^a group needs a name/, () => 'Grupa potrzebuje nazwy.'],
@@ -1038,6 +1047,19 @@ function createMacroWindow(React, api) {
     [/^no model is loaded.*/, () => 'Serwer nie ma załadowanego modelu. Załaduj go albo wybierz model w tym klocku.'],
     [/^the list is empty.*/, () => 'Lista jest pusta, więc nie ma na czym próbować.'],
     [/^exit code (\d+): (.*)/s, (a, b) => `Komenda skończyła się błędem ${a}: ${b === 'the command wrote nothing' ? 'nic nie wypisała' : b.replace(/ characters left out/, ' znaków pominięto')}`],
+    [/^the code failed in line (\d+) \((.*?)\): (.*)/s, (n, line, e) => `Błąd w wierszu ${n} (${line}): ${pythonError(e)}`],
+    [/^the code failed: (.*)/s, (e) => `Kod się nie udał: ${pythonError(e)}`],
+    [/^the code has a mistake in line (\d+): (.*)/s, (n, e) => `W kodzie jest błąd składni w wierszu ${n}: ${e.replace(/^name what you import from (.*) instead of \*$/, 'wypisz, co importujesz z $1, zamiast gwiazdki')}.`],
+    [/^the code has a mistake: (.*)/s, (e) => `W kodzie jest błąd składni: ${e}`],
+    [/^the code uses (\w+), but doesn't import it.*/, (n) => `Kod używa ${n}, ale go nie importuje. Dopisz na początku: import ${n}`],
+    [/^the code uses (\w+), but nothing gives it a value.*/s, (n) => `Kod używa nazwy ${n}, ale nic jej nie daje wartości. Poprowadź do niej linię, dodaj ją do Pamięci albo popraw nazwę.`],
+    [/^the code did not finish within (.*?) s.*/s, (a) => `Kod nie skończył się w ${a} s, więc go zatrzymałem. Limit czasu zmienisz w „Zaawansowane”.`],
+    [/^downloading packages did not finish.*/s, () => 'Pobieranie paczek trwało za długo, więc je zatrzymałem.'],
+    [/^the code ended abruptly with exit code (-?\d+): (.*)/s, (n, e) => `Kod przerwał się nagle (kod wyjścia ${n}): ${e === 'it wrote nothing' ? 'nic nie wypisał' : e}`],
+    [/^could not get the packages (.*?): (.*)/s, (names, e) => `Nie udało się pobrać paczek: ${names}. Jeśli paczka nazywa się inaczej niż w imporcie, wpisz w „Dodatkowe paczki” np. „bs4: beautifulsoup4”. Szczegóły: ${e}`],
+    [/^there is no uv program.*/, () => 'Nie ma programu uv, który robi środowisko dla kodu.'],
+    [/^the result has (\d+) MB; save it.*/, (n) => `Wynik ma ${n} MB. Zapisz go do pliku i oddaj jego ścieżkę.`],
+    [/^'?(.*?)'? is not a package name$/, (n) => `„${n}” to nie jest nazwa paczki.`],
     [/^the command did not finish within (.*?) s.*/s, (a) => `Komenda nie skończyła się w ${a} s, więc ją zatrzymałem.`],
     [/^the command wrote (\d+) MB.*/s, (a) => `Komenda wypisała ${a} MB. Zapisz wynik do pliku przez >.`],
     [/^(sudo|su|pkexec|doas) is not available.*/s, (a) => `Klocek nie obsługuje ${a}, bo nie może podać hasła.`],
@@ -1195,7 +1217,7 @@ function createMacroWindow(React, api) {
   // Rodzaje wyników i pól: klocek „daje”, pole „przyjmuje” (engine/flow.py).
   const KINDS = { text: 'tekst', number: 'liczba', file: 'ścieżka', files: 'lista ścieżek', list: 'lista', rows: 'lista wierszy', record: 'dane z polami', pattern: 'wzorzec wyglądu', yes_no: 'tak albo nie', any: 'cokolwiek' };
   const TAKES = { network: 'nazwa sieci', number: 'liczba', list: 'lista', files: 'lista ścieżek', folder: 'folder', file: 'plik', new_file: 'plik', choice: 'wybór', flag: 'tak/nie', chapters: 'numery rozdziałów', model: 'model',
-    database: 'plik bazy', table: 'tabela', new_table: 'tabela', filter: 'warunki', mapping: 'pary kolumna = pole', sql: 'SQL', bash: 'komenda', spot: 'miejsce na obrazie', patch: 'ramka na obrazie', pattern: 'wzorzec wyglądu', window: 'tytuł okna' };
+    database: 'plik bazy', table: 'tabela', new_table: 'tabela', filter: 'warunki', mapping: 'pary kolumna = pole', sql: 'SQL', bash: 'komenda', python: 'kod', spot: 'miejsce na obrazie', patch: 'ramka na obrazie', pattern: 'wzorzec wyglądu', window: 'tytuł okna' };
   const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern', 'yes or no': 'yes_no' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
   const CONSENTS = { screen: (name) => `Oddać makru mysz i klawiaturę${name ? ` do pracy w oknie „${name}”` : ''}? Będzie też robić zrzuty tego okna. Zatrzymasz je przyciskiem „Zatrzymaj”.`,
@@ -1204,6 +1226,7 @@ function createMacroWindow(React, api) {
     overwrite: (path) => `Plik ${path} już istnieje. Nadpisać go? Zgoda obejmie też kolejne nadpisania w tym uruchomieniu.`,
     move: () => 'Przenieść te pliki?', copy: () => 'Skopiować te pliki? Część zastąpi istniejące, a stare trafią do kosza.', delete: () => 'Przenieść do kosza systemowego?',
     delete_rows: (about) => `Usunąć z bazy: ${about.replace(/^(\d+) rows from (.*)$/, 'wierszy $1, tabela $2')}? Najpierw zrobię kopię bazy.`, bash: (a) => `Uruchomić tę komendę w folderze ${a}? Zgoda zostaje przy makrze, dopóki komenda się nie zmieni.`,
+    python: (a) => `Uruchomić ten kod Pythona w folderze ${a}? Będzie widział Twoje pliki i sieć, jak każdy program. Jeśli niżej są paczki do pobrania, sprawdź ich nazwy. Zgoda zostaje przy makrze, dopóki kod się nie zmieni.`,
     bash_values: (a) => `Uruchomić tę komendę w folderze ${a}? Wstawiona wartość może w niej działać jak kod, więc zapytam znowu, gdy będzie inna.`,
     sql: () => 'Wykonać tę zmianę w bazie? Najpierw zrobię kopię bazy.' };
   const size = (n) => { let i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return `${n.toLocaleString('pl', { maximumFractionDigits: i ? 1 : 0 })} ${['B', 'kB', 'MB', 'GB', 'TB'][i]}`; };
@@ -1228,9 +1251,39 @@ function createMacroWindow(React, api) {
   const shorted = (text) => text.replace(/… \(the beginning only; (\d+) characters, (\d+) lines in total\)$/, '… (to tylko początek; całość: $1 znaków, linie: $2)').replace(/^(\d+) items: /, 'Pozycji: $1. ');
   const each = (steps, fn, parent) => (steps || []).forEach((s) => { fn(s, parent); each(s.steps, fn, s); each(s.else, fn, s); });
 
+  /* Pole z kodem: Tab wstawia wcięcie, a Enter powtarza je z poprzedniego wiersza. Esc oddaje Tabowi zwykłą rolę. */
+  const CODE = { className: 'rpw-code', spellCheck: false, autoCapitalize: 'off', autoCorrect: 'off', wrap: 'off', 'aria-description': 'Tab wstawia wcięcie. Żeby wyjść z pola klawiaturą, naciśnij Esc, a potem Tab.' };
+  const codeRows = (text) => Math.min(24, Math.max(8, show(text).split('\n').length + 1));
+  function codeKey(e) {
+    const el = e.target; const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey;
+    if (e.key === 'Escape') { el.dataset.leave = '1'; return false; }
+    if (plainKey && e.key === 'Tab' && !e.shiftKey && !el.dataset.leave) { e.preventDefault(); insertInto(el, '    '); return true; }
+    if (e.key !== 'Tab' && e.key !== 'Shift') delete el.dataset.leave;
+    if (plainKey && e.key === 'Enter') {
+      const line = el.value.slice(0, el.selectionStart).split('\n').pop();
+      e.preventDefault(); insertInto(el, '\n' + /^\s*/.exec(line)[0] + (/:\s*$/.test(line) ? '    ' : '')); return true;
+    }
+    return false;
+  }
+  function insertInto(el, text) {
+    const at = [el.selectionStart, el.selectionEnd];
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
+    el.focus();
+    Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, el.value.slice(0, at[0]) + text + el.value.slice(at[1]));
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.setSelectionRange(at[0] + text.length, at[0] + text.length);
+  }
+
+  /* Pole kodu, które można powiększyć na całe okno. */
+  function CodeField({ label, children }) {
+    const [big, setBig] = useState(false);
+    return h('div', { className: big ? 'rpw-codebox is-big' : 'rpw-codebox', style: { gridColumn: '1 / -1' } },
+      h('div', { className: 'rpw-row', style: { justifyContent: 'space-between' } }, h('span', { className: 'rpw-soft' }, label), h(Btn, { onClick: () => setBig(!big), 'aria-expanded': big }, big ? 'Zmniejsz' : 'Powiększ')), children);
+  }
+
   /* Pole, które zapisuje się po wyjściu z niego. Zmiana z zewnątrz (od modelu)
      nie nadpisuje tego, co właśnie piszesz. */
-  function Draft({ value, onSave, multiline, rows, ...rest }) {
+  function Draft({ value, onSave, multiline, rows, code, ...rest }) {
     const [text, setText] = useState(value);
     const editing = useRef(false);
     useEffect(() => { if (!editing.current) setText(value); }, [value]);
@@ -1242,6 +1295,7 @@ function createMacroWindow(React, api) {
     return h(multiline ? 'textarea' : 'input', { ...rest, rows: multiline ? rows || Math.min(8, Math.max(1, text.split('\n').length)) : undefined, value: text,
       onFocus: () => { editing.current = true; }, onChange: (e) => { editing.current = true; setText(e.target.value); }, onBlur: save,
       onKeyDown: (e) => {
+        if (code && codeKey(e)) return;
         if (e.key === 'Enter' && (!multiline || e.ctrlKey || e.metaKey)) e.target.blur();
       } });
   }
@@ -1435,19 +1489,15 @@ function createMacroWindow(React, api) {
     const good = best[wanted] || [];
     const insert = (text) => {
       const el = field.current;
-      if (!el || !el.isConnected) return;
-      const at = [el.selectionStart, el.selectionEnd];
-      const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
-      el.focus();
-      Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, el.value.slice(0, at[0]) + text + el.value.slice(at[1]));
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.setSelectionRange(at[0] + text.length, at[0] + text.length);
+      if (el && el.isConnected) insertInto(el, text);
     };
+    const inCode = !!now && now.type === 'python';      // w kodzie nazwa stoi bez klamer
+    const nameIn = (name, key) => (inCode ? name + (key ? `["${key}"]` : '') : `{${name}${key ? '.' + key : ''}}`);
     const chip = (text, label) => h('button', { key: text, type: 'button', className: 'rpw-chip', title: 'Wstaw ' + text, disabled: now && ['spot', 'patch', 'choice', 'window'].includes(now.type), onMouseDown: (e) => e.preventDefault(), onClick: () => insert(text) }, label);
     return h('div', { className: 'rpw-soft', style: { display: 'flex', flexDirection: 'column', gap: 6 } }, now && good.length ? `Kliknij, żeby wstawić w pole „${now.label}” (★ pasuje najlepiej):` : 'Kliknij, żeby wstawić w pole:',
-      h('div', { className: 'rpw-row', style: { gap: 5 } }, [...hints].sort((a, b) => good.includes(b.kind) - good.includes(a.kind)).map((x) => chip(`{${x.name}}`, h(React.Fragment, null, good.includes(x.kind) ? '★ ' : '', `{${x.name}}`, typed(x.kind))))),
+      h('div', { className: 'rpw-row', style: { gap: 5 } }, [...hints].sort((a, b) => good.includes(b.kind) - good.includes(a.kind)).map((x) => chip(nameIn(x.name), h(React.Fragment, null, good.includes(x.kind) ? '★ ' : '', nameIn(x.name), typed(x.kind))))),
       hints.filter((x) => x.outputs.length).map((x) => h('details', { key: x.name }, h('summary', null, `Pola z {${x.name}}`),
-        h('div', { className: 'rpw-row', style: { gap: 5, marginTop: 6 } }, x.outputs.map(([key, label]) => chip(`{${x.name}.${key}}`, label))))));
+        h('div', { className: 'rpw-row', style: { gap: 5, marginTop: 6 } }, x.outputs.map(([key, label]) => chip(nameIn(x.name, key), label))))));
   }
   function useLast() {
     const ref = useRef(null); const [name, setName] = useState('');
@@ -1491,6 +1541,7 @@ function createMacroWindow(React, api) {
       return h(FolderField, { files: field.type !== 'folder', saving: field.type === 'new_file', label: field.label, value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
     }
     if (PAGE_FIELDS.includes(field.type)) return h(PageElementField, { field, onPick: onSave }, h(Draft, { value: show(value === undefined ? field.default : value), onSave }));
+    if (field.type === 'python') return h(CodeField, { label: field.label }, h(Draft, { ...CODE, 'aria-label': field.label, value: show(value), onSave, multiline: true, rows: codeRows(value), code: true }));
     return h('label', null, field.label + required, h(Draft, { value: show(value === undefined ? field.default : value), onSave,
       multiline: field.type !== 'number', rows: field.type === 'list' ? 4 : undefined,
       placeholder: field.type === 'list' ? 'Jedna pozycja w wierszu' : undefined }));
@@ -1539,6 +1590,7 @@ function createMacroWindow(React, api) {
           h('textarea', { rows: 3, value: now, onChange: set, autoFocus: i === 0, placeholder: 'Jedna ścieżka w wierszu albo {pliki}' }));
         if (['folder', 'file', 'new_file'].includes(f.type)) return h(FolderField, { files: f.type !== 'folder', saving: f.type === 'new_file', key: f.name, label: f.label, value: now, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
         if (PAGE_FIELDS.includes(f.type)) return h(PageElementField, { key: f.name, field: f, onPick: (v) => setArgs((old) => ({ ...old, [f.name]: v })) }, h('input', { value: now, onChange: set, autoFocus: i === 0 }));
+        if (f.type === 'python') return h(CodeField, { key: f.name, label: f.label }, h('textarea', { ...CODE, 'aria-label': f.label, rows: codeRows(now), value: now, onChange: set, onKeyDown: codeKey, autoFocus: i === 0 }));
         return h('label', { key: f.name }, f.label, f.type === 'choice'
           ? h('select', { value: now, onChange: set }, f.choices.map((c) => h('option', { key: c.value, value: c.value }, c.label)))
           : ['list', 'long', 'sql', 'bash'].includes(f.type) ? h('textarea', { rows: 4, value: now, onChange: set, autoFocus: i === 0, placeholder: f.type === 'list' ? 'Jedna pozycja w wierszu' : undefined })
@@ -1793,6 +1845,7 @@ function createMacroWindow(React, api) {
     if (step.block === 'start') text = startsBy({ keys: show(a.keys), folder: show(a.folder), pattern: show(a.pattern) }) || 'ustaw skrót albo folder';
     else if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
     else if (step.block === 'bash') text = show(a.command);
+    else if (step.block === 'python') text = show(a.code).split('\n').filter((line) => line.trim() && !/^(import |from |#)/.test(line)).slice(-1)[0] || '';
     else if (step.block === 'start_program') text = `${show(a.name)}: ${show(a.command)}`;
     else if (step.block === 'close_program') text = show(a.name);
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');

@@ -19,6 +19,7 @@ OWN = [
     (re.compile(r"^waited (.*?) s, but (.*)", re.S), lambda f: f"Minęło {f[1]} s, a {WAITED.get(f[2], 'obraz dalej się zmienia')}."),
     (re.compile(r"^there is no window '(.*?)'.*", re.S), lambda f: f"Nie ma okna „{f[1]}”."),
     (re.compile(r"^\d+ windows match '(.*?)'.*", re.S), lambda f: f"Do „{f[1]}” pasuje kilka okien."),
+    (re.compile(r"^the code failed in line (\d+) \((.*?)\): (.*)", re.S), lambda f: f"Błąd w wierszu {f[1]} ({f[2]}): {f[3]}"),
     (re.compile(r"^exit code (\S+): the command wrote nothing", re.S), lambda f: f"Komenda skończyła się błędem (kod {f[1]}) i nic nie napisała."),
     (re.compile(r"^exit code (\S+): (.*)", re.S), lambda f: f"Komenda skończyła się błędem (kod {f[1]}): {f[2]}"),
 ]

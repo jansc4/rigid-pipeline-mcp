@@ -456,10 +456,7 @@ class GraphRun(Previews):
         _rename(x, renamed, lambda end: m.find(x, end[0])["block"] == "memory", ("var.",))
         _rename(x, renamed, lambda end: True, ("name.",))
         for step, _ in m.walk(x["steps"]):
-            step["args"] = {k: m.rename_refs(v, renamed) for k, v in step["args"].items()}
-            for row in step.get("rows", []):
-                if "value" in row:
-                    row["value"] = m.rename_refs(row["value"], renamed)
+            m.rename_step(step, renamed)
             if step["block"] == "change":
                 step["args"].update({"name": renamed.get(step["args"].get("name"), step["args"].get("name"))} if "name" in step["args"] else {})
                 for row in step.get("rows", []):
@@ -478,10 +475,7 @@ class GraphRun(Previews):
         if not renamed:
             return
         for step, _ in m.walk(x["steps"]):
-            step["args"] = {k: m.rename_refs(v, renamed) for k, v in step["args"].items()}
-            for row in step.get("rows", []):
-                if "value" in row:
-                    row["value"] = m.rename_refs(row["value"], renamed)
+            m.rename_step(step, renamed)
         for p in x["params"]:
             if "when" in p:
                 p["when"] = {renamed.get(k, k): v for k, v in p["when"].items()}
@@ -539,7 +533,7 @@ def _run_pure(block: Block, args: dict) -> Any:
 def _outs(block: Block, output: Any) -> dict:
     out = {"result": output} if block.gives else {}
     if isinstance(output, dict):
-        out.update({f"result.{k}": output[k] for k in block.outputs if k in output})
+        out.update({f"result.{k}": output[k] for k in (output if block.name == "python" else block.outputs) if k in output})
     return out
 
 

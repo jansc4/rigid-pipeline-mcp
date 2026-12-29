@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
+from engine import pycode
 from engine.blocks import Block
 
 NAME = re.compile(r"[^\W\d]\w*")
@@ -273,6 +274,40 @@ def bash_unknown(raw: str, known: set[str]) -> list[str]:
             missing.append(e.name)
         except MacroError:
             return missing
+
+
+@dataclass(frozen=True)
+class Code:
+    """Kod Pythona z wartościami swoich wejść. lost: moduły użyte bez importu."""
+    raw: str
+    values: dict[str, Any]
+    lost: tuple[str, ...]
+
+
+def bind_python(raw: str, names: dict[str, Any]) -> Code:
+    values = {}
+    for name in pycode.inputs(raw):
+        if name not in names:
+            raise MacroError(f"the code uses {name}, but nothing gives it a value (known: {', '.join(sorted(names)) or 'none yet'})")
+        values[name] = names[name]
+    return Code(raw, values, pycode.lost_imports(raw))
+
+
+def step_refs(step: dict) -> list[str]:
+    """Wszystkie {nazwy} klocka i jego wierszy, a w kodzie Pythona jego wejścia."""
+    if step["block"] == "python":
+        return [*pycode.inputs(step["args"].get("code")), *refs({k: v for k, v in step["args"].items() if k != "code"})]
+    return refs([step["args"], step.get("rows", [])])
+
+
+def rename_step(step: dict, renamed: dict[str, str]) -> None:
+    code = step["args"].get("code") if step["block"] == "python" else None
+    step["args"] = {k: rename_refs(v, renamed) for k, v in step["args"].items()}
+    if isinstance(code, str):
+        step["args"]["code"] = pycode.rename(code, renamed)
+    for row in step.get("rows", []):
+        if "value" in row:
+            row["value"] = rename_refs(row["value"], renamed)
 
 
 def convert(name: str, field, value: Any) -> Any:

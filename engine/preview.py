@@ -57,7 +57,7 @@ class Previews:
             if now["id"] in done:
                 continue
             done.add(now["id"])
-            used = {r.split(".")[0] for v in now["args"].values() for r in m.refs(v)}
+            used = {r.split(".")[0] for r in m.step_refs(now)}
             names |= used
             if loop := next(iter(m.ancestors(x, now["id"])), None):
                 dots |= {(loop, name) for name in used & {"i", "item"}}

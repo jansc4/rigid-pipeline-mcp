@@ -17,13 +17,14 @@ Typy: text, number, yes_no, file, image, element, pattern, record, any; [] na ko
 from dataclasses import asdict, dataclass
 
 from engine import macros as m
+from engine import pycode
 from engine.blocks import Block
 
 TYPES = ("text", "number", "yes_no", "file", "image", "element", "pattern", "record", "any")
 FROM_KIND = {"files": "file[]", "list": "any[]", "rows": "record[]"}        # rodzaje z Gives
 FROM_FIELD = {"number": "number", "flag": "yes_no", "list": "any[]", "files": "file[]", "folder": "file", "file": "file", "new_file": "file",
               "database": "file", "spot": "element", "patch": "image", "pattern": "pattern", "filter": "any[]", "mapping": "any[]"}
-SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "chapters", "macro", "values", "network")     # samo ustawienie, bez kropki
+SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "python", "chapters", "macro", "values", "network")     # samo ustawienie, bez kropki
 LABELS = {"ok": "dalej", "error": "błąd", "enter": "wejście", "each": "obrót", "next": "następny", "break": "przerwij",
           "item": "element", "i": "numer", "other": "inne", "yes": "tak", "no": "nie"}
 FRAMES = ("repeat", "each")
@@ -75,7 +76,7 @@ def holes(x: dict, block: Block, step: dict) -> list[str]:
     for name, value in step["args"].items():
         if name not in block.fields:
             continue
-        used = m.bash_unknown(value, known) if block.fields[name].type == "bash" and isinstance(value, str) else \
+        used = pycode.inputs(value) if block.fields[name].type == "python" else m.bash_unknown(value, known) if block.fields[name].type == "bash" and isinstance(value, str) else \
             [r.split(".")[0] for r in m.refs(value)]
         # klocek „Makro” pokazuje już swoje wartości przy parametrach
         found.update(dict.fromkeys(n for n in used if n not in known and not (n in own and block.fields[name].type == "values")))
@@ -142,6 +143,8 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
     if block.gives:
         out.append(Port("result", "out", known_type(block.result_kind(args)), "komunikat" if block.name == "on_error" else "całość" if any(name == "wynik" for name, _ in block.outputs.values()) else "wynik"))
         out += [Port(f"result.{k}", "out", known_type(kind), label) for k, (label, kind) in block.outputs.items()]
+    if block.name == "python":
+        out += [Port(f"result.{k}", "out", "any", k) for k in pycode.keys(args.get("code"))]
     if block.own_rows == "questions":
         out += [Port(f"result.{r['name']}", "out", {"number": "number", "path": "file"}.get(r.get("answer"), "text"), r["name"]) for r in step.get("rows", [])]
     return out
