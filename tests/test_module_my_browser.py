@@ -64,6 +64,21 @@ def test_background_tab_and_closing(mine):
     assert mine("my_text", element="Zgadzam się", what="value") == "yes"
 
 
+def test_tabs_from_the_current_one(mine):
+    for i in (1, 2, 3):
+        mine("my_open", address=f"{mine.site}/photo{i}")
+    mine("my_tab", to="named", tab="Zdjęcie 2")
+    names = lambda **a: [t["title"] for t in mine("my_tabs", **a)]      # noqa: E731
+    assert names() == ["Zdjęcie 1", "Zdjęcie 2", "Zdjęcie 3"]
+    assert names(begin="here") == ["Zdjęcie 2", "Zdjęcie 3"]
+    assert names(begin="after") == ["Zdjęcie 3"]
+    assert names(begin="here", filter="zdjęcie 3") == ["Zdjęcie 3"]
+    mine.engine.runs["w"]["shared"].clear()                         # makro dopiero rusza: liczy się karta, którą widać
+    assert names(begin="here") == ["Zdjęcie 2", "Zdjęcie 3"]
+    mine("my_tab", to="next")
+    assert names(begin="after") == []
+
+
 def test_the_only_tab_stays(mine):
     mine("my_open", address=mine.site + "/c1")
     kept = own.LINK.call("front")["id"]

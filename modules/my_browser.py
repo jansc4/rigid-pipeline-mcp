@@ -56,14 +56,28 @@ def my_open(ctx, address, where, timeout):
         return web._finish(ctx, page)
 
 
-@MODULE.block("my_tabs", "Lista kart (wtyczka)", f"Lists the open tabs {MINE}, in the order of the tab bar, as records with id, title and url. For an each loop with my_tab and {{item.id}}.",
+@MODULE.block("my_tabs", "Lista kart (wtyczka)", f"Lists the open tabs {MINE}, in the order of the tab bar, as records with id, title and url. For an each loop with my_tab and {{item.id}}. "
+              "begin=here: from the current tab to the end of its window's tab bar; after: the same without the current one.",
               help="Daje listę kart otwartych w Twojej przeglądarce, w kolejności z paska: id, tytuł i adres każdej.\n\n"
-                   "Służy do pętli „Dla każdego”. Stron samej przeglądarki, np. ustawień, na liście nie ma.\n\n"
+                   "Służy do pętli „Dla każdego”. Stron samej przeglądarki, np. ustawień, na liście nie ma. "
+                   "„Od bieżącej” bierze kartę, w której pracuje makro, a na początku tę, którą widać, i wszystkie na prawo od niej w tym samym oknie.\n\n"
                    "Przykład: lista kart ze słowem „deviantart”, a w ramce „Dla każdego” klocek „Przejdź do karty (wtyczka)” z {item.id}.",
               gives=Gives("karty", "rows", "id, title: Zdjęcie 1, url"), kind="extension", can_try=True,
-              filter=text("Tylko karty, które mają w tytule albo adresie (puste = wszystkie)", ""))
-def my_tabs(ctx, filter):
-    return web.browser_tabs(ctx, filter, "mine")
+              filter=text("Tylko karty, które mają w tytule albo adresie (puste = wszystkie)", ""),
+              begin=choice("Od której karty", {"all": "wszystkie, ze wszystkich okien", "here": "od bieżącej do końca paska", "after": "od następnej do końca paska"}, "all"))
+def my_tabs(ctx, filter, begin):
+    if begin == "all":
+        return web.browser_tabs(ctx, filter, "mine")
+    wanted = str(filter).casefold().strip()
+    with _mine(ctx) as chrome:
+        here, tabs = _here(ctx, chrome).id, chrome.tabs()
+    at = next((t for t in tabs if t["id"] == here), None)
+    if at is None:
+        raise ValueError("the tab this macro worked in was closed")
+    row = [t for t in tabs if t["window"] == at["window"] and t["index"] >= at["index"] + (begin == "after")]
+    found = [{k: t[k] for k in ("id", "title", "url")} for t in row if wanted in f"{t['title']} {t['url']}".casefold()]
+    ctx.show("\n".join(f"{t['title']}\n  {t['url']}" for t in found) or "Nie ma takich kart.")
+    return found
 
 
 @MODULE.block("my_tab", "Przejdź do karty (wtyczka)", f"Moves to another open tab {MINE}. to=named: tab is a part of its title or address, or {{item.id}} from my_tabs. Returns its title.",
