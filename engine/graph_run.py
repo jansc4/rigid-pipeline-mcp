@@ -16,7 +16,7 @@ import itertools
 import json
 from typing import Any
 
-from engine import graph, macros as m
+from engine import graph, macros as m, pycode
 from engine.blocks import Block, Context
 from engine.macros import MacroError
 from engine.polish import polish
@@ -256,14 +256,14 @@ class GraphRun(Previews):
         self._follow(x, run, sid, way)
         return None
 
-    def _leave_block(self, x: dict, run: dict, step: dict, output: Any, more: dict | None = None) -> None:
+    def _leave_block(self, x: dict, run: dict, step: dict, output: Any, more: dict | None = None, way: str = "") -> None:
         """Klocek się udał: oddaje wynik i wychodzi tą drogą, którą ten wynik wskazuje."""
         block, sid = self.blocks[step["block"]], step["id"]
         self._give(x, run, sid, {**_outs(block, output), **(more or {})})
         ways = [p.id for p in exits(block, step) if p.id != "error"]
         output = output["answer"] if block.ways else output
         said = str(output).strip().casefold() if isinstance(output, (str, int, float)) else None
-        way = next((w for w in ways if w.removeprefix("case.").casefold() == said), ways[0])
+        way = way or next((w for w in ways if w.removeprefix("case.").casefold() == said), ways[0])
         if len(ways) > 1:
             run["steps"][sid]["way"] = way
         self._follow(x, run, sid, way)
@@ -427,6 +427,16 @@ class GraphRun(Previews):
         x["wires"] = [w for w in x["wires"] if w["id"] != wire]
         self._save_macro(x)
         return x
+
+    def _code_changed(self, x: dict, step: dict, code: str) -> None:
+        """Nowy kod klocka „Kod Pythona”: linie idą za zmienioną nazwą, a przy błędzie składni zostają kropki z poprzedniego kodu."""
+        before = pycode.shape(step)
+        if pycode.problem(code):
+            step["good"] = before
+            return
+        step.pop("good", None)
+        for prefix, renamed in pycode.moved(before, code):
+            _rename(x, renamed, lambda end: end[0] == step["id"], (prefix,))
 
     def op_place(self, by: str, macro: str, places: list) -> dict:
         """[{step, x, y, w, h, rows, renamed: {stara: nowa}, inside: ramka albo ""}]: miejsce na ekranie i wiersze klocków."""

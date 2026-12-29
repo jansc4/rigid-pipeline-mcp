@@ -29,7 +29,7 @@ def test_what_else_is_seen_in_the_code():
     assert pycode.packages("import os, numpy as np\nfrom PIL import Image\nimport foo.bar", ["pillow==11.3.0", "foo: bar-pkg", "openpyxl"]) == ["bar-pkg", "numpy", "openpyxl", "pillow==11.3.0"]
     with pytest.raises(ValueError, match="not a package name"):
         pycode.packages("1", ["--index-url=http://zle"])
-    assert pycode.keys('{"a": 1, "b": x}') == ("a", "b") and pycode.keys('{"a": 1, **x}') == ()
+    assert list(pycode.gives('{"a": 1, "b": x}')) == ["a", "b"] and not pycode.gives('{"a": 1, **x}')
     assert "line 2" in pycode.problem("a = 1\nb c") and "instead of *" in pycode.problem("from os import *")
     assert pycode.rename('żó = 1\nf"{tekst} é" + tekst.strip()  # tekst', {"tekst": "opis"}) == 'żó = 1\nf"{opis} é" + opis.strip()  # tekst'
 
@@ -158,3 +158,73 @@ def test_plain_values():
     class Text(str):
         pass
     assert _pyrun.plain([kind.b, Text("x"), {1: {2}}]) == [2, "x", {"1": [2]}] and type(_pyrun.plain(Text("x"))) is str
+
+
+FIFTH = "node_input int numer\nnode_output int reszta\nnode_output exit co_piąty, koniec\n\nreszta = numer % 5\nco_piąty = reszta == 0\nkoniec = numer > 100"
+
+
+def test_declared_dots():
+    top = pycode.head(FIFTH)
+    assert (top.inputs, top.outputs, top.exits) == ((("numer", "int"),), (("reszta", "int"),), ("co_piąty", "koniec"))
+    assert top.source.split("\n")[4] == "reszta = numer % 5" and pycode.problem(FIFTH) is None and not pycode.undeclared(FIFTH)
+    assert pycode.undeclared("node_input int n\nif n:\n    tak") == ("tak",) and pycode.inputs("node_output exit a\na = n > 1") == ("n",)
+    assert pycode.rename("node_input int n, k  # n\nn + k", {"n": "ile"}).split("\n")[1] == "ile + k"
+    assert pycode.moved(FIFTH, FIFTH.replace("co_piąty", "piąty")) == [("case.", {"co_piąty": "piąty"})]
+
+
+@pytest.mark.parametrize("source, error", [
+    ("node_input exit a", "line 1 should look like"), ("node_input int", "line 1 should look like"), ("\nnode_output liczba a", "line 2 has an unknown type 'liczba'"),
+    ("node_input int a\nnode_input str a", "line 2: a is declared twice"), ("a = 1\nnode_input int b", "line 2: node_input and node_output belong at the top"),
+    ("node_output exit if", "Python word"), ("node_input int a\n\na b", "mistake in line 3")])
+def test_wrong_declarations(source, error):
+    assert error in pycode.problem(source)
+
+
+def graph(engine, source, **params):
+    g = Draw(engine, params=params)
+    g.add("py", "python", code=source)
+    for name in ("dalej", "a", "b"):
+        g.add(name, "result", rows=[{"name": "kto", "value": name}, {"name": "r"}])
+    return g
+
+
+@pytest.mark.parametrize("numer, way, rest", [(10, "a", 0), ("7", "dalej", 2), (102, "b", 2), (105, "a", 0)])
+def test_own_exits_choose_the_way(engine, numer, way, rest):  # noqa: F811
+    g = graph(engine, FIFTH, numer=1)
+    g.link("start.start -> py.enter", "py.ok -> dalej.enter", "py.case.co_piąty -> a.enter", "py.case.koniec -> b.enter", *(f"py.result.reszta -> {n}.row.r" for n in ("dalej", "a", "b")))
+    g.run(numer=numer)
+    engine.op_allow("user", "g")
+    run = until(engine, "g", seconds=30)
+    assert run["result"] == {"kto": way, "r": rest}, run["error"]
+
+
+def test_lines_survive_editing_the_code(engine):  # noqa: F811
+    g = graph(engine, FIFTH, numer=1)
+    g.link("start.start -> py.enter", "py.case.co_piąty -> a.enter", "py.result.reszta -> a.row.r", "start.param.numer -> py.name.numer")
+
+    def change(source):
+        engine.op_change("user", "g", g.ids["py"], args={"code": source})
+        return sorted(dot for w in g.x["wires"] for sid, dot in (w["from"], w["to"]) if sid == g.ids["py"])
+    every = ["case.co_piąty", "enter", "name.numer", "result.reszta"]
+    assert change(FIFTH + "\nif (") == every                                    # błąd składni nie zrywa linii
+    assert change(FIFTH.replace("co_piąty", "piąty")) == ["case.piąty", *every[1:]]
+    assert "case.piąty" not in change("node_input int numer\nnode_output int reszta\nreszta = 1")
+    assert [p["text"] for p in flow.scan(g.x, engine.blocks)["problems"] if "node_input" in p["text"]] == []
+    change("node_input int numer\nif numer:\n    tak")
+    assert any("uses tak, but there is no such node_input" in p["text"] for p in flow.scan(g.x, engine.blocks)["problems"])
+
+
+@pytest.mark.parametrize("source, params, result", [
+    ("node_input int n\nnode_output float f\nnode_output list l\nf = n\nl = (n, 1)", {"n": "3"}, {"f": 3.0, "l": [3, 1]}), ("node_input text t\nlen(t)", {"t": 123}, 3),
+    ("node_output exit a\na = True", {}, "a"), ("node_input bool b\nb is False", {"b": "nie"}, True), ("node_output int x, y\nx = 1", {}, {"x": 1})])
+def test_types(engine, source, params, result):  # noqa: F811
+    run = go(engine, source, params)
+    assert run["status"] == "done", run["error"]
+    assert run["values"]["w"] == result
+
+
+@pytest.mark.parametrize("source, params, error", [
+    ("node_input int n\nn", {"n": 1.5}, "n must be a whole number, got 1.5"), ("node_output int n\nn = 'abc'", {}, "n must be a number"),
+    ("node_input int n\n\nint('x')", {"n": 1}, "failed in line 3")])
+def test_wrong_types(engine, source, params, error):  # noqa: F811
+    assert error in go(engine, source, params)["error"]

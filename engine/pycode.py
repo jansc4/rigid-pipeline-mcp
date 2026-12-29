@@ -4,13 +4,21 @@ engine/pycode.py — co widać w kodzie Pythona bez uruchamiania go.
 W kodzie nie ma {nazw}, bo nawiasy klamrowe znaczą w Pythonie co innego (f-napisy, wyrażenia
 regularne, słowniki). Zamiast tego nazwa, której kod używa, a sam jej nie ustawia, jest wejściem
 klocka: `re.findall(r"\\d+", tekst)` dostaje „tekst”.
+
+Na górze można też wypisać kropki samemu:
+
+    node_input int numer            wejście z typem; wtedy innych wejść nie ma, więc literówka jest błędem
+    node_output int reszta          wyjście z wartością: to, co kod ustawi w tej zmiennej
+    node_output exit co_piąty       droga: makro wychodzi tędy, gdy kod ustawi tej zmiennej prawdę
 """
 
 import ast
 import builtins
 import importlib
+import keyword
 import re
 import sys
+from dataclasses import dataclass
 from functools import lru_cache
 
 KNOWN = {*dir(builtins), "__file__", "__doc__", "__annotations__"}
@@ -23,6 +31,50 @@ PACKAGES = {"PIL": "pillow", "cv2": "opencv-python-headless", "bs4": "beautifuls
             "serial": "pyserial", "Crypto": "pycryptodome", "OpenSSL": "pyopenssl", "jwt": "pyjwt", "git": "gitpython", "MySQLdb": "mysqlclient", "psycopg2": "psycopg2-binary",
             "attr": "attrs", "websocket": "websocket-client", "slugify": "python-slugify", "Levenshtein": "levenshtein", "ebooklib": "ebooklib", "mutagen": "mutagen",
             "win32api": "pywin32", "gi": "pygobject", "usb": "pyusb", "zmq": "pyzmq", "pkg_resources": "setuptools", "markdown": "markdown", "dbus": "dbus-python"}
+
+
+# typ w deklaracji -> typ kropki (engine/ports.py)
+TYPES = {"int": "number", "float": "number", "number": "number", "str": "text", "text": "text", "bool": "yes_no", "list": "any[]", "dict": "record", "file": "file", "any": "any"}
+_DECLARED = re.compile(r"node_(input|output)\b(.*)")
+_LINE = re.compile(r"(?:(\w+)[ \t]+)?([^\W\d]\w*(?:[ \t]*,[ \t]*[^\W\d]\w*)*)[ \t]*(?:#.*)?$")
+
+
+@dataclass(frozen=True)
+class Head:
+    """Deklaracje z góry kodu. source: kod bez nich, z pustymi wierszami w ich miejscu, więc numery wierszy się zgadzają."""
+    source: str
+    inputs: tuple[tuple[str, str], ...] = ()        # (nazwa, typ)
+    outputs: tuple[tuple[str, str], ...] = ()
+    exits: tuple[str, ...] = ()
+    wrong: str = ""
+
+
+@lru_cache(512)
+def head(code: str) -> Head:
+    lines, found, wrong = code.split("\n"), {"input": {}, "output": {}, "exit": {}}, ""
+    for n, line in enumerate(lines):
+        if not (declared := _DECLARED.match(line)):
+            if line.strip() and not line.startswith("#"):
+                break
+            continue
+        lines[n], side = "", declared[1]
+        parts = _LINE.match(declared[2].strip())
+        kind = parts and (parts[1] or "any")
+        if not parts or not parts[1] and parts[2] in (*TYPES, "exit") or kind == "exit" and side == "input":
+            wrong = wrong or f"line {n + 1} should look like: node_{side} int {'name' if side == 'input' else 'name, or node_output exit name'}"
+        elif kind != "exit" and kind not in TYPES:
+            wrong = wrong or f"line {n + 1} has an unknown type {kind!r}; known: {', '.join(TYPES)}" + (", exit" if side == "output" else "")
+        else:
+            for name in re.split(r"\s*,\s*", parts[2]):
+                if any(name in found[k] for k in (("input",) if side == "input" else ("output", "exit"))) or kind == "exit" and name in found["input"]:
+                    wrong = wrong or f"line {n + 1}: {name} is declared twice"
+                elif keyword.iskeyword(name):
+                    wrong = wrong or f"line {n + 1}: {name} is a Python word and can't be a name"
+                found["exit" if kind == "exit" else side][name] = kind
+    late = next((n for n, line in enumerate(lines, 1) if re.match(r"\s*node_(input|output)[ \t]+\w", line)), None)
+    if late and not wrong:
+        wrong = f"line {late}: node_input and node_output belong at the top, before the rest of the code"
+    return Head("\n".join(lines), tuple(found["input"].items()), tuple(found["output"].items()), tuple(found["exit"]), wrong)
 
 
 class _Flow:
@@ -153,6 +205,9 @@ def _stored(node: ast.AST) -> set[str]:
 
 def problem(code: str) -> str | None:
     """Błąd składni po ludzku albo None."""
+    if wrong := head(code).wrong:
+        return f"the code's declaration in {wrong}"
+    code = head(code).source
     try:
         compile(code, "kod", "exec", dont_inherit=True)
         star = next((n for n in ast.walk(ast.parse(code)) if isinstance(n, ast.ImportFrom) and n.names[0].name == "*"), None)
@@ -167,8 +222,9 @@ def _look(code: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...],
     """(wejścia, brakujące importy, importowane moduły spoza Pythona, klucze słownika z ostatniego wiersza)"""
     if problem(code):
         return (), (), (), ()
-    tree = ast.parse(code)
-    free = list(_Flow(tree).free)
+    top = head(code)
+    tree = ast.parse(top.source)
+    free = [n for n in _Flow(tree).free if n not in top.exits and n not in dict(top.inputs) and n not in dict(top.outputs)]
     used = [(n.value.id, n.attr) for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)]
     lost = tuple(n for n in free if n in COMMON and all(hasattr(importlib.import_module(n), a) for name, a in used if name == n) and any(name == n for name, _ in used))
     outside: dict[str, None] = {}
@@ -183,15 +239,42 @@ def _look(code: str) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...],
 
 
 def inputs(code) -> tuple[str, ...]:
-    return _look(code)[0] if isinstance(code, str) else ()
+    if not isinstance(code, str):
+        return ()
+    return tuple(dict(head(code).inputs)) or _look(code)[0]
+
+
+def undeclared(code) -> tuple[str, ...]:
+    """Przy wypisanych wejściach: nazwy, których kod używa, a nikt ich nie dał. To zwykle literówki albo tekst bez cudzysłowu."""
+    return _look(code)[0] if isinstance(code, str) and head(code).inputs else ()
+
+
+def shape(step: dict) -> str:
+    """Kod, z którego robimy kropki. Gdy obecny ma błąd składni, zostaje poprzedni, żeby poprawianie nie zrywało linii."""
+    code = step["args"].get("code")
+    return code if isinstance(code, str) and not problem(code) else step.get("good", "")
 
 
 def lost_imports(code) -> tuple[str, ...]:
     return _look(code)[1] if isinstance(code, str) else ()
 
 
-def keys(code) -> tuple[str, ...]:
-    return _look(code)[3] if isinstance(code, str) else ()
+def gives(code: str) -> dict[str, str]:
+    """Wyjścia z wartością: {nazwa: typ kropki}."""
+    top = head(code)
+    if top.outputs or top.exits:
+        return {n: TYPES[t] for n, t in top.outputs}
+    return dict.fromkeys(_look(code)[3], "any")
+
+
+def moved(old: str, new: str) -> list[tuple[str, dict[str, str]]]:
+    """[(początek nazwy kropki, {stara: nowa})]: deklaracja, w której zmieniła się jedna nazwa, zabiera swoje linie ze sobą."""
+    out, a, b = [], head(old), head(new)
+    for prefix, was, now in (("name.", dict(a.inputs), dict(b.inputs)), ("result.", dict(a.outputs), dict(b.outputs)), ("case.", a.exits, b.exits)):
+        changed = [(x, y) for x, y in zip(was, now) if x != y] if len(was) == len(now) else []
+        if len(changed) == 1 and changed[0][1] not in was:
+            out.append((prefix, dict(changed)))
+    return out
 
 
 def packages(code: str, wanted: list[str]) -> list[str]:
@@ -215,8 +298,10 @@ def rename(code: str, renamed: dict[str, str]) -> str:
     wanted = {n: renamed[n] for n in inputs(code) if n in renamed}
     if not wanted:
         return code
-    lines = [line.encode() for line in code.splitlines(keepends=True)]
-    places = [(n.lineno, n.col_offset, n.id if isinstance(n, ast.Name) else n.arg) for n in ast.walk(ast.parse(code)) if isinstance(n, (ast.Name, ast.arg))]
+    first = next((n for n, line in enumerate(code.split("\n")) if line.strip() and not line.startswith("#") and not _DECLARED.match(line)), 0)
+    lines = [re.sub(r"[^\W\d]\w*", lambda w: wanted.get(w[0], w[0]), line).encode() if n < first and line.startswith("node_input") else line.encode()
+             for n, line in enumerate(code.splitlines(keepends=True))]
+    places = [(n.lineno, n.col_offset, n.id if isinstance(n, ast.Name) else n.arg) for n in ast.walk(ast.parse(head(code).source)) if isinstance(n, (ast.Name, ast.arg))]
     for line, at, name in sorted(set(places), reverse=True):
         if name in wanted and lines[line - 1][at:at + len(name.encode())] == name.encode():
             lines[line - 1] = lines[line - 1][:at] + wanted[name].encode() + lines[line - 1][at + len(name.encode()):]

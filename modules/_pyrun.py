@@ -2,7 +2,8 @@
 modules/_pyrun.py — uruchamia kod klocka „Kod Pythona”. Działa osobno, w środowisku tego kodu, więc tylko z tym, co jest w Pythonie.
 
 python _pyrun.py kod.py wejścia.json wynik.json
-Wynikiem jest wartość ostatniego wiersza, a gdy jej nie ma, to, co wypisał print.
+wejścia.json: {names, outputs, exits}. Wynikiem jest wartość ostatniego wiersza, a gdy jej nie ma, to, co wypisał print.
+Przy zadeklarowanych wyjściach: wartości zmiennych z outputs i pierwsza z exits, w której jest prawda.
 """
 
 import ast
@@ -81,21 +82,30 @@ def main(code, given, answer):
     with open(code, encoding="utf-8") as f:
         source = f.read()
     with open(given, encoding="utf-8") as f:
-        names = json.load(f)
+        told = json.load(f)
+    outputs, exits = told["outputs"], told["exits"]
     module = types.ModuleType("__main__")
-    module.__dict__.update(names)
+    space = module.__dict__
+    space.update({name: False for name in exits})
+    space.update(told["names"])
     sys.modules["__main__"] = module
     sys.argv = [NAME]
     sys.stdout = tee = Tee(sys.stdout)
     out = {}
     try:
         try:
-            exec(compile(with_result(source), NAME, "exec"), module.__dict__)
+            exec(compile(with_result(source), NAME, "exec"), space)
         except SystemExit as e:
             if e.code not in (None, 0):
                 raise
-        value = plain(module.__dict__.get(LAST))
-        out["result"] = "".join(tee.parts).rstrip("\n") if value is None else value
+        out["exit"] = next((name for name in exits if space.get(name)), "")
+        if outputs:
+            out["result"] = {name: plain(space[name]) for name in outputs if name in space}
+        elif exits:
+            out["result"] = out["exit"]
+        else:
+            value = plain(space.get(LAST))
+            out["result"] = "".join(tee.parts).rstrip("\n") if value is None else value
         json.dumps(out["result"])
     except BaseException as e:
         line, at = None, e.__traceback__

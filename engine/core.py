@@ -539,6 +539,8 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
                 {k: now[k] for k in ("args", "title", "save_as") if k in now})}
         elif by == "user":
             now.pop("mark", None)
+        if old["block"] == "python" and is_graph(x):
+            self._code_changed(x, now, merged.get("code", ""))
         now["args"] = merged
         for key, value in (("title", title), ("save_as", name)):
             if value:
@@ -1510,7 +1512,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
                 run["log"].append({"at": time.time(), "text": output})
                 del run["log"][:-LOG_LINES]
             if is_graph(x):
-                self._leave_block(x, run, step, output)
+                self._leave_block(x, run, step, output, way=ctx.way)
             else:
                 self._advance(x, run)
             self._save_run(run)

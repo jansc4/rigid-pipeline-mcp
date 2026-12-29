@@ -76,7 +76,7 @@ def holes(x: dict, block: Block, step: dict) -> list[str]:
     for name, value in step["args"].items():
         if name not in block.fields:
             continue
-        used = pycode.inputs(value) if block.fields[name].type == "python" else m.bash_unknown(value, known) if block.fields[name].type == "bash" and isinstance(value, str) else \
+        used = pycode.inputs(pycode.shape(step)) if block.fields[name].type == "python" else m.bash_unknown(value, known) if block.fields[name].type == "bash" and isinstance(value, str) else \
             [r.split(".")[0] for r in m.refs(value)]
         # klocek „Makro” pokazuje już swoje wartości przy parametrach
         found.update(dict.fromkeys(n for n in used if n not in known and not (n in own and block.fields[name].type == "values")))
@@ -101,6 +101,8 @@ def exits(block: Block, step: dict) -> list[Port]:
         out = (_cases(options) if fixed else [Port("ok", "out")]) + [Port(name, "out", "", label) for name, label in block.exits.items()]
     else:
         out = [Port(name, "out", "", label) for name, label in (block.exits or {"ok": LABELS["ok"]}).items()]
+    if block.name == "python":
+        out += [Port(f"case.{n}", "out", "", n) for n in pycode.head(pycode.shape(step)).exits]
     return out + ([Port("error", "out")] if block.run or block.name == "macro" else [])
 
 
@@ -131,7 +133,8 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
         if f.type not in SETTINGS and not f.advanced and not f.graph_only and block.name != "start":       # „Start” musi znać ustawienia, zanim makro ruszy
             out.append(Port(f"field.{name}", "in", f.takes or FROM_FIELD.get(f.type, "text"), f.label))
     params = {p["name"] for p in x["params"]}
-    out += [Port(f"name.{n}", "in", "any", n, source="param" if n in params else "memory" if n in bank(x) else "") for n in holes(x, block, step)]
+    typed = {n: pycode.TYPES[t] for n, t in pycode.head(pycode.shape(step)).inputs} if block.name == "python" else {}
+    out += [Port(f"name.{n}", "in", typed.get(n, "any"), n, source="param" if n in params else "memory" if n in bank(x) else "") for n in holes(x, block, step)]
     if block.own_rows in ("values", "changes"):
         out += [Port(f"row.{r['name']}", "in", "any", r["name"]) for r in step.get("rows", [])]
     if block.name == "macro":
@@ -144,7 +147,7 @@ def ports(x: dict, block: Block, step: dict) -> list[Port]:
         out.append(Port("result", "out", known_type(block.result_kind(args)), "komunikat" if block.name == "on_error" else "całość" if any(name == "wynik" for name, _ in block.outputs.values()) else "wynik"))
         out += [Port(f"result.{k}", "out", known_type(kind), label) for k, (label, kind) in block.outputs.items()]
     if block.name == "python":
-        out += [Port(f"result.{k}", "out", "any", k) for k in pycode.keys(args.get("code"))]
+        out += [Port(f"result.{k}", "out", kind, k) for k, kind in pycode.gives(pycode.shape(step)).items()]
     if block.own_rows == "questions":
         out += [Port(f"result.{r['name']}", "out", {"number": "number", "path": "file"}.get(r.get("answer"), "text"), r["name"]) for r in step.get("rows", [])]
     return out

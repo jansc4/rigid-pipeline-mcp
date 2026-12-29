@@ -283,6 +283,7 @@ class Context:
         self.progress = progress        # krótki tekst widoczny przy działającym kroku
         self.window_text = ""           # patrz show()
         self.model_text = ""            # patrz tell()
+        self.way = ""                   # wyjście w grafie, gdy klocek wybiera je sam, a nie samym wynikiem
         self.image: str | None = None   # ścieżka obrazu do pokazania modelowi i człowiekowi
 
     def show(self, text: str) -> None:

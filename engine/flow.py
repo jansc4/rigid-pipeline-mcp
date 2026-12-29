@@ -155,7 +155,12 @@ def _check(kind: str, value: Any, names: dict[str, Known], later: dict[str, int]
 
 def code_problems(code: str) -> list[str]:
     wrong = pycode.problem(code)
-    return [wrong] if wrong else [f"the code uses {n}, but doesn't import it; add a first line: import {n}" for n in pycode.lost_imports(code)]
+    return [wrong] if wrong else [f"the code uses {n}, but doesn't import it; add a first line: import {n}" for n in pycode.lost_imports(code)] + \
+        [undeclared(n) for n in pycode.undeclared(code)]
+
+
+def undeclared(name: str) -> str:
+    return f"the code uses {name}, but there is no such node_input; put a text in quotes, or add at the top: node_input any {name}"
 
 
 def _missing(name: str, later: dict[str, int]) -> str:

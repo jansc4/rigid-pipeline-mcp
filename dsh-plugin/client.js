@@ -1052,6 +1052,15 @@ function createMacroWindow(React, api) {
     [/^the code has a mistake in line (\d+): (.*)/s, (n, e) => `W kodzie jest błąd składni w wierszu ${n}: ${e.replace(/^name what you import from (.*) instead of \*$/, 'wypisz, co importujesz z $1, zamiast gwiazdki')}.`],
     [/^the code has a mistake: (.*)/s, (e) => `W kodzie jest błąd składni: ${e}`],
     [/^the code uses (\w+), but doesn't import it.*/, (n) => `Kod używa ${n}, ale go nie importuje. Dopisz na początku: import ${n}`],
+    [/^the code uses (\w+), but there is no such node_input.*/, (n) => `Kod używa nazwy ${n}, a nie ma jej w node_input. Jeśli to tekst, daj go w cudzysłowie: "${n}". Jeśli wejście, dopisz na górze: node_input any ${n}`],
+    [/^the code's declaration in line (\d+) should look like: node_input.*/, (n) => `Wiersz ${n} powinien wyglądać tak: node_input int nazwa`],
+    [/^the code's declaration in line (\d+) should look like: node_output.*/, (n) => `Wiersz ${n} powinien wyglądać tak: node_output int nazwa albo node_output exit nazwa`],
+    [/^the code's declaration in line (\d+) has an unknown type '(.*?)'; known: (.*)/, (n, t, all) => `W wierszu ${n} jest nieznany typ „${t}”. Możesz użyć: ${all}.`],
+    [/^the code's declaration in line (\d+): (\w+) is declared twice/, (n, name) => `W wierszu ${n} nazwa ${name} jest wypisana drugi raz.`],
+    [/^the code's declaration in line (\d+): (\w+) is a Python word.*/, (n, name) => `W wierszu ${n} nazwa ${name} to słowo Pythona, więc wybierz inną.`],
+    [/^the code's declaration in line (\d+): node_input and.*/, (n) => `Wiersz ${n} przenieś na samą górę: node_input i node_output muszą stać przed resztą kodu.`],
+    [/^(\w+) must be a whole number, got (.*)/s, (a, b) => `${a} ma być liczbą całkowitą, a jest ${b}.`],
+    [/^(\w+) must be a dict, got (.*)/s, (a, b) => `${a} ma być słownikiem, a jest ${b}.`],
     [/^the code uses (\w+), but nothing gives it a value.*/s, (n) => `Kod używa nazwy ${n}, ale nic jej nie daje wartości. Poprowadź do niej linię, dodaj ją do Pamięci albo popraw nazwę.`],
     [/^the code did not finish within (.*?) s.*/s, (a) => `Kod nie skończył się w ${a} s, więc go zatrzymałem. Limit czasu zmienisz w „Zaawansowane”.`],
     [/^downloading packages did not finish.*/s, () => 'Pobieranie paczek trwało za długo, więc je zatrzymałem.'],
@@ -1845,7 +1854,7 @@ function createMacroWindow(React, api) {
     if (step.block === 'start') text = startsBy({ keys: show(a.keys), folder: show(a.folder), pattern: show(a.pattern) }) || 'ustaw skrót albo folder';
     else if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
     else if (step.block === 'bash') text = show(a.command);
-    else if (step.block === 'python') text = show(a.code).split('\n').filter((line) => line.trim() && !/^(import |from |#)/.test(line)).slice(-1)[0] || '';
+    else if (step.block === 'python') text = show(a.code).split('\n').filter((line) => line.trim() && !/^(import |from |#|node_input|node_output)/.test(line)).slice(-1)[0] || '';
     else if (step.block === 'start_program') text = `${show(a.name)}: ${show(a.command)}`;
     else if (step.block === 'close_program') text = show(a.name);
     else if (block.module === 'db') text = step.block === 'sql' ? show(a.query) : show(a.table) + (a.filter && a.filter.length ? `: ${show(a.filter).replace(/\n/g, ', ')}` : '');
