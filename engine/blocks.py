@@ -67,7 +67,7 @@ class NeedsWindow(ValueError):
 class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
-                                    # | database | table | new_table | filter | mapping | sql | bash | spot | patch | pattern | window | network
+                                    # | database | table | new_table | filter | mapping | sql | bash | python | spot | patch | pattern | window | network
     default: Any = None
     required: bool = True
     choices: tuple[tuple[str, str], ...] = ()   # (wartość, etykieta)
@@ -91,8 +91,8 @@ def number(label: str, default: float | None = None, advanced: bool = False, whe
     return Field(label, "number", default, default is None, advanced=advanced, when=when)
 
 
-def items(label: str, optional: bool = False, when: dict[str, list[str]] | None = None) -> Field:
-    return Field(label, "list", [] if optional else None, not optional, when=when)
+def items(label: str, optional: bool = False, when: dict[str, list[str]] | None = None, advanced: bool = False) -> Field:
+    return Field(label, "list", [] if optional else None, not optional, when=when, advanced=advanced)
 
 
 def database(label: str) -> Field:
@@ -119,6 +119,10 @@ def bash_command(label: str) -> Field:
     return Field(label, "bash")                 # klocek dostaje macros.Bash
 
 
+def python_code(label: str) -> Field:
+    return Field(label, "python")               # klocek dostaje macros.Code
+
+
 def spot(label: str, optional: bool = False, when: dict[str, list[str]] | None = None) -> Field:
     return Field(label, "spot", "" if optional else None, not optional, when=when)  # {"anchor", "dx", "dy"}, wskazywane na zrzucie
 
@@ -143,8 +147,8 @@ def flag(label: str, default: bool = False, advanced: bool = False) -> Field:
     return Field(label, "flag", default, False, advanced=advanced)
 
 
-def folder(label: str, default: str | None = None) -> Field:
-    return Field(label, "folder", default, default is None)       # w oknie z przyciskiem wyboru
+def folder(label: str, default: str | None = None, advanced: bool = False) -> Field:
+    return Field(label, "folder", default, default is None, advanced=advanced)       # w oknie z przyciskiem wyboru
 
 
 def file(label: str) -> Field:

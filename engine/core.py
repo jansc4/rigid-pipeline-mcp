@@ -1129,7 +1129,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
 
     def _arguments(self, block: Block, step: dict, names: dict) -> dict:
         args = {n: f.default for n, f in block.fields.items() if not f.required}
-        bind = {"sql": m.bind_sql, "bash": m.bind_bash}
+        bind = {"sql": m.bind_sql, "bash": m.bind_bash, "python": m.bind_python}
         args.update({n: bind.get(block.fields[n].type, m.fill)(v, names) for n, v in step["args"].items()})
         return {n: m.convert(n, block.fields[n], v) for n, v in args.items()}
 

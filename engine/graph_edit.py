@@ -271,7 +271,7 @@ class _Fold:
 
     def _names(self) -> None:
         """Zmienne i parametry z zewnątrz wchodzą pod tą samą nazwą, a {item} i {i} pętli dookoła pod nowymi."""
-        used = [r.split(".")[0] for s, _ in m.walk(self.steps) for r in m.refs([s["args"], s.get("rows", [])])]
+        used = [r.split(".")[0] for s, _ in m.walk(self.steps) for r in m.step_refs(s)]
         starts = {p["name"]: p["value"] for p in self.x["params"]}
         for name in dict.fromkeys([*self.changed, *used]):
             if name in self.known:
@@ -446,16 +446,13 @@ def _own_loop(step: dict, name: str) -> bool:
 
 
 def _uses_loop(steps: list[dict], name: str) -> bool:
-    return any(name in [r.split(".")[0] for r in m.refs([s["args"], s.get("rows", [])])]
+    return any(name in [r.split(".")[0] for r in m.step_refs(s)]
                or not _own_loop(s, name) and _uses_loop(s.get("steps", []), name) for s in steps)
 
 
 def _rename_loop(steps: list[dict], old: str, new: str) -> None:
     for s in steps:
-        s["args"] = m.rename_refs(s["args"], {old: new})
-        for row in s.get("rows", []):
-            if "value" in row:
-                row["value"] = m.rename_refs(row["value"], {old: new})
+        m.rename_step(s, {old: new})
         if not _own_loop(s, old):
             _rename_loop(s.get("steps", []), old, new)
 

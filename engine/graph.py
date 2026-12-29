@@ -299,6 +299,8 @@ def scan(x: dict, blocks: dict[str, Block]) -> dict:
             if (step["id"], f"name.{name}") not in wired:
                 close = difflib.get_close_matches(name, bank(x), 1, 0.8)
                 problems.append({"step": step["id"], "field": None, "text": f"{{{name}}} is not in memory and has no line" + (f"; did you mean {{{close[0]}}}?" if close else "")})
+        if block.name == "python" and step["args"].get("code"):
+            problems += [{"step": step["id"], "field": "code", "text": text} for text in flow.code_problems(step["args"]["code"])]
         if block.name == "change":
             for name in [step["args"].get("name"), *(r["name"] for r in step.get("rows", []))]:
                 if name and all(v["name"] != name for v in x["memory"]):
@@ -337,7 +339,7 @@ def from_list(x: dict, blocks: dict[str, Block]) -> dict:
     wires: list[dict] = []
     names: dict[str, None] = {}
     box = new_id("s")
-    asked = "{answer" in json.dumps(x["steps"])
+    asked = "{answer" in json.dumps(x["steps"]) or any("answer" in m.step_refs(s) for s, _ in m.walk(x["steps"]))
 
     def wire(start: list, end: list) -> None:
         wires.append({"id": new_id(), "from": start, "to": end})

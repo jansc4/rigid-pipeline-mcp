@@ -252,7 +252,7 @@ def _approved(ctx, command, folder: str, stdin: str = "") -> Path:
     return where
 
 
-def _wait(ctx, process, timeout: float, out) -> None:
+def _wait(ctx, process, timeout: float, out, what: str = "the command") -> None:
     started = shown = time.monotonic()
     while True:
         try:
@@ -262,7 +262,7 @@ def _wait(ctx, process, timeout: float, out) -> None:
             ctx.check_stop()
         now = time.monotonic()
         if now - started > timeout:
-            raise ValueError(f"the command did not finish within {timeout:g} s and was stopped")
+            raise ValueError(f"{what} did not finish within {timeout:g} s and was stopped")
         if now - shown > 1:
             shown = now
             size = os.fstat(out.fileno()).st_size

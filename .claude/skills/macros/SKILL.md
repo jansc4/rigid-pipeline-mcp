@@ -37,6 +37,8 @@ and is used as `{folder}`. To use a saved macro on other data, pass `params` to
 they press a button, `notify` only shows a notification. `ding` plays a short
 sound, `play_file` an mp3 or wav. Answer for the user only what they told you.
 **Work done once.** `seen_before` answers new or known, also after a restart, so a loop skips what an earlier run did.
+**Python.** For what no block does (regex, parsing, sums) use `python`: names the code uses but doesn't set are its inputs, without braces (`re.findall(r"\d+", text)`), the last line is the result, packages install by themselves. The user approves the exact code.
+
 **Without a model.** `edit_text` cuts, replaces, splits and joins text; `wait_file` waits for a whole downloaded file.
 `read_clipboard` takes what the user copied (`when` new waits for the next thing), `set_clipboard` leaves something to paste.
 **Starts by itself.** `start` (always the first step) runs the macro after a keyboard shortcut or a new file in a folder:

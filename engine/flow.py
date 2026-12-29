@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from engine import macros as m
+from engine import pycode
 from engine.blocks import Block
 
 # rodzaj wyniku -> nazwa dla modelu; polskie nazwy ma okno
@@ -132,6 +133,12 @@ def _check(kind: str, value: Any, names: dict[str, Known], later: dict[str, int]
         for name in m.bash_unknown(value, set(names)):
             yield _missing(name, later)
         return
+    if kind == "python" and isinstance(value, str):
+        yield from code_problems(value)
+        for name in pycode.inputs(value):
+            if name not in names and (name not in later or not looped):
+                yield _missing(name, later)
+        return
     for ref in m.refs(value):
         name = ref.split(".")[0]
         if name not in names:
@@ -144,6 +151,11 @@ def _check(kind: str, value: Any, names: dict[str, Known], later: dict[str, int]
         known = _dig(ref, names)[0]
         if ref.split(".")[0] in names and known.kind != "any" and kind in FITS and known.kind not in FITS[kind]:
             yield f"{{{ref}}} is {KINDS[known.kind]}, but this needs {NEEDS.get(kind, 'text')}"
+
+
+def code_problems(code: str) -> list[str]:
+    wrong = pycode.problem(code)
+    return [wrong] if wrong else [f"the code uses {n}, but doesn't import it; add a first line: import {n}" for n in pycode.lost_imports(code)]
 
 
 def _missing(name: str, later: dict[str, int]) -> str:

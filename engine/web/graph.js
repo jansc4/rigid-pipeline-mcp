@@ -75,6 +75,7 @@ function createGraphEditor(React, api, kit) {
 .rpg-row.is-tall { flex-direction: column; align-items: stretch; justify-content: center; gap: 0; padding-block: 3px; }
 .rpg-row.is-tall > .lab, .rpg-row.is-tall > .val { flex: none; line-height: 18px; }
 .rpg-row.is-tall .val { margin: 0; max-width: 100%; }
+.rpg-row.is-tall .val.is-code { font: 11px/15px ui-monospace, monospace; white-space: pre; max-height: 90px; }
 .rpg-row.is-new { padding: 0 14px; color: var(--soft); border-top: 1px dashed var(--line); }
 .rpg-row.is-new button:not(.rpg-port) { flex: 1; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 4px 0; min-height: 26px; cursor: pointer; }
 .rpg .rpg-row .rpw-anchor { display: block; min-height: 26px; max-height: 84px; max-width: 196px; object-fit: contain; border-radius: 6px; margin: 2px 0; }
@@ -150,9 +151,9 @@ function createGraphEditor(React, api, kit) {
       return h('span', { className: 'val' }, v.anchor ? h(EngineImage, { query: { anchor: v.anchor }, className: 'rpw-anchor', alt: field.label }) : v.place ? `${v.place.join(' × ')}%` : 'wskazany');
     }
     const choice = field.choices.find((c) => c.value === v);
-    const text = field.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : choice ? choice.label : field.type === 'window' ? nameOf(v) : show(v).replace(/\n/g, ', ');
+    const text = field.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : choice ? choice.label : field.type === 'window' ? nameOf(v) : field.type === 'python' ? show(v) : show(v).replace(/\n/g, ', ');
     if (!text) return field.required ? h('span', { className: 'val is-miss' }, 'puste') : null;
-    return h('span', { className: 'val', title: text }, text);
+    return h('span', { className: 'val' + (field.type === 'python' ? ' is-code' : ''), title: text }, text);
   }
 
   function rowsOf(step, block, ports, wired, remembers) {
@@ -168,7 +169,7 @@ function createGraphEditor(React, api, kit) {
       const p = at('in', 'field.' + f.name);
       const on = p && has(p);
       if (!on && !visible(f, step.args, block.fields)) return null;
-      const long = !on && !empty(step.args[f.name]) && (['long', 'sql', 'bash'].includes(f.type) || (['spot', 'patch'].includes(f.type) && !!step.args[f.name].anchor));
+      const long = !on && !empty(step.args[f.name]) && (['long', 'sql', 'bash', 'python'].includes(f.type) || (['spot', 'patch'].includes(f.type) && !!step.args[f.name].anchor));
       return h('div', { key: f.name, className: 'rpg-row' + (long ? ' is-tall' : '') }, p && dot(p), h('span', { className: 'lab', title: f.label }, f.label.replace(/ \(.*\)$/, '')), on ? linked : h(Value, { field: f, value: step.args[f.name] }));
     });
     return {
@@ -179,7 +180,7 @@ function createGraphEditor(React, api, kit) {
       takes: [...fields,
         ...(block.own_rows === 'questions' ? step.rows || [] : []).map((r) => h('div', { key: 'q' + r.name, className: 'rpg-row' }, h('span', { className: 'lab' }, r.name), h('span', { className: 'val', title: show(r.value) }, show(r.value) || r.name))),
         remembers && h('div', { key: 'remembers', className: 'rpg-row', title: `Gdy ${remembers} ma już wartość w Pamięci, makro o to nie pyta.` }, h('span', { className: 'lab' }, 'Pyta raz'), h('span', { className: 'val' }, remembers)),
-        ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, `{${p.label}}`, has(p) ? linked : p.source ? h('span', { className: 'val lab', title: `Wartość bierze się po nazwie. Możesz ją zastąpić linią.` }, FROM[p.source]) : h('span', { className: 'val is-miss' }, 'brak'))),
+        ...ports.filter((p) => p.side === 'in' && /^name\./.test(p.id)).map((p) => input(p, block.name === 'python' ? p.label : `{${p.label}}`, has(p) ? linked : p.source ? h('span', { className: 'val lab', title: `Wartość bierze się po nazwie. Możesz ją zastąpić linią.` }, FROM[p.source]) : h('span', { className: 'val is-miss' }, 'brak'))),
         ...ports.filter((p) => p.side === 'in' && /^row\./.test(p.id)).map((p) => input(p, p.label, has(p) ? linked : typed(((r) => (r.how === 'clear' ? 'wyczyść' : r.value))(step.rows.find((r) => r.name === p.label) || {})))),
         ...ports.filter((p) => p.side === 'in' && /^arg\./.test(p.id)).map((p) => { const typedIn = (step.args.values || {})[p.label]; const q = face.params.find((x) => x.name === p.label); return input(p, p.label, has(p) ? linked : typed(typedIn === undefined ? q && q.value : typedIn)); })],
     };
@@ -448,7 +449,7 @@ function createGraphEditor(React, api, kit) {
         block.name === 'start' && h(Outside, { macro, edit, send: ctx.send, autostart: ctx.autostart }),
         !own && block.fields.filter((f) => !f.advanced).map(field),
         block.name === 'macro' && h(MacroFields, { step, macros: ctx.macros, wired, link, edit, open: ctx.open }),
-        ports.filter((p) => p.side === 'in' && (block.own_rows === 'changes' ? /^name\./ : /^(name|row)\./).test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? `{${p.label}} w treści` : p.label), link('in', p.id, p.label))),
+        ports.filter((p) => p.side === 'in' && (block.own_rows === 'changes' ? /^name\./ : /^(name|row)\./).test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? (block.name === 'python' ? `${p.label} w kodzie` : `{${p.label}} w treści`) : p.label), link('in', p.id, p.label))),
         block.own_rows === 'questions' && h(Questions, { step, edit }), block.own_rows === 'changes' && h(Changes, { macro, step, block, wires, link, edit }),
         ['cases', 'values'].includes(block.own_rows) && h(RowFields, { macro, step, block, wires, edit }),
         block.name === 'input' && h(Params, { macro, edit }),
