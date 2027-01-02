@@ -397,6 +397,10 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
 
     # --- operacje: biblioteka i edycja ------------------------------------
 
+    def _steps_of(self, macro: str) -> list[dict]:
+        with self.lock:
+            return copy.deepcopy(self.macros[macro]["steps"]) if macro in self.macros else []
+
     def op_create(self, by: str, name: str, desc: str = "", params: Any = None, steps: list | None = None) -> dict:
         name = str(name).strip()
         if not name:
@@ -948,7 +952,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
                 keys += ["screen", "browser", "clipboard"]       # sam klika, więc nie pytamy, czy wolno
         halt = threading.Event()
         ctx = Context(halt.is_set, stop=halt.set, allowed=(*keys, *self._approved(x["id"])), journal=self._journal(x["name"]), settings=self.settings(),
-                      shared=shared, macro=x["id"], single=True, by=by, quick=quick, reveal=self.secrets.reveal)
+                      shared=shared, macro=x["id"], single=True, by=by, quick=quick, reveal=self.secrets.reveal, steps=lambda: self._steps_of(x["id"]))
         output, error = None, None
         try:
             _no_password(block, args)
@@ -1466,7 +1470,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session):
 
         ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(x["id"]), *self.ahead.allowed(mid, self.runs.get(mid))),
                       run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
-                  copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid), reveal=self.secrets.reveal, within=x["id"])
+                  copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid), reveal=self.secrets.reveal, within=x["id"], steps=lambda: self._steps_of(x["id"]))
         started = time.monotonic()
         output, error, stopped, consent, lost, many = None, None, False, None, None, None
         try:

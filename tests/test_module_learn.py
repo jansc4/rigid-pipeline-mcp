@@ -42,7 +42,7 @@ def play(tmp_path, blocks):
             return self.run("perceptron", **{"options": FOLDERS, "rows": {"plik": f"/dl/{file}"}, "clock": False, "check": 0, **args})
 
         def teach(self, answer, **args):
-            return self.run("teach", answer=answer, **args)
+            return self.run("teach", **{"answer": answer, "source": "guess", **args})
 
         def lessons(self, count, seed=0, **args):
             chance, right = random.Random(seed), 0
@@ -201,3 +201,134 @@ def test_whole_loop_in_a_graph(engine):
     assert run["steps"][g.ids["net"]]["way"] == "case.Faktury"
     with pytest.raises(MacroError):
         engine.op_change("user", "g", g.ids["net"], {"learning": "sometimes"})
+
+
+# --- nauka z pliku ------------------------------------------------------------
+
+def rows_of(count, seed=3):
+    chance = random.Random(seed)
+    for n in range(count):
+        folder = chance.choice(FOLDERS)
+        yield f"/dl/{chance.choice(FILES[folder]).format(n)}", folder
+
+
+def sheet(path, count=200, head="plik;folder", join=";", code="utf-8", seed=3):
+    path.write_bytes("\r\n".join([head, *(join.join(r) for r in rows_of(count, seed))]).encode(code))
+    return str(path)
+
+
+@pytest.fixture
+def school(play, tmp_path):
+    """Jak play, ale „Naucz perceptron” widzi w makrze perceptron o tych ustawieniach."""
+    play.pair = {"network": "Pobrane", "options": FOLDERS}
+    play.inputs = ["plik"]
+
+    def learn(file, column="", **args):
+        ctx = Context(settings={"home": str(tmp_path)}, shared=play.shared,
+                      steps=lambda: [{"id": "p", "block": "perceptron", "args": play.pair, "rows": [{"name": n} for n in play.inputs]}] if play.pair else [])
+        play.ctx = ctx
+        return load_modules()["teach"].run(ctx, network="pobrane", source="file", answer="", file=file, column=column, **args)
+    play.learn = learn
+    return play
+
+
+@pytest.mark.parametrize("hidden", ["0", "16"])
+def test_it_learns_from_a_file(school, tmp_path, hidden):
+    school.pair["hidden"] = hidden
+    said = school.learn(sheet(tmp_path / "a.csv"))
+    report = net.manage(str(tmp_path), "pobrane")
+    assert said == report["file"]["net"] > report["file"]["rule"] and said >= 90
+    assert report["file"]["tested"] == 40 and report["file"]["rows"] == 200 and report["taught"] == 0
+    assert "których nie widziała" in school.ctx.window_text
+    assert school.guess("faktura_999.pdf", hidden=hidden)["answer"] == "Faktury"        # od razu pewna, bez pytania
+
+
+def test_the_exam_is_honest(school, tmp_path):
+    """Gdy odpowiedzi są losowe, sprawdzian nie może udawać wiedzy."""
+    chance = random.Random(0)
+    (tmp_path / "a.csv").write_text("plik,y\n" + "\n".join(f"/x/plik{'abcdefgh'[n % 8] * 3}{n}.pdf,{chance.choice(FOLDERS)}" for n in range(500)))
+    assert school.learn(str(tmp_path / "a.csv")) < 50
+
+
+def test_the_same_file_twice_changes_nothing_and_a_new_one_can_be_undone(school, tmp_path):
+    file = sheet(tmp_path / "a.csv")
+    school.learn(file)
+    school.guess("album_1.mp3")
+    school.teach("Muzyka", source="guess")
+    before = school.saved()
+    school.learn(file)
+    assert school.saved() == before and "już z tego pliku" in school.ctx.window_text
+    school.learn(sheet(tmp_path / "b.csv", 60, seed=5))
+    now = net.manage(str(tmp_path), "pobrane")
+    assert now["file"]["name"] == "b.csv" and now["taught"] == 1                # odpowiedź człowieka została
+    assert net.manage(str(tmp_path), "pobrane", "undo")["file"]["name"] == "a.csv"
+
+
+def test_answers_after_a_file_change_one_habit_and_keep_the_rest(school, tmp_path):
+    school.learn(sheet(tmp_path / "a.csv"))
+    for n in range(40):
+        school.guess(f"album_{n}.mp3")
+        school.teach("Kosz", source="guess")
+    assert school.guess("album_99.mp3")["best"] == "Kosz"
+    assert [school.guess(f)["best"] for f in ("faktura_1.pdf", "ulotka_1.pdf", "mem_1.jpg")] == ["Faktury", "Kosz", "Kosz"]
+
+
+def test_columns_and_encodings(school, tmp_path):
+    school.inputs = ["Plik", "dane", "nowe"]
+    lines = [f"{y.upper()},{f},x,{n}" for n, (f, y) in enumerate(rows_of(50))]
+    (tmp_path / "a.csv").write_text("Folder,PLIK,zbędna,dane.ile\n" + "\n".join([*lines, ",/x/a.pdf,,1"]), "utf-8-sig")
+    school.learn(str(tmp_path / "a.csv"), "folder")
+    text = school.ctx.window_text
+    assert "Pominięte kolumny, bo nie ma takich wejść: zbędna." in text and "sieć nic o nich nie wie: nowe." in text and "bez odpowiedzi: 1." in text
+    brain = net.read(str(tmp_path), "pobrane")
+    assert set(brain.outputs) == set(FOLDERS) and "Plik, rodzaj: pdf" in brain.features and "dane.ile" in brain.features
+    assert not any("nie ma na dysku" in f or "wiek" in f for f in brain.features)
+
+    (tmp_path / "b.csv").write_bytes(("plik\tgdzie\n" + "\n".join(f"/x/żółw{n}.pdf\t{'Kosz' if n % 2 else 'Muzyka'}" for n in range(12))).encode("cp1250"))
+    school.pair = None
+    school.learn(str(tmp_path / "b.csv"))
+    assert "muszą nazywać się: plik" in school.ctx.window_text
+    assert "plik, słowo: żółw" in net.read(str(tmp_path), "pobrane").features
+
+
+@pytest.mark.parametrize("text, column, why", [
+    ("", "", "is empty"), ("plik\na", "", "at least 2 columns"), ("plik,y\na,b", "z", "no column 'z'"), ("inne,y\na,b", "", "no column of the training file is an input"),
+    ("plik,y\na,Zdjęcia", "", r"not outputs of the perceptron: Zdjęcia \(1\)"), ("plik,y\na,Kosz\nb,Muzyka", "", "at least 10 examples")])
+def test_bad_files(school, tmp_path, text, column, why):
+    (tmp_path / "a.csv").write_text(text)
+    with pytest.raises(ValueError, match=why):
+        school.learn(str(tmp_path / "a.csv"), column)
+    assert not net.names(str(tmp_path))
+
+
+def test_no_file_and_a_frozen_network(school, tmp_path):
+    with pytest.raises(ValueError, match="no training file"):
+        school.learn("")
+    school.pair["learning"] = "frozen"
+    with pytest.raises(ValueError, match="is frozen"):
+        school.learn(sheet(tmp_path / "a.csv"))
+
+
+def test_changing_the_middle_keeps_what_was_in_the_file(school, tmp_path):
+    school.learn(sheet(tmp_path / "a.csv"))
+    assert school.guess("faktura_5.pdf", hidden="16")["answer"] == "Faktury"
+
+
+def test_an_old_network_still_opens(play):
+    play.lessons(10)
+    path = net.file_of(play.ctx.settings["home"], "pobrane")
+    data = net.json.loads(path.read_text())
+    del data["net"]["base"], data["net"]["file"]
+    path.write_text(net.json.dumps(data))
+    assert play.guess("faktura_1.pdf")["best"] and net.manage(play.ctx.settings["home"], "pobrane")["file"] is None
+
+
+def test_file_then_guess_in_a_graph(engine, tmp_path):
+    g = Draw(engine, params={"plik": "/dl/faktura_1.pdf"})
+    g.add("teach", "teach", network="pobrane", source="file", file=sheet(tmp_path / "a.csv"))
+    g.add("net", "perceptron", rows=[{"name": "plik", "value": "{plik}"}], network="Pobrane", options=FOLDERS, clock=False, check=0)
+    g.add("bill", "log", text="faktura")
+    g.link("start.start -> teach.enter", "teach.ok -> net.enter", "net.case.Faktury -> bill.enter")
+    run = g.run()
+    assert run["status"] == "done" and [entry["text"] for entry in run["log"]] == ["faktura"], run
+    assert run["steps"][g.ids["teach"]]["output"] >= 90
