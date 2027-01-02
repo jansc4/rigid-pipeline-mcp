@@ -38,7 +38,7 @@ _making = threading.Lock()
                    "„node_output exit co_piąty” to własne wyjście: makro pójdzie tędy, gdy ustawisz zmiennej co_piąty prawdę. Gdy prawdziwych jest kilka, wygrywa pierwsze na liście, a gdy żadne, makro idzie przez „dalej”. "
                    "Biblioteki spoza Pythona pobierają się same z internetu (PyPI) po Twoich importach, za pierwszym razem trwa to dłużej. Kod ma osobne środowisko, więc nie zepsuje silnika makr ani innych projektów, "
                    "ale nie jest zamknięty: widzi Twoje pliki i sieć tak jak każdy program. Dlatego o zgodę pyta przy pierwszym użyciu i po każdej zmianie kodu. Hasła nie przyjmie.\n\n"
-                   "Przykład: zamiast „Jeśli” co piąty obrót. Trzy wiersze: node_input int numer, node_output exit co_piąty, co_piąty = numer % 5 == 0. Wyjście „co_piąty” prowadzi do pracy, a „dalej” do reszty.",
+                   "Przykład: cena z rabatem. Trzy wiersze: node_input float cena, node_output float po_rabacie, po_rabacie = cena * 0.9. Do kropki „cena” podłącz liczbę, a wynik weź z „po_rabacie”.",
               gives=Gives("wynik", "any", '["12", "7"]'), kind="system",
               code=python_code("Kod"), timeout=number("Limit czasu w sekundach", 120, advanced=True),
               packages=items("Dodatkowe paczki albo wersje, np. pillow==11.3.0", optional=True, advanced=True), folder=folder("Folder, w którym działa kod", "~", advanced=True))

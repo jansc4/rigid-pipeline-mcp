@@ -347,7 +347,7 @@ def _alive(state: dict[str, str]) -> bool:
               help="Uruchamia program i od razu idzie dalej. Program działa też po zakończeniu makra.\n\n"
                    "Komenda jest taka jak w terminalu, aliasy i funkcje z ~/.bash_aliases też działają. Jeśli program o tej nazwie już działa, drugi raz go nie uruchomi. Za tym klockiem daj „Okno”, "
                    "które poczeka, aż pojawi się okno programu. Gdy potrzebny jest wynik komendy, użyj „Komenda bash”.\n\n"
-                   "Przykład: nazwa ImgNote, komenda imgnote.",
+                   "Przykład: nazwa Kalkulator, komenda kcalc.",
               gives=Gives("program", "text", "started"), kind="system",
               name=text(NAME), command=bash_command("Komenda, tak jak w terminalu"), folder=folder(WHERE, "~"))
 def start_program(ctx, name, command, folder):
@@ -392,7 +392,7 @@ def start_program(ctx, name, command, folder):
               help="Zamyka program, który wcześniej uruchomił klocek „Uruchom program”, także w innym uruchomieniu albo w innym makrze.\n\n"
                    "Rozpoznaje go po nazwie. Tego, co otwierasz sam, nie rusza. Program dostaje prośbę o zamknięcie, a po 10 sekundach zamyka się go siłą, "
                    "więc zapisz wcześniej pracę. Gdy już nie działa, makro po prostu idzie dalej.\n\n"
-                   "Przykład: nazwa ImgNote na drodze „stop”.",
+                   "Przykład: nazwa Kalkulator, czyli ta sama, którą podano w „Uruchom program”.",
               gives=Gives("zamkniecie", "text", "closed"), kind="system", name=text("Nazwa z klocka „Uruchom program”"))
 def close_program(ctx, name):
     unit = _unit(name)

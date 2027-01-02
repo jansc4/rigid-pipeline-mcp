@@ -42,7 +42,7 @@ def _mine(ctx) -> Own:
               help="Otwiera stronę w Twojej przeglądarce i czeka, aż się wczyta. Następne klocki wtyczki pracują w tej karcie.\n\n"
                    "Karta w tle nie zasłania tego, co właśnie oglądasz, a klocki i tak w niej działają. Makro, które ma pracować na karcie już "
                    "otwartej, nie potrzebuje tego klocka: bierze tę, którą widać.\n\n"
-                   "Przykład: w ramce „Dla każdego” po linkach z „Zbierz linki (wtyczka)” adres {item.url}, w tle.",
+                   "Przykład: „Zbierz linki (wtyczka)” daje listę linków, a ten klocek w ramce „Dla każdego” otwiera w tle każdy z nich: {item.url}.",
               gives=Gives("strona", "text", "Rozdział 1 - Moja powieść", auto=False), kind="extension",
               address=text("Adres strony"),
               where=choice("Gdzie", {"new": "w nowej karcie", "back": "w nowej karcie w tle", "same": "w tej samej karcie"}, "new"),
@@ -61,7 +61,7 @@ def my_open(ctx, address, where, timeout):
               help="Daje listę kart otwartych w Twojej przeglądarce, w kolejności z paska: id, tytuł i adres każdej.\n\n"
                    "Służy do pętli „Dla każdego”. Stron samej przeglądarki, np. ustawień, na liście nie ma. "
                    "„Od bieżącej” bierze kartę, w której pracuje makro, a na początku tę, którą widać, i wszystkie na prawo od niej w tym samym oknie.\n\n"
-                   "Przykład: lista kart ze słowem „deviantart”, a w ramce „Dla każdego” klocek „Przejdź do karty (wtyczka)” z {item.id}.",
+                   "Przykład: zbierz karty ze słowem „przepis” w tytule, a w ramce „Dla każdego” przechodź do nich klockiem „Przejdź do karty (wtyczka)” z {item.id}.",
               gives=Gives("karty", "rows", "id, title: Zdjęcie 1, url"), kind="extension", can_try=True,
               filter=text("Tylko karty, które mają w tytule albo adresie (puste = wszystkie)", ""),
               begin=choice("Od której karty", {"all": "wszystkie, ze wszystkich okien", "here": "od bieżącej do końca paska", "after": "od następnej do końca paska"}, "all"))
@@ -239,7 +239,7 @@ def my_text(ctx, element, what, all, nth, timeout):
               help="Zbiera ze strony wszystkie linki albo obrazy jako listę: opis i adres każdego, bez powtórzeń.\n\n"
                    "Możesz ograniczyć go do części strony, na przykład do spisu treści, oraz do adresów i opisów z podanym słowem. Pomija ukryte linki "
                    "i obrazy mniejsze niż 100 pikseli. Jeśli strona doczytuje się przy przewijaniu, najpierw użyj „Przewiń (wtyczka)”.\n\n"
-                   "Przykład: linki ze słowem „chapter”, najwyżej 10, a potem „Dla każdego” otwiera {item.url} i pobiera tekst.",
+                   "Przykład: linki ze słowem „artykuł”, najwyżej 10, a potem „Dla każdego” otwiera {item.url} i pobiera tekst.",
               gives=Gives("linki", "rows", "text: Rozdział 1, url: https://…"), kind="extension", can_try=True,
               what=choice("Co zebrać", {"links": "linki", "pictures": "obrazy"}, "links"),
               filter=text("Tylko te, które mają w opisie albo adresie (puste = wszystkie)", ""),

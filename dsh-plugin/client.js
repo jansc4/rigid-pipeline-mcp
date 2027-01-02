@@ -81,6 +81,7 @@ function createGraphEditor(React, api, kit) {
 .rpg-row.is-tall > .lab, .rpg-row.is-tall > .val { flex: none; line-height: 18px; }
 .rpg-row.is-tall .val { margin: 0; max-width: 100%; }
 .rpg-row.is-tall .val.is-code { font: 11px/15px ui-monospace, monospace; white-space: pre; max-height: 90px; }
+.rpg-row.is-shut { justify-content: space-between; border-top: 1px solid var(--line); }
 .rpg-row.is-new { padding: 0 14px; color: var(--soft); border-top: 1px dashed var(--line); }
 .rpg-row.is-new button:not(.rpg-port) { flex: 1; border: 0; background: none; color: inherit; font: inherit; text-align: left; padding: 4px 0; min-height: 26px; cursor: pointer; }
 .rpg .rpg-row .rpw-anchor { display: block; min-height: 26px; max-height: 84px; max-width: 196px; object-fit: contain; border-radius: 6px; margin: 2px 0; }
@@ -201,7 +202,9 @@ function createGraphEditor(React, api, kit) {
       entries.length > 1 && h('div', { className: 'rpg-hist' }, entries.slice(0, -1).reverse().map((e) => h('div', { key: e.n }, h('span', { className: 'rpw-soft' }, e.round ? `obrót ${e.round}` : ''), picture(e) || h('span', null, e.text || '(puste)')))));
   }
 
-  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, remembers, seen, macro, act }) {
+  const ALL = { has: () => true };      // kropka pokazana tylko dlatego, że ma linię
+
+  const Block = memo(function Block({ step, block, ports, wired, n, state, frame, x, y, w, height, picked, target, memory, values, history, opened, remembers, seen, through, macro, act }) {
     const place = { left: x, top: y };
     const cls = [state && 'is-' + state.state, picked && 'is-sel', target && 'is-target'];
     const common = { 'data-node': step.id, tabIndex: 0, role: 'group', onFocus: (e) => { if (e.target === e.currentTarget && e.currentTarget.matches(':focus-visible')) act.current.select(step.id); } };
@@ -213,7 +216,15 @@ function createGraphEditor(React, api, kit) {
     const head = h('div', { className: 'rpg-head', 'data-head': true, style: { '--tone': kit.tone(block) } }, enter && rows.dot(enter), h(BlockIcon, { block }), h('b', { title }, title),
       FRAMES.includes(block.name) && h('span', { className: 'rpw-soft' }, frame ? `${frame.i} z ${frame.n}` : ''),
       block.uses === 'mouse' && h('span', { title: 'Używa myszy lub okna', style: { color: 'var(--soft)', display: 'inline-flex' } }, h(Icon, { d: 'M4 2l8 6-4 .8L6 13z' })),
-      h('small', null, n), h('button', { type: 'button', className: 'rpg-q', tabIndex: -1, 'aria-label': `Pomoc: ${block.title}`, title: (block.help || '').split('\n')[0], onClick: () => act.current.help(block.name) }, '?'));
+      h('small', null, n), FRAMES.includes(block.name) && !step.closed && h('button', { type: 'button', className: 'rpg-open', tabIndex: -1, onClick: () => act.current.collapse(step.id, true) }, 'Zwiń'),
+      h('button', { type: 'button', className: 'rpg-q', tabIndex: -1, 'aria-label': `Pomoc: ${block.title}`, title: (block.help || '').split('\n')[0], onClick: () => act.current.help(block.name) }, '?'));
+    if (FRAMES.includes(block.name) && step.closed) {
+      const pass = (side) => through.dots.filter((d) => d.port.side === side).map(({ sid, port, label }) => h('div', { key: key(sid, side, port.id), className: 'rpg-row' + (side === 'out' ? ' is-out' : '') }, side === 'in' && h(Dot, { sid, port, wired: ALL }), h('span', { className: 'lab', title: label }, label), side === 'out' && h(Dot, { sid, port, wired: ALL })));
+      return h('div', { ...common, 'aria-label': title, className: ['rpg-node is-pack', ...cls].filter(Boolean).join(' '), style: place, onDoubleClick: () => act.current.collapse(step.id, false) }, head,
+        h('div', { className: 'rpg-body' }, rows.exits, pass('out'), rows.takes, pass('in'), rows.error,
+          h('div', { className: 'rpg-row is-shut' }, h('span', { className: 'lab' }, `W środku: ${through.count} kl.`), h('button', { type: 'button', className: 'rpg-open', onClick: () => act.current.collapse(step.id, false) }, 'Rozwiń')),
+          word && state.state !== 'done' && h('p', { className: 'rpg-note', style: { color: (STATES[state.state] || [])[1] } }, state.error ? polish(state.error).slice(0, 160) : word)));
+    }
     if (FRAMES.includes(block.name)) {
       const inner = (side) => ports.filter((p) => p.inner && p.side === side);
       return h('div', { ...common, 'aria-label': title, className: ['rpg-frame', ...cls].filter(Boolean).join(' '), style: { ...place, width: w, height } }, head,
@@ -521,8 +532,11 @@ function createGraphEditor(React, api, kit) {
     const sel = picked.filter((id) => steps[id]);
     const groups = macro.groups || [];
     const packOf = {};              // klocek najwyżej w grupie -> grupa
-    const hidden = {};              // klocek niewidoczny, także ten w schowanej ramce -> zamknięta grupa
-    groups.forEach((g) => g.steps.forEach((id) => { packOf[id] = g; if (g.closed) inside(id).forEach((x) => { hidden[x] = g; }); }));
+    const hidden = {};              // klocek niewidoczny -> zamknięta grupa albo id zwiniętej ramki, która go chowa (ta najbardziej zewnętrzna)
+    groups.forEach((g) => g.steps.forEach((id) => { packOf[id] = g; }));
+    const hide = (list, by) => list.forEach((s) => { const now = by || (packOf[s.id] && packOf[s.id].closed ? packOf[s.id] : null); if (now) hidden[s.id] = now; hide(s.steps || [], now || (s.closed ? s.id : null)); });
+    hide(macro.steps, null);
+    const isFrame = (s) => FRAMES.includes(s.block) && !s.closed;
     const tops = (ids) => ids.filter((id) => { for (let p = parents[id]; p; p = parents[p]) if (ids.includes(p)) return false; return true; });
     const states = run ? run.steps : {};
     const running = !!run && run.status === 'running';
@@ -550,11 +564,11 @@ function createGraphEditor(React, api, kit) {
     const packBox = (g) => { const e = world.current && world.current.querySelector(`[data-group="${g.id}"]`); return { ...corner(g), w: WIDTH, h: e ? e.offsetHeight : 120 }; };
     /** Ramka wokół otwartej grupy. */
     const around = (g) => { const all = g.steps.map(boxOf); const x = Math.min(...all.map((b) => b.x)) - 26; const y = Math.min(...all.map((b) => b.y)) - 62; return { x, y, w: Math.max(...all.map((b) => b.x + b.w)) + 26 - x, h: Math.max(...all.map((b) => b.y + b.h)) + 24 - y }; };
-    const boxOf = (id) => { if (hidden[id]) return packBox(hidden[id]); const at = spot(steps[id]); if (FRAMES.includes(steps[id].block)) return at; const e = world.current && world.current.querySelector(`[data-node="${id}"]`); return { ...at, w: e ? e.offsetWidth : WIDTH, h: e ? e.offsetHeight : 120 }; };
+    const boxOf = (id) => { if (hidden[id]) return typeof hidden[id] === 'string' ? boxOf(hidden[id]) : packBox(hidden[id]); const at = spot(steps[id]); if (isFrame(steps[id])) return at; const e = world.current && world.current.querySelector(`[data-node="${id}"]`); return { ...at, w: e ? e.offsetWidth : WIDTH, h: e ? e.offsetHeight : 120 }; };
     /** Najgłębsza ramka pod tym punktem. */
     const frameAt = (x, y, without = []) => {
       let found = null;
-      each(macro.steps, (s) => { if (FRAMES.includes(s.block) && !hidden[s.id] && !without.includes(s.id)) { const b = spot(s); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) found = s.id; } });
+      each(macro.steps, (s) => { if (isFrame(s) && !hidden[s.id] && !without.includes(s.id)) { const b = spot(s); if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) found = s.id; } });
       return found;
     };
     const toWorld = (e) => { const r = stage.current.getBoundingClientRect(); return [(e.clientX - r.left - v.x) / v.z, (e.clientY - r.top - v.y) / v.z]; };
@@ -593,7 +607,7 @@ function createGraphEditor(React, api, kit) {
       });
     };
     useLayoutEffect(lines);
-    useLayoutEffect(() => { if (groups.length) redraw((n) => n + 1); }, [macro.updated]);        // wysokość klocków znamy dopiero po narysowaniu
+    useLayoutEffect(() => { if (groups.length || Object.keys(hidden).length) redraw((n) => n + 1); }, [macro.updated]);        // wysokość klocków znamy dopiero po narysowaniu
 
     // --- zmiany ---
     const place = (places, then) => {
@@ -619,6 +633,7 @@ function createGraphEditor(React, api, kit) {
     live.current = { known: Object.keys(steps) };
     const pickGroup = (g) => { setGrp(g && g.id); setPicked(g ? g.steps : []); setLine(null); setHelp(null); };
     const toggle = (g) => { setMoved({}); edit('group', { group: g.id, closed: !g.closed }).then((ok) => ok && pickGroup(g)); };
+    const collapse = (id, closed) => { setMoved({}); edit('collapse', { step: id, closed }).then((ok) => ok && act.current.select(id)); };
     const makeGroup = () => { const ids = tops(sel); if (!ids.length) return; const had = groups.map((g) => g.id); send('group', { macro: macro.id, steps: ids, name: ids.length > 1 ? `${nameAt(ids[0])} … ${nameAt(ids[ids.length - 1])}` : nameAt(ids[0]), closed: true }).then((r) => { const made = r && (r.macro.groups || []).find((g) => !had.includes(g.id)); if (made) pickGroup(made); }); };
     const newVariable = async (sid) => {
       const name = free('zmienna', [...macro.memory, ...macro.params].map((v) => v.name));
@@ -626,7 +641,7 @@ function createGraphEditor(React, api, kit) {
       if (await edit('memory', { variables: [...macro.memory, { name, type: 'text' }] }) && !empty(shown)) await edit('change', { step: sid, args: { show: [...shown, name] } });
       act.current.select(sid);
     };
-    act.current = { toggle, newVariable, group: pickGroup, select: (id) => { setPicked([id]); setGrp(null); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
+    act.current = { toggle, collapse, newVariable, group: pickGroup, select: (id) => { setPicked([id]); setGrp(null); setLine(null); setHelp(null); }, help: setHelp, open: (name) => setOpened((old) => (old.includes(name) ? old.filter((n) => n !== name) : [...old, name])) };
 
     // --- mysz na płótnie ---
     const down = (e) => {
@@ -691,7 +706,7 @@ function createGraphEditor(React, api, kit) {
         place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && !['input', 'start'].includes(steps[id].block) ? { inside: over || '' } : {}) }; }), into && joining.length ? () => edit('group', { group: into.id, add: joining }) : undefined);
       } else if (d.kind === 'box') {
         const [x1, x2] = [d.from[0], d.to[0]].sort((a, b) => a - b); const [y1, y2] = [d.from[1], d.to[1]].sort((a, b) => a - b);
-        const hit = Object.keys(steps).filter((id) => { const b = boxOf(id); return FRAMES.includes(steps[id].block) ? b.x >= x1 && b.x + b.w <= x2 && b.y >= y1 && b.y + b.h <= y2 : b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1; });
+        const hit = Object.keys(steps).filter((id) => { const b = boxOf(id); return isFrame(steps[id]) ? b.x >= x1 && b.x + b.w <= x2 && b.y >= y1 && b.y + b.h <= y2 : b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1; });
         setPicked([...new Set([...sel, ...tops(hit)])]); setLine(null); setHelp(null);
       } else if (d.kind === 'wire') {
         const target = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest('[data-port]')).find((x) => x && stage.current.contains(x));
@@ -735,11 +750,21 @@ function createGraphEditor(React, api, kit) {
     const cache = useRef({}).current;       // te same obiekty między odświeżeniami, żeby nie rysować klocków bez zmian
     const same = (name, value) => { const text = JSON.stringify(value); if (!cache[name] || cache[name].text !== text) cache[name] = { text, value }; return cache[name].value; };
     const setOf = (id) => { const text = wiredOf(id); const name = 'w' + id; if (!cache[name] || cache[name].text !== text) cache[name] = { text, value: new Set(text ? text.split(',') : []) }; return cache[name].value; };
-    const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, states[s.id] || null), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
-      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, remembers: Object.values(macro.remembers[s.id] || {}).join(', '), memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, seen: s.block === 'preview' ? same('v' + s.id, macro.seen[s.id] || []) : null, macro: macro.id, act }); };
+    /** Zwinięta ramka: dane, które przechodzą przez jej brzeg, i klocek ze środka, który stoi albo czeka. */
+    const throughOf = (s) => {
+      const ids = inside(s.id).filter((id) => id !== s.id); const mine = new Set(ids);
+      const ends = new Set(wires.filter((w) => mine.has(w.from[0]) !== mine.has(w.to[0]) && ![w.from[0], w.to[0]].includes(s.id)).map((w) => (mine.has(w.from[0]) ? key(w.from[0], 'out', w.from[1]) : key(w.to[0], 'in', w.to[1]))));
+      return { count: ids.length, dots: ids.flatMap((id) => (macro.ports[id] || []).filter((p) => ends.has(key(id, p.side, p.id))).map((port) => ({ sid: id, port, label: `${nameAt(id)}: ${port.label}` }))) };
+    };
+    const stateOf = (s) => {
+      const id = s.closed && inside(s.id).find((x) => x !== s.id && states[x] && ['failed', 'waiting'].includes(states[x].state) && states[x].way !== 'error');
+      return id ? { state: states[id].state, error: `${nameAt(id)}: ${states[id].error ? polish(states[id].error) : STATES[states[id].state][0]}` } : states[s.id] || null;
+    };
+    const node = (s) => { const at = spot(s); const memory = s.block === 'memory'; return h(Block, { key: s.id, step: same('s' + s.id, { ...s, steps: undefined, x: 0, y: 0 }), block: same('b' + s.block, byName[s.block] || null), ports: same('p' + s.id, macro.ports[s.id] || []), wired: setOf(s.id), n: numbers[s.id], state: same('t' + s.id, stateOf(s)), frame: same('f' + s.id, (run && run.frames[s.id]) || null),
+      x: at.x, y: at.y, w: at.w, height: at.h, picked: sel.includes(s.id), target: !!drag && drag.over === s.id, through: s.closed ? same('h' + s.id, throughOf(s)) : null, remembers: Object.values(macro.remembers[s.id] || {}).join(', '), memory: memory ? same('memory', macro.memory) : null, values: memory ? same('values', (run && run.values) || {}) : null, history: memory ? same('history', macro.history) : null, opened: memory ? same('opened', opened) : null, seen: s.block === 'preview' ? same('v' + s.id, macro.seen[s.id] || []) : null, macro: macro.id, act }); };
     const frames = []; const nodes = [];
-    each(macro.steps, (s) => { if (!hidden[s.id]) (FRAMES.includes(s.block) ? frames : nodes).push(s); });
-    const shut = groups.filter((g) => g.closed); const spread = groups.filter((g) => !g.closed);
+    each(macro.steps, (s) => { if (!hidden[s.id]) (isFrame(s) ? frames : nodes).push(s); });
+    const shut = groups.filter((g) => hidden[g.steps[0]] === g); const spread = groups.filter((g) => !hidden[g.steps[0]]);
     const isPicked = (g) => g.steps.every((id) => sel.includes(id));
     const pack = (g) => {
       const ids = g.steps.flatMap(inside); const outside = (id) => hidden[id] !== g;
