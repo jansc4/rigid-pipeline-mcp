@@ -20,7 +20,7 @@ MODEL_VALUES = ("screen", "browser", "clipboard", "bash", "python")
 USED_BY = {"read_clipboard": "clipboard", "python": "python", "move_files": "files", "copy_files": "files", "write_file": "overwrite",
            "delete_files": "delete", "delete_rows": "rows", "sql": "rows"}
 MODULES = {"screen": "screen", "sight": "screen", "browser": "browser", "my_browser": "browser"}
-LOOKS = ("x", "y", "w", "h", "title", "mark", "face")         # nie zmieniają tego, co makro robi
+LOOKS = ("x", "y", "w", "h", "title", "mark", "face", "closed")         # nie zmieniają tego, co makro robi
 
 
 class Ahead:

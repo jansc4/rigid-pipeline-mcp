@@ -516,7 +516,7 @@ class GraphRun(Previews):
     def _splice(self, x: dict, old: dict, new: dict, placed: bool) -> None:
         """Klocek dodany za innym wchodzi w jego linię, więc nagrywanie samo łączy kroki."""
         if not placed:
-            new.update(x=old.get("x", 0) + old.get("w", 225) + graph.GAP - 225, y=old.get("y", 0))
+            new.update(x=old.get("x", 0) + (225 if old.get("closed") else old.get("w", 225)) + graph.GAP - 225, y=old.get("y", 0))
             for s in m.locate(x["steps"], new["id"])[0]:       # sąsiedzi po prawej robią miejsce
                 if s is not new and s.get("x", 0) > old.get("x", 0) and abs(s.get("y", 0) - new["y"]) < 200 and s["x"] < new["x"] + 240:
                     self._make_room(x, new, new.get("w", 225) + graph.GAP - 225)

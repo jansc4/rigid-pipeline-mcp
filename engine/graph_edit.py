@@ -17,6 +17,7 @@ from engine.macros import MacroError
 from engine.ports import FRAMES, bank, exits, fits, ports
 
 WIDTH = 225         # szerokość klocka w oknie
+FRAME_MIN = (380, 230)      # do tylu można też ścisnąć ramkę myszą
 WAY = "droga"
 
 
@@ -50,8 +51,8 @@ class GraphEdit:
         """Bez podanego miejsca: za ostatnim klockiem tej samej ramki."""
         others = [s for s in m.locate(x["steps"], new["id"])[0] if s is not new and s["block"] != "memory"]
         if others:
-            last = max(others, key=lambda s: s.get("x", 0) + s.get("w", WIDTH))
-            new.update(x=last.get("x", 0) + last.get("w", WIDTH) + graph.GAP - WIDTH, y=last.get("y", 0))
+            last = max(others, key=lambda s: s.get("x", 0) + _wide(s))
+            new.update(x=last.get("x", 0) + _wide(last) + graph.GAP - WIDTH, y=last.get("y", 0))
         elif parent:
             frame = m.find(x, parent[0])
             new.update(x=frame.get("x", 0) + 130, y=frame.get("y", 0) + 80)
@@ -145,21 +146,52 @@ class GraphEdit:
         self._save_macro(x)
         return x
 
+    def op_collapse(self, by: str, macro: str, step: str, closed: bool = True) -> dict:
+        """Ramka pętli zwinięta do zwykłego klocka albo rozwinięta z powrotem. Działanie makra się nie zmienia."""
+        x = self._graph_of(macro)
+        frame = m.find(x, m.step_id(x, step))
+        if frame["block"] not in FRAMES:
+            raise MacroError("only a loop can be collapsed")
+        if bool(closed) != bool(frame.get("closed")):
+            self._change(x, by, "collapse")
+            frame = m.find(x, frame["id"])
+            self._shut(x, frame, [frame], bool(closed))
+            if not closed:
+                del frame["closed"]
+        self._save_macro(x)
+        return x
+
     def _close(self, x: dict, g: dict, closed: bool) -> None:
-        """Po zamknięciu klocki stojące dalej w tym samym rzędzie podsuwają się bliżej, a po otwarciu wracają."""
-        inside = [m.find(x, s) for s in g["steps"]]
-        left, top = min(s.get("x", 0) for s in inside), min(s.get("y", 0) for s in inside)
-        right = max(s.get("x", 0) + s.get("w", WIDTH) for s in inside)
-        bottom = max(s.get("y", 0) + s.get("h", 220) for s in inside)
-        gap = max(0, right - left - WIDTH) if closed else g.pop("gap", 0)
-        for s in m.locate(x["steps"], g["steps"][0])[0]:
-            beyond = s.get("x", 0) >= (right if closed else left + WIDTH) - 20
-            if s not in inside and s["block"] != "memory" and beyond and top - 200 < s.get("y", 0) < bottom:
-                for one, _ in m.walk([s]):
-                    one["x"] = one.get("x", 0) + (-gap if closed else gap)
-        g["closed"] = closed
+        self._shut(x, g, [m.find(x, s) for s in g["steps"]], closed)
+
+    def _shut(self, x: dict, holder: dict, inside: list[dict], closed: bool) -> None:
+        """Po zamknięciu klocki stojące dalej w tym samym rzędzie podsuwają się bliżej, a ramki wokół maleją.
+        Po otwarciu wszystko wraca; holder pamięta, ile miejsca oddać."""
         if closed:
-            g["gap"] = gap
+            left, right = min(s.get("x", 0) for s in inside), max(s.get("x", 0) + _wide(s) for s in inside)
+            gap = max(0, right - left - WIDTH)
+            _pull(x, inside, right, -gap)
+            holder.update(closed=True, gap=gap)
+        else:
+            holder["closed"] = False
+            gap = holder.pop("gap", 0)
+            _pull(x, inside, min(s.get("x", 0) for s in inside) + WIDTH, gap)
+        room = {} if closed else holder.pop("room", {})
+        for sid in m.ancestors(x, inside[0]["id"]):
+            frame = m.find(x, sid)
+            if frame.get("closed"):
+                break
+            w, h = frame.get("w", 620), frame.get("h", 320)
+            if closed:
+                need_w, need_h = _needs(x, self.blocks, frame)
+                less = [max(0, w - max(FRAME_MIN[0], need_w)), max(0, h - max(FRAME_MIN[1], need_h))]
+                room[sid] = less
+            else:
+                less = [-n for n in room.get(sid, [0, 0])]
+            _pull(x, [frame], frame.get("x", 0) + w, -less[0])
+            frame.update(w=w - less[0], h=h - less[1])
+        if closed:
+            holder["room"] = room
 
     def _join_group(self, x: dict, old: dict, new: dict) -> None:
         """Klocek dodany za klockiem z otwartej grupy należy do niej. Za zamkniętą staje obok."""
@@ -351,7 +383,7 @@ class _Fold:
 
     def _inner(self, ends: dict, rows: list[dict]) -> dict:
         left, top = min(s.get("x", 0) for s in self.steps), min(s.get("y", 0) for s in self.steps)
-        right = max(s.get("x", 0) + s.get("w", WIDTH) for s in self.steps)
+        right = max(s.get("x", 0) + _wide(s) for s in self.steps)
         self.start.update(x=left - graph.GAP, y=top)
         steps = [self.start, *self.steps]
         self.cases: dict[tuple | None, str] = {}
@@ -457,18 +489,46 @@ def _rename_loop(steps: list[dict], old: str, new: str) -> None:
             _rename_loop(s.get("steps", []), old, new)
 
 
+def _wide(step: dict) -> float:
+    return WIDTH if step.get("closed") else step.get("w", WIDTH)
+
+
+def _pull(x: dict, inside: list[dict], edge: float, dx: float) -> None:
+    """Sąsiedzi z tego samego rzędu, stojący za edge, przesuwają się o dx razem ze swoim środkiem."""
+    top = min(s.get("y", 0) for s in inside)
+    bottom = max(s.get("y", 0) + s.get("h", 220) for s in inside)
+    for s in m.locate(x["steps"], inside[0]["id"])[0]:
+        if s not in inside and s["block"] != "memory" and s.get("x", 0) >= edge - 20 and top - 200 < s.get("y", 0) < bottom:
+            for one, _ in m.walk([s]):
+                one["x"] = one.get("x", 0) + dx
+
+
+def _needs(x: dict, blocks: dict, frame: dict) -> tuple[float, float]:
+    """Ile miejsca potrzebuje ramka na to, co w niej widać: zamknięta grupa i zwinięta pętla zajmują jeden klocek."""
+    boxes, packed = [], set()
+    here = {s["id"]: s for s in frame.get("steps", [])}
+    for g in x.get("groups", []):
+        mine = [here[s] for s in g["steps"] if s in here]
+        if g["closed"] and mine:
+            packed |= {s["id"] for s in mine}
+            ids = {s["id"] for s, _ in m.walk(mine)}
+            lines = sum((w["from"][0] in ids) != (w["to"][0] in ids) for w in x.get("wires", []))
+            boxes.append((min(s.get("x", 0) for s in mine), min(s.get("y", 0) for s in mine), WIDTH, 90 + 26 * lines))
+    for s in here.values():
+        if s["id"] in packed:
+            continue
+        block = blocks.get(s["block"])
+        if s["block"] in FRAMES and not s.get("closed"):
+            size = s.get("w", 620), s.get("h", 320)
+        else:
+            size = WIDTH, 60 + 26 * len(ports(x, block, s)) if block else 120
+        boxes.append((s.get("x", 0), s.get("y", 0), *size))
+    return (round(max((b[0] + b[2] for b in boxes), default=0) - frame.get("x", 0) + 120),
+            round(max((b[1] + b[3] for b in boxes), default=0) - frame.get("y", 0) + 70))
+
+
 def grow(x: dict, blocks: dict) -> None:
-    """Ramka rośnie, żeby zmieściły się w niej klocki; sama nigdy się nie zmniejsza."""
-    def size(step: dict) -> tuple[float, float]:
-        if step["block"] in FRAMES:
-            for s in step.get("steps", []):
-                w, h = size(s)
-                step["w"] = max(step.get("w", 620), round(s.get("x", 0) + w - step.get("x", 0) + 120))
-                step["h"] = max(step.get("h", 320), round(s.get("y", 0) + h - step.get("y", 0) + 70))
-            return step.get("w", 620), step.get("h", 320)
-        block = blocks.get(step["block"])
-        return WIDTH, 60 + 26 * len(ports(x, block, step)) if block else 120
-    for step in x["steps"]:
-        size(step)
-
-
+    """Ramka rośnie, żeby zmieściły się w niej klocki; sama zmniejsza się tylko przy zwijaniu."""
+    for frame in reversed([s for s, _ in m.walk(x["steps"]) if s["block"] in FRAMES]):       # najpierw te w środku
+        w, h = _needs(x, blocks, frame)
+        frame["w"], frame["h"] = (max(frame.get("w", 620), w), max(frame.get("h", 320), h)) if frame.get("steps") else (frame.get("w", 620), frame.get("h", 320))
