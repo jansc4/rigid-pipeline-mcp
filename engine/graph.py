@@ -366,8 +366,8 @@ def from_list(x: dict, blocks: dict[str, Block]) -> dict:
             new.update(x=x0, y=top)
             sid = new["id"]
             out.append(new)
-            if old["block"] == "start":         # stoi obok, daje tylko dane
-                new.update(x=0, y=top - 400)
+            if old["block"] in ("start", "allow_ahead"):        # stoją obok
+                new.update(x=0 if old["block"] == "start" else GAP, y=top - 400)
                 if old.get("save_as"):
                     keep(sid, old["save_as"])
                 continue

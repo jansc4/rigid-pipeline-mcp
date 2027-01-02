@@ -129,8 +129,8 @@ function createMacroWindow(React, api) {
     seen_before: 'M8 2a6 6 0 100 12A6 6 0 008 2zM5 8l2 2 4-4', mark_done: 'M2 8l4 4 8-8', edit_text: 'M2 3h8M6 3v8M9 12l5-5M9 7l5 5',
     preview: 'M1 8c3-6 11-6 14 0-3 6-11 6-14 0M8 6a2 2 0 100 4 2 2 0 000-4', sound: 'M2 6v4h3l4 3V3L5 6zM11 6c1 1 1 3 0 4M13 4c2 2 2 6 0 8',
     perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
-    start: 'M5 3l8 5-8 5z',
     has_picture: 'M2 3h12v10H2zM2 11l4-4 3 3 2-2 3 3M10.5 6h.01', layout: 'M2 2h12v12H2zM2 6h12M6 6v8', teach_layout: 'M2 2h8v8H2zM2 5h8M5 5v5M12 9v6M9 12h6',
+    start: 'M5 3l8 5-8 5z', allow_ahead: 'M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4zM6 8l1.5 1.5L10.5 6.5',
     on_error: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.4', input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
     switch: 'M2 8h4M6 8l4-5h4M6 8h8M6 8l4 5h4', together: 'M2 8h3M5 3v10M5 3h9M5 8h9M5 13h9', macro: 'M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6', compare: 'M3 6h10M3 10h10', calc: 'M8 3v10M3 8h10', compose: 'M3 3h10M8 3v10', from_list: 'M2 4h6M2 8h6M2 12h6M11 5l3 3-3 3',
     extension: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_exists: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_wait: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z',
@@ -149,6 +149,11 @@ function createMacroWindow(React, api) {
     .replace(/^TypeError: the result is nested too deep.*/s, 'wynik jest zbyt głęboko zagnieżdżony albo zawiera sam siebie.');
   const ERRORS = [
     [/^another on_error block already catches.*/, () => 'Drugi klocek „Gdy błąd” w tym samym miejscu nic nie złapie. Zostaw jeden albo ustaw „tylko z podłączonych linii”.'],
+    [/^only a block with code can be saved.*/, () => 'Na półkę trafiają tylko klocki z kodem.'],
+    [/^there is no code to save yet/, () => 'Najpierw wpisz kod.'],
+    [/^the shelf already has a block named '(.*)'/, (a) => `Na półce jest już klocek „${a}”. Wybierz inną nazwę.`],
+    [/^a block on the shelf needs a name.*/, () => 'Klocek na półce potrzebuje nazwy, najwyżej 80 znaków.'],
+    [/^this block is no longer on the shelf/, () => 'Tego klocka nie ma już na półce.'],
     [/^a group needs a name/, () => 'Grupa potrzebuje nazwy.'],
     [/^the perceptron needs at least 2 outputs/, () => 'Perceptron potrzebuje co najmniej dwóch wyjść.'],
     [/^the perceptron has no inputs/, () => 'Perceptron nie ma na co patrzeć. Dodaj mu wejście.'],
@@ -162,6 +167,17 @@ function createMacroWindow(React, api) {
     [/^no block has looked at the layouts '(.*?)'.*/s, (a) => `Klocek „Rozpoznaj układ” nie patrzył jeszcze na zestaw „${a}” w tym uruchomieniu. Musi stać przed tym klockiem i mieć tę samą nazwę zestawu.`],
     [/^the file of the layouts '(.*?)' is damaged: (.*)/s, (a, b) => `Plik zestawu „${a}” jest uszkodzony: ${b}`],
     [/^smallest must be at least 40 pixels/, () => 'Najmniejszy obraz musi mieć co najmniej 40 pikseli.'],
+    [/^the right answer is empty/, () => 'Brakuje dobrej odpowiedzi.'],
+    [/^there is no training file '(.*?)'/s, (a) => (a ? `Nie ma pliku z przykładami: ${a}` : 'Wybierz plik CSV z przykładami.')],
+    [/^the perceptron '(.*?)' is frozen, so/s, (a) => `Perceptron „${a}” jest zamrożony. Zmień mu „Uczenie” na czas nauki z pliku, a potem możesz go znowu zamrozić.`],
+    [/^the training file is not a good CSV: (.*)/s, (a) => `Tego pliku nie da się odczytać jako CSV: ${a}`],
+    [/^the training file is empty/, () => 'Plik z przykładami jest pusty.'],
+    [/^the training file needs at least 2 columns/, () => 'Plik z przykładami musi mieć co najmniej dwie kolumny: wejście i dobrą odpowiedź. Kolumny oddziela przecinek, średnik albo tabulator.'],
+    [/^the training file has no column '(.*?)'; it has: (.*)/s, (a, b) => `W pliku nie ma kolumny „${a}”. Są: ${b}.`],
+    [/^no column of the training file is an input of the perceptron; columns: (.*); inputs: (.*)/s, (a, b) => `Żadna kolumna nie nazywa się tak jak wejście perceptronu. Kolumny: ${a}. Wejścia: ${b === 'none' ? 'brak, dodaj je w perceptronie' : b}.`],
+    [/^the training file has answers that are not outputs of the perceptron: (.*)/s, (a) => `W pliku są odpowiedzi, których perceptron nie ma wśród wyjść: ${a}. Dodaj je do wyjść albo popraw plik.`],
+    [/^the training file needs at least 10 examples and 2 different answers, it has (\d+) and (\d+)/, (a, b) => `Potrzeba co najmniej 10 przykładów i 2 różnych odpowiedzi. W pliku przykładów jest ${a}, a różnych odpowiedzi ${b}.`],
+    [/^the training file has (\d+) examples, the most is (\d+)/, (a, b) => `W pliku jest ${a} przykładów, a może być najwyżej ${b}.`],
     [/^the network needs a name/, () => 'Sieć potrzebuje nazwy.'],
     [/^the perceptron '(.*?)' has not guessed/s, (a) => `Perceptron „${a}” nic jeszcze nie zgadywał od ostatniej nauki w tym uruchomieniu. Klocek „Naucz perceptron” musi stać za nim i mieć tę samą nazwę sieci.`],
     [/^the answer '(.*?)' is not one of the outputs: (.*)/s, (a, b) => `„${a}” nie jest żadnym z wyjść perceptronu. Są: ${b}.`],
@@ -338,7 +354,10 @@ function createMacroWindow(React, api) {
     [/^could not download the text reader.*/s, () => 'Nie udało się pobrać czytania tekstu (27 MB, potrzebne raz). Sprawdź internet albo VPN i wznów makro.'],
     [/^the downloaded text reader is damaged.*/s, () => 'Pobrany plik jest uszkodzony. Wznów makro, a pobierze się jeszcze raz.'],
     [/^this macro already has a start block.*/s, () => 'To makro ma już klocek „Start”. Zmień tamten.'],
+    [/^this macro already has a block with permissions.*/s, () => 'To makro ma już klocek „Zgody z góry”. Zmień tamten.'],
+    [/^the block with permissions stays outside.*/s, () => 'Klocek „Zgody z góry” nie może być w środku innego klocka.'],
     [/^the start block stays outside.*/s, () => 'Klocek „Start” nie może być w środku innego klocka.'],
+    [/^the allow_ahead block stays outside.*/s, () => 'Klocek „Zgody z góry” nie może być w pętli.'],
     [/^the shortcut '(.*?)' needs.*/s, (a) => `Skrót „${a}” zabrałby zwykły klawisz. Dodaj ctrl, alt albo meta, albo użyj klawisza od f1 do f12.`],
     [/^this shortcut is taken(?:: (.*))?$/s, (a) => (a ? `Ten skrót jest już zajęty (${a}). Wybierz inny.` : 'Ten skrót jest już zajęty. Wybierz inny.')],
     [/^keyboard shortcuts need KDE.*/s, () => 'Skróty globalne KDE nie odpowiadają.'],
@@ -615,15 +634,16 @@ function createMacroWindow(React, api) {
     const rule = (name) => (name === 'najczęstsza odpowiedź' ? 'zawsze najczęstsza odpowiedź' : name === 'ostatnia odpowiedź' ? 'to samo, co poprzednio' : `to, co ostatnio przy takim samym wejściu „${name}”`);
     const bar = (title, share) => h('div', { className: 'rpw-row', style: { gap: 8 } }, h('span', { className: 'rpw-grow' }, title), h('span', { 'aria-hidden': true, style: { width: 90, height: 8, borderRadius: 4, background: 'var(--line)', overflow: 'hidden' } },
       h('span', { style: { display: 'block', height: '100%', width: share + '%', background: 'var(--blue)' } })), h('strong', { style: { width: 44, textAlign: 'right' } }, `${share}%`));
+    const score = (s) => h(React.Fragment, null, bar('sieć', s.net), bar('najlepsza prosta reguła', s.rule), h('span', { className: 'rpw-soft' }, `Ta reguła: ${rule(s.rule_name)}.`),
+      s.sure > 0 && h('span', { className: 'rpw-soft' }, `Trafność tylko przy pewnych typach (${s.sure}): ${s.sure_right}%.`));
     return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
       h('label', null, label, h(Suggest, { options: found.names || [], value: text, onChange: (e) => setText(e.target.value), onBlur: () => text !== value && onPick(text) })),
       name && !found.exists && h('span', { className: 'rpw-soft' }, 'Ta sieć jeszcze niczego się nie nauczyła.'),
       found.exists && h('div', { className: 'rpw-box', role: 'group', 'aria-label': 'Czego nauczyła się sieć' },
-        h('span', null, `Dobrych odpowiedzi: ${found.taught}. Trafność na ostatnich ${found.checked}:`),
-        bar('sieć', found.net), bar('najlepsza prosta reguła', found.rule), h('span', { className: 'rpw-soft' }, `Ta reguła: ${rule(found.rule_name)}.`),
-        found.sure > 0 && h('span', { className: 'rpw-soft' }, `Trafność tylko przy pewnych typach (${found.sure}): ${found.sure_right}%.`),
-        found.checked < 30 ? h('span', { className: 'rpw-soft' }, 'To jeszcze za mało odpowiedzi, żeby ufać tym liczbom.')
-          : found.rule >= found.net && h('span', { className: 'rpw-warn' }, 'Prosta reguła jest tu nie gorsza, więc sieć na razie nic nie dodaje.')),
+        found.file && h(React.Fragment, null, h('span', { style: { overflowWrap: 'anywhere' } }, `Z pliku ${found.file.name}, przykładów: ${found.file.rows}. Sprawdzian na nieznanych (${found.file.tested}):`), score(found.file)),
+        found.checked > 0 ? h(React.Fragment, null, h('span', null, `Twoich odpowiedzi: ${found.taught}. Trafność na ostatnich ${found.checked}:`), score(found)) : h('span', { className: 'rpw-soft' }, 'Nie ma jeszcze odpowiedzi od Ciebie.'),
+        found.checked > 0 && found.checked < 30 ? h('span', { className: 'rpw-soft' }, 'To jeszcze za mało odpowiedzi, żeby ufać tym liczbom.')
+          : found.checked > 0 && found.rule >= found.net && h('span', { className: 'rpw-warn' }, 'Prosta reguła jest tu nie gorsza, więc sieć na razie nic nie dodaje.')),
       name && h('div', { className: 'rpw-row' }, found.exists && h(Btn, { onClick: () => act('copy') }, 'Zapisz kopię'),
         found.copy && h(Btn, { onClick: () => act('restore'), title: new Date(found.copy * 1000).toLocaleString('pl') }, 'Przywróć kopię'),
         found.exists && h(Btn, { danger: true, onClick: () => act('clear') }, 'Zapomnij wszystko'),
@@ -789,7 +809,7 @@ function createMacroWindow(React, api) {
       else onAdd({ block: b.name }).then((ok) => ok && onClose());
     };
     if (!block) {
-      blocks = blocks.filter((b) => b.name !== 'start' || !ctx.hasStart);
+      blocks = blocks.filter((b) => (b.name !== 'start' || !ctx.hasStart) && (b.name !== 'allow_ahead' || !ctx.hasAhead));
       return h('div', { className: 'rpw-box' },
         h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow rpw-soft' }, where), h(Btn, { onClick: onClose }, 'Zamknij')),
         ctx.record && h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-soft' }, 'Możesz też nagrać kroki w to miejsce:'), h(Btn, { onClick: () => { onClose(); ctx.record(place); } }, 'Nagraj na podglądzie'), h(Btn, { onClick: () => { onClose(); ctx.live(place); } }, 'Nagraj w programie')),
@@ -1070,6 +1090,7 @@ function createMacroWindow(React, api) {
     const label = (f) => { const v = a[f.name] === undefined ? f.default : a[f.name]; const c = f.choices.find((x) => x.value === v); return f.type === 'spot' || f.type === 'patch' ? '' : f.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : c ? c.label : show(v).replace(/\n/g, ', '); };
     let text;
     if (step.block === 'start') text = startsBy({ keys: show(a.keys), folder: show(a.folder), pattern: show(a.pattern) }) || 'ustaw skrót albo folder';
+    else if (step.block === 'allow_ahead') text = block.fields.filter((f) => isOn(a[f.name] === undefined ? f.default : a[f.name])).map((f) => AHEAD[f.name]).join(', ') || 'nic nie jest zaznaczone';
     else if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
     else if (step.block === 'bash') text = show(a.command);
     else if (step.block === 'python') text = show(a.code).split('\n').filter((line) => line.trim() && !/^(import |from |#|node_input|node_output)/.test(line)).slice(-1)[0] || '';
@@ -1249,6 +1270,23 @@ function createMacroWindow(React, api) {
       h('span', { className: 'rpw-soft' }, 'W terminalu: ', h('code', null, command)));
   }
 
+  /* Klocek „Zgody z góry”: włącza go człowiek, pilnuje engine/ahead.py. */
+  const AHEAD = { screen: 'mysz, klawiatura i zrzuty', browser: 'przeglądarka', clipboard: 'czytanie schowka', bash: 'komendy bash', python: 'kod Pythona', files: 'przenoszenie i kopiowanie plików',
+    overwrite: 'nadpisywanie plików', delete: 'przenoszenie do kosza', rows: 'zmiany w bazie', values: 'komendy, w których wartość może zadziałać jak kod' };
+  function Ahead({ macro, edit }) {
+    const a = macro.ahead;
+    if (!a) return null;
+    const where = (u) => [u.steps.length > 0 && `${u.steps.length > 1 ? 'kroki' : 'krok'} ${u.steps.slice(0, 8).join(', ')}${u.steps.length > 8 ? '…' : ''}`, u.macros.length > 0 && `w makrze ${u.macros.join(', ')}`].filter(Boolean).join(', ');
+    const list = (ticked) => a.uses.filter((u) => u.ticked === ticked).map((u) => h('li', { key: u.kind }, `${AHEAD[u.kind]} (${where(u)})`, ticked && u.commands.map((c, i) => h('code', { key: i, style: { display: 'block', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, c))));
+    const yes = list(true), no = list(false);
+    return h('div', { className: 'rpw-box' },
+      h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, 'Zgody z góry'), h(Switch, { on: a.on, label: a.on ? 'Włączone' : 'Wyłączone', onChange: (on) => edit('ahead', { on }) })),
+      a.changed && h('p', { className: 'rpw-warn' }, 'Model zmienił to makro, więc zgody się wyłączyły. Przejrzyj zmiany i włącz je znowu.'),
+      yes.length > 0 && h('div', null, a.on ? 'Nie zapyta o:' : 'Po włączeniu nie zapyta o:', h('ul', { style: { margin: '4px 0', paddingLeft: 20 } }, yes)),
+      no.length > 0 && h('div', null, 'Zapyta, bo nie jest zaznaczone:', h('ul', { style: { margin: '4px 0', paddingLeft: 20 } }, no)),
+      !a.uses.length && h('span', { className: 'rpw-soft' }, 'To makro na razie nie robi nic, o co trzeba pytać.'));
+  }
+
   /* Kilka pytań z jednego klocka „Zapytaj”: jedno okienko, jedna odpowiedź. */
   function Form({ ask, reply }) {
     const [said, setSaid] = useState(() => Object.fromEntries(ask.fields.map((f) => [f.id, show(f.was)])));
@@ -1382,7 +1420,7 @@ function createMacroWindow(React, api) {
     const canRecord = byName.window && !recording && !macro.live && !(run && run.status === 'running');
     const goLive = (place) => edit('live', { on: true, back: document.title, ...place });
     const whereIs = (place) => (place.after ? `Nowe klocki trafią za krok ${numbers[place.after] || '…'}.` : place.inside ? `Nowe klocki trafią do środka kroku ${numbers[place.inside] || '…'}${place.branch === 'else' ? ', w część „w przeciwnym razie”' : ''}.` : '');
-    const ctx = { macro: macro.id, hasStart: !!macro.start, record: canRecord && setRecording, live: goLive, names: macro.names, problems: macro.problems, best: data.best, blocks: data.blocks, byName, numbers, parents, hintsIn, states: run ? run.steps : {}, frames: run ? run.frames : {}, open, setOpen, edit, drag, picked, pick,
+    const ctx = { macro: macro.id, hasStart: !!macro.start, hasAhead: !!macro.ahead, record: canRecord && setRecording, live: goLive, names: macro.names, problems: macro.problems, best: data.best, blocks: data.blocks, byName, numbers, parents, hintsIn, states: run ? run.steps : {}, frames: run ? run.frames : {}, open, setOpen, edit, drag, picked, pick,
       drop: (place) => { const step = drag.current; drag.current = null; if (step && !step.includes(place.before || place.after || place.inside)) edit('move', { step, ...place }); } };
     return h('div', { className: 'rpw-pane rpw-main' },
       back && h(Btn, { onClick: back, style: { alignSelf: 'flex-start' } }, h(Icon, { d: 'M10 3L5 8l5 5' }), backTo || 'Biblioteka'),
@@ -1392,7 +1430,7 @@ function createMacroWindow(React, api) {
           placeholder: 'Dopisz jedno zdanie, po którym Ty i model rozpoznacie to makro.' })),
       h(Params, { macro, edit }),
       h(RunBar, { macro, edit, blocks: data.blocks, numbers }),
-      h(Outside, { macro, edit, send, autostart: data.autostart }),
+      h(Outside, { macro, edit, send, autostart: data.autostart }), h(Ahead, { macro, edit }),
       h('div', { className: 'rpw-row' }, h('div', { className: 'rpw-tabs' },
         h('button', { type: 'button', 'aria-pressed': tab === 'blocks', onClick: () => setTab('blocks') }, 'Klocki'),
         h('button', { type: 'button', 'aria-pressed': tab === 'model', onClick: () => setTab('model') }, 'Co widzi model')),
@@ -1440,7 +1478,7 @@ function createMacroWindow(React, api) {
   }
 
   const tone = (block) => TONES[block && block.kind] || TONES.action;
-  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, LOOKS, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
+  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Ahead, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, LOOKS, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
 
   return function MacroWindow() {
     const [cur, setCur] = useState(null);

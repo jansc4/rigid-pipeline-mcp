@@ -214,6 +214,8 @@ class Block:
 
     def result_kind(self, args: dict) -> str:
         """Rodzaj wyniku z takimi ustawieniami: pytanie o liczbę i odczytana liczba to liczby, a nie tekst."""
+        if self.name == "teach" and args.get("source") == "file":
+            return "number"
         if args.get("answer") == "path":
             return "file"
         if self.name == "edit_text" and args.get("do") == "split":
@@ -266,8 +268,10 @@ class Context:
                  memory: dict | None = None, journal: Callable[..., None] = lambda action, path, to=None: None,
                  settings: dict | None = None, shared: dict | None = None, macro: str = "",
                  single: bool = False, by: str = "user", quick: bool = False, stop: Callable[[], None] = lambda: None,
-                 reveal: Callable[[str], str] = lambda text: text, within: str = ""):
+                 reveal: Callable[[str], str] = lambda text: text, within: str = "",
+                 steps: Callable[[], list[dict]] = list):
         self.reveal = reveal            # znacznik hasła -> hasło, patrz engine/secret.py
+        self.steps = steps              # klocki makra, w którym leży ten klocek, np. gdy szuka swojej pary
         self._stopping = stopping
         self._allowed = allowed
         self.stopping = stopping
@@ -304,7 +308,7 @@ class Context:
         przerywa pracę, okno pyta człowieka, a po zgodzie klocek rusza od nowa.
         Zgoda na dane `what` (albo na dokładniejszy `key`) obowiązuje do końca
         uruchomienia, a z lasting=True na zawsze dla tego makra. plan: lista {path, to, size, …} do pokazania. Nowe `what` wymaga też tekstu w CONSENTS w engine/web/window.js."""
-        if not self.allowed(key or what):
+        if not self.allowed(key or what) and not self.allowed(what):
             raise NeedsConsent(what, subject, key or what, plan or [], lasting)
 
     def check_stop(self) -> None:

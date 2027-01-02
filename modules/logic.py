@@ -44,7 +44,7 @@ MODULE.add("if", "Jeśli", "Runs the steps inside it only when the condition is 
 MODULE.add("break", "Przerwij pętlę", "Leaves the nearest repeat or each. Put it inside an if.",
            help="Kończy najbliższą pętlę przed czasem.\n\n"
                 "Wstaw go do „Jeśli” w środku pętli. W grafie zamiast niego prowadzi się linię do kropki „przerwij” na ramce.\n\n"
-                "Przykład: przerwij, gdy autor zdjęcia jest inny niż na początku.",
+                "Przykład: przerwij, gdy {ile} jest większe niż 100.",
            kind="logic")
 MODULE.add("note", "Notatka do siebie", "A note you leave for yourself. When the macro gets here it pauses and gives you the "
            "note back with the goal (the macro's desc), the progress and a picture of the window, so you can check that all "

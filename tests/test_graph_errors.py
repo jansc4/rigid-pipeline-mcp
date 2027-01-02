@@ -162,3 +162,56 @@ def test_group_members_come_and_go(engine):  # noqa: F811
     assert first["id"] not in [x["id"] for x in g.x["groups"]]
     with pytest.raises(MacroError):
         engine.op_group("user", "g", group="nic", closed=True)
+
+
+
+def nested(engine):  # noqa: F811
+    """Pętla „out” z pętlą „in” i trzema klockami, a za nią klocek „z”; wszystko w jednym rzędzie."""
+    g = Draw(engine)
+    g.add("out", "repeat", times=2)
+    g.add("in", "repeat", inside="out", times=1)
+    for key in "abc":
+        g.add(key, "log", inside="in", text=key)
+    g.add("z", "log", text="z")
+    places = {"out": (300, 0), "in": (430, 80), "a": (560, 160), "b": (860, 160), "c": (1160, 160), "z": (2000, 0)}
+    engine.op_place("user", "g", [{"step": g.ids[k], "x": x, "y": y} for k, (x, y) in places.items()])
+    g.link("start.start -> out.enter", "out.each -> in.enter", "in.each -> a.enter", "a.ok -> b.enter", "b.ok -> c.enter",
+           "c.ok -> in.next", "in.done -> out.next", "out.done -> z.enter")
+    return g
+
+
+def frame(g, key):
+    return next(s for s, _ in walk(g.x["steps"]) if s["id"] == g.ids[key])
+
+
+def sizes(g):
+    return {key: (frame(g, key).get("w"), frame(g, key).get("h"), frame(g, key)["x"]) for key in g.ids if key != "start"}
+
+
+def test_a_collapsed_loop_takes_one_block_and_the_loop_around_it_shrinks(engine):  # noqa: F811
+    g = nested(engine)
+    before = sizes(g)
+    engine.op_collapse("user", "g", g.ids["in"])
+    after = sizes(g)
+    assert frame(g, "in")["closed"] and after["out"][0] == 430 + 225 + 120 - 300
+    assert after["z"][2] == before["z"][2] - (before["out"][0] - after["out"][0])
+    assert said(g.run()) == ["a", "b", "c", "a", "b", "c", "z"]
+    engine.op_place("user", "g", [{"step": g.ids["z"], "y": 5}])           # zapis innej zmiany nie rozpycha ramki z powrotem
+    assert sizes(g)["out"][:2] == after["out"][:2]
+    engine.op_collapse("user", "g", g.ids["in"], closed=False)
+    assert sizes(g) == before and "closed" not in frame(g, "in") and "room" not in frame(g, "in")
+
+
+def test_a_group_inside_a_loop_makes_the_loop_smaller_too(engine):  # noqa: F811
+    g = nested(engine)
+    before = sizes(g)
+    engine.op_group("user", "g", [g.ids[k] for k in "abc"], closed=True)
+    small = sizes(g)
+    assert small["in"][0] == 560 + 225 + 120 - 430 and small["out"][0] < before["out"][0]
+    engine.op_ungroup("user", "g", g.x["groups"][0]["id"])
+    assert sizes(g) == before
+    engine.op_collapse("user", "g", g.ids["out"])
+    engine.op_undo("user", "g")
+    assert sizes(g) == before
+    with pytest.raises(MacroError):
+        engine.op_collapse("user", "g", g.ids["a"])

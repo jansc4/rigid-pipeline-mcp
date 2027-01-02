@@ -38,8 +38,8 @@ from modules._desk import own_page
 
 PORT = 8717
 WEB = Path(__file__).parent / "web"
-OPS = ("graph", "link", "unlink", "place", "memory", "forget", "duplicate", "fold", "group", "ungroup", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
-       "run", "resume", "allow", "live", "stop", "reset", "start")
+OPS = ("graph", "link", "unlink", "place", "memory", "forget", "duplicate", "fold", "group", "ungroup", "collapse", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
+       "run", "resume", "allow", "live", "stop", "reset", "start", "ahead")
 BY_USER = ("add", "change", "edit", "move", "remove", "undo", "reject")         # po tych zmianach człowieka klocek „Start” zostaje włączony
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
@@ -110,7 +110,7 @@ class App:
             return {"rev": e.rev, "macros": [e.brief(x) for x in sorted(e.macros.values(), key=lambda x: x["name"].casefold())],
                     "macro": e.view(chosen) if chosen else None, "text": self._steps_text(chosen),
                     "blocks": [b.view() for b in e.blocks.values() if chosen and is_graph(chosen) or not b.graph_only], "best": flow.BEST,
-                    "autostart": autostart(),
+                    "autostart": autostart(), "shelf": e.shelf() if chosen and is_graph(chosen) else [],
                     "extension": {"browser": _extension.LINK.browser, "folder": str(_extension.LINK.folder)}}
 
     def _steps_text(self, macro: dict | None) -> str | None:
@@ -239,6 +239,10 @@ class App:
             set_autostart(bool(args.get("on")))
             e._touch()
             return {"rev": e.rev}
+        if op == "shelf":
+            if by != "user":
+                raise MacroError("only the user can change the shelf, in the window")
+            return {"id": e.shelf_do(**args), "rev": e.rev}
         if op == "models":
             from modules.llm import connect
             try:
@@ -343,7 +347,7 @@ def as_text(view: dict) -> str:
     lines += ["steps:", view["steps"]]
     if view.get("problems"):
         lines += ["fix before running:", *(f"  {p}" for p in view["problems"])]
-    for key in ("start", "status", "error", "question", "goal", "progress"):
+    for key in ("start", "permissions", "status", "error", "question", "goal", "progress"):
         if view.get(key):
             lines.append(f"{key}: {view[key]}")
     if view.get("saved"):

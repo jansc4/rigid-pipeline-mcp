@@ -25,7 +25,7 @@ SECRET = "x-kde-passwordManagerHint"        # tak menedżery haseł oznaczają t
                    "Z ustawieniem „gdy skopiuję coś nowego” makro czeka, aż coś skopiujesz, a w pętli każdy obrót dostaje następną rzecz. Ta sama treść skopiowana drugi raz nie jest nowa. "
                    "Gdy to makro ma kliknąć „Kopiuj”, użyj „Kopiuj z okna”. Obraz zapisuje do pliku i daje jego ścieżkę. Schowek czyta tylko wtedy, gdy makro dojdzie "
                    "do tego klocka, a haseł skopiowanych z menedżera haseł nie bierze. Przy pierwszym użyciu w makrze zapyta o zgodę.\n\n"
-                   "Przykład: w pętli kopiujesz kolejne rozdziały, a makro wkleja każdy do Kokoro.",
+                   "Przykład: kopiujesz po kolei fragmenty z różnych stron, a makro w pętli dopisuje każdy do pliku z notatkami.",
               gives=Gives("schowek", "text", "Rozdział 1. …"), kind="clipboard",
               when=choice("Kiedy", {"now": "to, co jest teraz", "new": "gdy skopiuję coś nowego"}, "now"),
               what=choice("Co wziąć", {"any": "tekst albo obraz", "text": "tylko tekst", "image": "tylko obraz"}, "any"),
