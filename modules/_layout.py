@@ -128,7 +128,8 @@ def folder(home: str, name: str) -> Path:
     name = str(name).strip()
     if not name:
         raise ValueError("the set of layouts needs a name")
-    return Path(home) / "layouts" / f"{re.sub(r'[^\w-]+', '-', name.casefold())[:40]}-{hashlib.sha1(name.casefold().encode()).hexdigest()[:8]}"
+    plain = re.sub(r"[^\w-]+", "-", name.casefold())[:40]
+    return Path(home) / "layouts" / f"{plain}-{hashlib.sha1(name.casefold().encode()).hexdigest()[:8]}"
 
 
 def read(home: str, name: str) -> list[dict]:
