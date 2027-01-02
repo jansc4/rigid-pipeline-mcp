@@ -111,6 +111,12 @@ def _word(net, alphabet: list[str], piece: np.ndarray) -> tuple[str, float]:
     return "".join(alphabet[best[i]] for i in kept).strip(), float(np.mean(sure[kept])) if kept else 0.0
 
 
+def boxes(home: str, image: np.ndarray, progress=lambda text: None) -> list[list[int]]:
+    """Same ramki napisów, bez czytania."""
+    with _lock:
+        return _lines(_load(home, progress)[0], image)
+
+
 def read(home: str, image: np.ndarray, progress=lambda text: None) -> str:
     """Tekst z obrazu, wiersz po wierszu; pusty, gdy nic tam nie ma."""
     with _lock:

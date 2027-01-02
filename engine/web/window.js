@@ -130,6 +130,7 @@ function createMacroWindow(React, api) {
     preview: 'M1 8c3-6 11-6 14 0-3 6-11 6-14 0M8 6a2 2 0 100 4 2 2 0 000-4', sound: 'M2 6v4h3l4 3V3L5 6zM11 6c1 1 1 3 0 4M13 4c2 2 2 6 0 8',
     perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
     start: 'M5 3l8 5-8 5z',
+    has_picture: 'M2 3h12v10H2zM2 11l4-4 3 3 2-2 3 3M10.5 6h.01', layout: 'M2 2h12v12H2zM2 6h12M6 6v8', teach_layout: 'M2 2h8v8H2zM2 5h8M5 5v5M12 9v6M9 12h6',
     on_error: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.4', input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
     switch: 'M2 8h4M6 8l4-5h4M6 8h8M6 8l4 5h4', together: 'M2 8h3M5 3v10M5 3h9M5 8h9M5 13h9', macro: 'M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6', compare: 'M3 6h10M3 10h10', calc: 'M8 3v10M3 8h10', compose: 'M3 3h10M8 3v10', from_list: 'M2 4h6M2 8h6M2 12h6M11 5l3 3-3 3',
     extension: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_exists: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_wait: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z',
@@ -153,6 +154,14 @@ function createMacroWindow(React, api) {
     [/^the perceptron has no inputs/, () => 'Perceptron nie ma na co patrzeć. Dodaj mu wejście.'],
     [/^an output can't be named unsure/, () => 'Wyjście nie może nazywać się unsure, bo tak nazywa się „nie wiem”.'],
     [/^sure_from must be/, () => 'Próg pewności to liczba od 0 do 100.'],
+    [/^the set of layouts needs a name/, () => 'Zestaw przykładów potrzebuje nazwy.'],
+    [/^the layout needs a name/, () => 'Układ potrzebuje nazwy.'],
+    [/^name at least one layout/, () => 'Podaj co najmniej jeden układ.'],
+    [/^a layout can't be named unsure/, () => 'Układ nie może się nazywać „unsure”, bo to nazwa wyjścia „nie wiem”.'],
+    [/^the layouts '(.*?)' have no examples yet.*/s, (a) => `Zestaw „${a}” nie ma jeszcze przykładów tych układów. Dodaj je w panelu klocka „Rozpoznaj układ”.`],
+    [/^no block has looked at the layouts '(.*?)'.*/s, (a) => `Klocek „Rozpoznaj układ” nie patrzył jeszcze na zestaw „${a}” w tym uruchomieniu. Musi stać przed tym klockiem i mieć tę samą nazwę zestawu.`],
+    [/^the file of the layouts '(.*?)' is damaged: (.*)/s, (a, b) => `Plik zestawu „${a}” jest uszkodzony: ${b}`],
+    [/^smallest must be at least 40 pixels/, () => 'Najmniejszy obraz musi mieć co najmniej 40 pikseli.'],
     [/^the network needs a name/, () => 'Sieć potrzebuje nazwy.'],
     [/^the perceptron '(.*?)' has not guessed/s, (a) => `Perceptron „${a}” nic jeszcze nie zgadywał od ostatniej nauki w tym uruchomieniu. Klocek „Naucz perceptron” musi stać za nim i mieć tę samą nazwę sieci.`],
     [/^the answer '(.*?)' is not one of the outputs: (.*)/s, (a, b) => `„${a}” nie jest żadnym z wyjść perceptronu. Są: ${b}.`],
@@ -399,7 +408,7 @@ function createMacroWindow(React, api) {
   // Zgody, o które może poprosić klocek (ctx.need_consent).
   // Rodzaje wyników i pól: klocek „daje”, pole „przyjmuje” (engine/flow.py).
   const KINDS = { text: 'tekst', number: 'liczba', file: 'ścieżka', files: 'lista ścieżek', list: 'lista', rows: 'lista wierszy', record: 'dane z polami', pattern: 'wzorzec wyglądu', yes_no: 'tak albo nie', any: 'cokolwiek' };
-  const TAKES = { network: 'nazwa sieci', number: 'liczba', list: 'lista', files: 'lista ścieżek', folder: 'folder', file: 'plik', new_file: 'plik', choice: 'wybór', flag: 'tak/nie', chapters: 'numery rozdziałów', model: 'model',
+  const TAKES = { network: 'nazwa sieci', layouts: 'zestaw przykładów', number: 'liczba', list: 'lista', files: 'lista ścieżek', folder: 'folder', file: 'plik', new_file: 'plik', choice: 'wybór', flag: 'tak/nie', chapters: 'numery rozdziałów', model: 'model',
     database: 'plik bazy', table: 'tabela', new_table: 'tabela', filter: 'warunki', mapping: 'pary kolumna = pole', sql: 'SQL', bash: 'komenda', python: 'kod', spot: 'miejsce na obrazie', patch: 'ramka na obrazie', pattern: 'wzorzec wyglądu', window: 'tytuł okna' };
   const EN = { 'text': 'text', 'a number': 'number', 'a path': 'file', 'a list of paths': 'files', 'a list': 'list', 'a list of records': 'rows', 'a record': 'record', 'a pattern': 'pattern', 'yes or no': 'yes_no' };
   const kindPl = (en) => KINDS[EN[en]] || (en === 'chapter numbers' ? 'numery rozdziałów' : en);
@@ -621,6 +630,39 @@ function createMacroWindow(React, api) {
         found.undo && h(Btn, { onClick: () => act('undo') }, 'Cofnij')),
       error && h('p', { className: 'rpw-alert' }, error));
   }
+  /* Przykłady układów: pod każdym układem miniatury okien i przycisk, który dodaje to, co teraz widać. */
+  function LayoutsField({ label, value, options, ctx, step, onPick }) {
+    const [found, setFound] = useState({ names: [], examples: [] });
+    const [busy, setBusy] = useState('');
+    const [error, setError] = useState('');
+    const [text, setText] = useState(value);
+    const name = /[{}]/.test(value) ? '' : value.trim();
+    useEffect(() => setText(value), [value]);
+    const call = (args) => api.call('layouts', { name, ...args }).then((r) => { setFound(r); setError(''); }, (e) => setError(polish(e.message)));
+    useEffect(() => { call({}); }, [name]);
+    const add = (layout) => {
+      setBusy(layout); setError('');
+      api.call('look', { macro: ctx.macro, step, back: title() }).then((r) => call({ do: 'add', layout, shot: r.shot }), (e) => setError(polish(e.message))).then(() => setBusy(''));
+    };
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const wanted = (Array.isArray(options) ? options : show(options).split('\n')).map((o) => show(o).trim()).filter((o, i, all) => o && !/[{}]/.test(o) && all.findIndex((x) => same(x, o)) === i);
+    const rest = [...new Set(found.examples.map((e) => e.layout))].filter((l) => !wanted.some((o) => same(o, l)));
+    const row = (layout, known) => {
+      const mine = found.examples.filter((e) => same(e.layout, layout));
+      return h('div', { key: layout, role: 'group', 'aria-label': `Przykłady układu ${layout}`, style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+        h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, layout), h('span', { className: 'rpw-soft' }, known ? `przykłady: ${mine.length}` : 'nie ma takiego wyjścia'),
+          known && h(Btn, { onClick: () => add(layout), disabled: !!busy }, busy === layout ? 'Robię zrzut…' : 'Dodaj to, co widać')),
+        mine.length > 0 && h('div', { className: 'rpw-row', style: { gap: 6 } }, mine.map((e, i) => h('span', { key: e.id, style: { position: 'relative', display: 'inline-flex' } },
+          h(EngineImage, { query: { layouts: name, example: e.id }, alt: `Przykład ${i + 1} układu ${layout}`, title: new Date(e.t * 1000).toLocaleString('pl'), style: { width: 104, height: 66, objectFit: 'cover', objectPosition: 'top', borderRadius: 6, border: '1px solid var(--line)' } }),
+          h(Btn, { square: true, 'aria-label': `Usuń przykład ${i + 1} układu ${layout}`, style: { position: 'absolute', top: 2, right: 2, minWidth: 0, width: 22, height: 22, minHeight: 0, padding: 0 }, onClick: () => call({ do: 'remove', example: e.id }) }, '×')))));
+    };
+    return h('div', { className: 'rpw-wide', style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+      h('label', null, label, h(Suggest, { options: found.names || [], value: text, onChange: (e) => setText(e.target.value), onBlur: () => text !== value && onPick(text) })),
+      name && options !== undefined && h('div', { className: 'rpw-box', role: 'group', 'aria-label': 'Przykłady' },
+        wanted.length ? h('span', { className: 'rpw-soft' }, 'Otwórz w oknie stronę z danym układem, przewiń na górę i dodaj. Najlepiej po 3 różne strony.') : h('span', { className: 'rpw-soft' }, 'Najpierw wpisz wyżej nazwy układów.'),
+        wanted.map((l) => row(l, true)), rest.map((l) => row(l, false))),
+      error && h('p', { className: 'rpw-alert' }, error));
+  }
   function ModelField({ label, url, value, onPick }) {
     const [list, setList] = useState(null);
     const [error, setError] = useState('');
@@ -649,7 +691,8 @@ function createMacroWindow(React, api) {
       state && state.error && h('p', { className: 'rpw-alert' }, state.error),
       state && !state.busy && !state.error && h('pre', { className: 'rpw-out', 'aria-label': 'Wynik próby' }, state.view || shorted(show(state.output))));
   }
-  /* „Rozpoznaj” na tym, co teraz widać: zgodność w procentach i ramka w znalezionym miejscu. */
+  /* Klocek na tym, co teraz widać: wynik i ramka w znalezionym miejscu. */
+  const LOOKS = ['recognize', 'layout', 'has_picture'];
   function TryLook({ macro, step }) {
     const [state, setState] = useState(null);
     const go = () => {
@@ -713,6 +756,7 @@ function createMacroWindow(React, api) {
     if (field.type === 'database') return h(DatabaseField, { label: field.label + ' (puste = domyślna)', value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
     if (field.type === 'model') return h(ModelField, { label: field.label, url: show(args.url), value: show(value), onPick: onSave });
     if (field.type === 'network') return h(NetworkField, { label: field.label, value: show(value), onPick: onSave });
+    if (field.type === 'layouts') return h(LayoutsField, { label: field.label, value: show(value), options: field.blank ? undefined : args.options || '', ctx, step, onPick: onSave });
     if (field.type === 'chapters') {
       return h(ChaptersField, { label: field.label, path: show(args.path), value: show(value), onPick: onSave }, h(Draft, { value: show(value), onSave }));
     }
@@ -1148,7 +1192,7 @@ function createMacroWindow(React, api) {
               h(Btn, { onClick: () => setAdding(!adding) }, 'Dodaj następny'),
               h(Btn, { danger: true, onClick: () => ctx.edit('remove', { step: step.id }) }, 'Usuń'))),
         block && block.can_try && !locked && h(TryStep, { macro: ctx.macro, step: step.id }),
-        step.block === 'recognize' && !locked && h(TryLook, { macro: ctx.macro, step }),
+        LOOKS.includes(step.block) && !locked && h(TryLook, { macro: ctx.macro, step }),
         state.view ? h('pre', { className: 'rpw-out', style: { maxHeight: 320 } }, state.view) : state.output && state.output.pattern ? h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-soft' }, 'Zapamiętane:'), h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' })) : state.output !== undefined && state.output !== null && h('div', { className: 'rpw-out' }, shorted(show(state.output))),
         state.shot && h(EngineImage, { query: { shot: state.shot }, alt: 'Zrzut z tego kroku' }),
         state.image && h(StepImage, { macro: ctx.macro, step: step.id, stamp: state.image + state.seconds }))),
@@ -1396,7 +1440,7 @@ function createMacroWindow(React, api) {
   }
 
   const tone = (block) => TONES[block && block.kind] || TONES.action;
-  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
+  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, LOOKS, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
 
   return function MacroWindow() {
     const [cur, setCur] = useState(null);

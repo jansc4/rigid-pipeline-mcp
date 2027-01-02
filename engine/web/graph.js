@@ -8,7 +8,7 @@
 function createGraphEditor(React, api, kit) {
   const h = React.createElement;
   const { useState, useEffect, useLayoutEffect, useRef, memo } = React;
-  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
+  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, LOOKS, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
 
   const CSS = `
 .rpw-full { display: flex; flex-direction: column; overflow: hidden; position: relative; }
@@ -460,7 +460,7 @@ function createGraphEditor(React, api, kit) {
         h('div', { className: 'rpg-sep' }, h('label', null, 'Własna nazwa', h(Draft, { value: step.title || '', placeholder: block.title, onSave: (v) => edit('change', { step: step.id, title: v }) }))),
         block.name !== 'input' && h('div', { className: 'rpw-row' }, block.name !== 'start' && h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result', 'start', 'on_error'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zrób z niego makro'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
       !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
-      block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
+      block && LOOKS.includes(block.name) && !locked && h(TryLook, { macro: macro.id, step }),
       (state.view || (!empty(state.output) && !state.output.pattern)) && h('div', { className: 'rpg-sep' }, h('h3', null, 'Ostatni wynik'), h('pre', { className: 'rpw-out' }, state.view || shorted(show(state.output)))),
       block && block.name === 'preview' && h('div', { className: 'rpg-sep' }, h(Seen, { macro: macro.id, step: step.id, entries: macro.seen[step.id] || [] })),
       state.output && state.output.pattern && h(EngineImage, { query: { anchor: state.output.pattern }, className: 'rpw-anchor', alt: 'Zapamiętany wygląd' }),

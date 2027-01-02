@@ -12,8 +12,9 @@ from pathlib import Path
 
 import cv2
 
-from engine.blocks import Gives, Module, choice, number, patch
+from engine.blocks import Field, Gives, Module, choice, items, number, patch, text
 from modules import _desk as desk
+from modules import _layout as look
 from modules import _picture as pic
 from modules import _reading as reading
 from modules.screen import _ask_for_hands, _to_front
@@ -115,6 +116,118 @@ def read_text(ctx, at, what):
     if (found := reading.first_number(said)) is None:
         raise ValueError(f"there is no number in the frame, only: {said[:200] or 'nothing'}")
     return found
+
+
+# --- układ ------------------------------------------------------------------
+
+def _window_now(ctx):
+    """Obraz pulpitu i samo okno, już po reakcji na ostatni ruch makra."""
+    _ask_for_hands(ctx)
+    if _to_front(ctx):
+        ctx.sleep(0.3)
+    ctx.settle()
+    image = desk.view(ctx.shared)
+    place = desk.clip(desk.area(ctx.shared), image)
+    return image, place, pic.crop(image, place)[0]
+
+
+@MODULE.block("has_picture", "Czy jest obraz", "Tells, without a model and without examples, whether there is a photo or a drawing in the window, for "
+              "example inside a text. at: only in this frame {x, y, w, h} on the last picture (or a red number); empty = the whole window. "
+              "smallest: the shorter side in pixels, so icons and avatars don't count. what=number counts them.",
+              kind="screen", gives=Gives("obraz", "yes_no", "yes"), exits={"yes": "jest obraz", "no": "bez obrazu"},
+              at=patch("Ramka, w której szukać", blank=True, optional=True),
+              what=choice("Co oddać", {"yes_no": "czy jest (tak/nie)", "number": "ile ich jest"}, "yes_no"),
+              smallest=number("Najmniejszy obraz: krótszy bok w pikselach", 80),
+              help="Sprawdza, czy w oknie albo w zaznaczonej ramce jest zdjęcie lub rysunek. Nie trzeba mu pokazywać przykładów, bo odróżnia obraz od tekstu, "
+                   "przycisków i kolorowych pól po samym wyglądzie.\n\n"
+                   "Widzi tylko to, co jest teraz na ekranie, więc przy długim tekście wstaw go w pętlę z „Przewiń”. Żeby nie liczył reklam i logo, zaznacz ramką samą "
+                   "kolumnę z tekstem. Ikony i małe awatary pomija, a granicę ustawiasz w pikselach. Może przeoczyć prosty rysunek z kilku równych plam koloru. "
+                   "Za pierwszym razem może pobrać z internetu 27 MB, to samo co „Odczytaj tekst”.\n\n"
+                   "Przykład: zaznacz ramką tekst rozdziału i za „jest obraz” zapisz stronę do osobnego folderu.")
+def has_picture(ctx, at, what, smallest):
+    if smallest < 40:
+        raise ValueError("smallest must be at least 40 pixels")
+    image, place, window = _window_now(ctx)
+    frame = _frame(ctx, at, image) if at else place
+    piece = pic.crop(image, frame)[0]
+    found = look.pictures(piece, smallest)
+    if what == "number" or not found:           # samo „czy jest” po znalezieniu zdjęcia nie musi już szukać rysunków
+        found = look.pictures(piece, smallest, lambda part: reading.boxes(ctx.settings["home"], part, ctx.progress))
+    sizes = ", ".join(f"{w}×{h}" for _, _, w, h in found[:8])
+    ctx.show(f"Obrazy: {len(found)} ({sizes})." if found else "Nie ma tu obrazu.")
+    ctx.tell(f"pictures: {sizes}" if found else "no picture here")
+    ctx.way = "yes" if found else "no"
+    big = max(found, key=lambda b: b[2] * b[3], default=None)
+    _seen(ctx, image, [frame[0] + big[0], frame[1] + big[1], *big[2:]] if big else frame if at else None, None)
+    return len(found) if what == "number" else ctx.way
+
+
+@MODULE.block("layout", "Rozpoznaj układ", "Tells which of the named layouts (options) the window looks like now: where the text, pictures and panels are, not what they say. "
+              "Compares with examples the user saved in the window, without a model. Goes out by the layout, or by unsure when nothing is alike enough. "
+              "For one element use recognize, for a page address the browser blocks.",
+              kind="screen", graph_only=True, ways="options", exits={"unsure": "nie wiem"},
+              gives=Gives("uklad", "record", "answer, best, similarity"),
+              outputs={"answer": ("odpowiedź", "text"), "best": ("najbardziej podobny", "text"), "similarity": ("podobieństwo w %", "number")},
+              options=items("Układy, każdy w osobnym wierszu"),
+              layouts=Field("Nazwa zestawu przykładów", "layouts"),
+              at=patch("Ramka, na którą patrzeć", blank=True, optional=True),
+              similarity=number("Od ilu procent podobieństwa to ten układ", 50),
+              help="Mówi, który z Twoich układów widać teraz w oknie, na przykład stronę główną, listę albo artykuł. Patrzy, gdzie leży tekst, obrazy i kolorowe pola, "
+                   "a nie co jest w nich napisane. Każdy układ ma własne wyjście, a gdy nic nie pasuje, makro idzie przez „nie wiem”.\n\n"
+                   "Nazwij układy, otwórz w oknie stronę z jednym z nich i kliknij przy nim „Dodaj to, co widać”. Najlepiej dodaj po 3 różne strony na układ, "
+                   "przewinięte na samą górę, bo przewinięta strona to już inny układ. Ten sam zestaw działa we wszystkich makrach, które użyją jego nazwy. "
+                   "Jeśli dwa układy różnią się tylko napisem, użyj „Odczytaj tekst”.\n\n"
+                   "Przykład: układy „strona główna” i „podstrona”. Za „podstrona” makro zbiera tekst, a za „strona główna” klika najpierw pierwszy link.")
+def layout(ctx, options, layouts, at, similarity):
+    options = _named(options)
+    if not 0 <= similarity <= 100:
+        raise ValueError("similarity must be from 0 to 100 percent")
+    home = ctx.settings["home"]
+    image, place, window = _window_now(ctx)
+    frame = _frame(ctx, at, image) if at else place
+    far = look.compare(home, layouts, options, window, at["box"] if at else None)
+    ctx.shared.setdefault("layouts", {})[str(layouts).strip().casefold()] = window
+    _seen(ctx, image, frame if at else None, None)
+    if not far:
+        raise ValueError(f"the layouts {str(layouts).strip()!r} have no examples yet; add them in the block's panel")
+    order = sorted(far, key=far.get)
+    best, percent = order[0], look.alike(far[order[0]])
+    close = len(order) > 1 and far[best] > look.LEAD * far[order[1]]
+    sure = percent >= similarity and not close
+    lines = [f"{'Układ' if sure else 'Nie wiem. Najbliżej'}: {best}, podobieństwo {percent}%"]
+    if percent < similarity:
+        lines.append(f"To za mało, próg to {similarity:g}%.")
+    elif close:
+        lines.append(f"Prawie tak samo podobny jest układ {order[1]}. Pomoże więcej przykładów obu.")
+    if order[1:]:
+        lines.append("Pozostałe: " + ", ".join(f"{o} {look.alike(far[o])}%" for o in order[1:6]))
+    if missing := [o for o in options if o not in far]:
+        lines.append("Bez przykładów: " + ", ".join(missing))
+    ctx.show("\n".join(lines))
+    return {"answer": best if sure else "unsure", "best": best, "similarity": percent}
+
+
+@MODULE.block("teach_layout", "Zapamiętaj układ", "Saves the window that the layout block last saw in this run as one more example of the given layout.",
+              kind="logic", graph_only=True, layouts=Field("Nazwa zestawu przykładów", "layouts", blank=True), answer=text("Który to układ"),
+              help="Dodaje ekran, na który ostatnio patrzył klocek „Rozpoznaj układ”, jako kolejny przykład podanego układu. Następnym razem podobny ekran zostanie rozpoznany.\n\n"
+                   "Wstaw go za wyjściem „nie wiem”, po pytaniu do Ciebie. Nazwa zestawu musi być taka sama w obu klockach. Każdy układ pamięta 10 ostatnich przykładów, "
+                   "a zły przykład usuniesz w panelu.\n\n"
+                   "Przykład: „nie wiem”, potem „Zapytaj” z listą układów i linia od odpowiedzi do tego klocka.")
+def teach_layout(ctx, layouts, answer):
+    window = ctx.shared.get("layouts", {}).pop(str(layouts).strip().casefold(), None)
+    if window is None:
+        raise ValueError(f"no block has looked at the layouts {str(layouts).strip()!r} since the last example in this run")
+    count = look.add(ctx.settings["home"], layouts, answer, window)
+    ctx.show(f"Zapamiętane. Przykłady układu {str(answer).strip()}: {count}.")
+
+
+def _named(options) -> list[str]:
+    options = list({str(o).strip().casefold(): str(o).strip() for o in options if str(o).strip()}.values())
+    if not options:
+        raise ValueError("name at least one layout")
+    if "unsure" in (o.casefold() for o in options):
+        raise ValueError("a layout can't be named unsure")
+    return options
 
 
 def _seen(ctx, image, frame: list[int], answer):

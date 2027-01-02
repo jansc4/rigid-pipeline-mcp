@@ -138,6 +138,12 @@ class App:
                 return FileResponse(with_found(home, query["shot"]) if "shot" in query else anchor_file(home, query["anchor"]))
             except ValueError as e:
                 return JSONResponse({"error": str(e)}, 404)
+        if "example" in query:
+            from modules._layout import example_file
+            try:
+                return FileResponse(example_file(str(self.engine.folder), query.get("layouts", ""), query["example"]))
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, 404)
         path = run.get("steps", {}).get(request.query_params.get("step", ""), {}).get("image")
         if not path or not Path(path).is_file():
             return JSONResponse({"error": "no image"}, 404)
@@ -223,6 +229,10 @@ class App:
                 return manage(str(e.folder), str(args.get("name") or ""), str(args.get("do") or ""))
             except ValueError as problem:
                 raise MacroError(str(problem)) from None
+        if op == "layouts":
+            if by != "user":
+                raise MacroError("only the user can manage the examples of layouts, in the window")
+            return self._layouts(**{k: str(args.get(k) or "") for k in ("name", "do", "layout", "example", "shot")})
         if op == "autostart":
             if by != "user":
                 raise MacroError("only the user can change this, in the window")
@@ -272,6 +282,14 @@ class App:
                 e.last_shot = (e.runs.get(macro["id"]) or {}).get("shot") or e.last_shot
             return {"rev": e.rev, "id": macro["id"], **extra,
                     **({"text": e.text(macro)} if by == "model" else {"macro": e.view(macro)})}
+
+    def _layouts(self, name: str, do: str, layout: str, example: str, shot: str) -> dict:
+        from modules import _desk, _layout, _picture
+        home = str(self.engine.folder)
+        try:
+            return _layout.manage(home, name, do, layout, example, _picture.load(str(_desk.shot_file(home, shot))) if do == "add" else None)
+        except ValueError as problem:
+            raise MacroError(str(problem)) from None
 
     @staticmethod
     def _windows() -> dict:

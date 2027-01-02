@@ -112,6 +112,7 @@ with every tab, a picked window stays.
 No fixed look to wait for: `watch` answers yes when the picture in a frame changes. In a loop,
 `since` last compares with the previous round. Text that can't be copied: `read_text`, and
 `what` number for a counter. Both take a frame in `at`, like `pattern`, and need the window visible.
+A photo or drawing in the window or in a frame: `has_picture` answers yes or no.
 
 `copy` clicks a Copy button and waits for the clipboard; without `at` it presses
 Ctrl+C. For a picture: `click` with `"button": "right"`, then `copy` with `at` on

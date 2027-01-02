@@ -67,7 +67,7 @@ class NeedsWindow(ValueError):
 class Field:
     label: str
     type: str = "text"              # text | number | choice | list | flag | long | folder | file | files | new_file | chapters | model
-                                    # | database | table | new_table | filter | mapping | sql | bash | python | spot | patch | pattern | window | network
+                                    # | database | table | new_table | filter | mapping | sql | bash | python | spot | patch | pattern | window | network | layouts
                                     # | page_element | read_element
     default: Any = None
     required: bool = True
@@ -76,6 +76,7 @@ class Field:
     advanced: bool = False          # w oknie schowane pod „Zaawansowane”
     secret: bool = False            # pole umie przyjąć hasło z klocka „Zapytaj” (ctx.reveal); inne dostają błąd
     blank: bool = False             # patch: w ramce może nic nie być, bo dopiero coś się w niej pojawi
+                                    # layouts: sama nazwa zestawu, bez panelu z przykładami
     graph_only: bool = False        # tylko w grafie i bez kropki
     takes: str = ""                 # typ kropki w grafie, gdy inny niż wynika z type (engine/ports.py)
 
@@ -133,8 +134,8 @@ def spot(label: str, optional: bool = False, when: dict[str, list[str]] | None =
     return Field(label, "spot", "" if optional else None, not optional, when=when)  # {"anchor", "dx", "dy"}, wskazywane na zrzucie
 
 
-def patch(label: str, blank: bool = False) -> Field:
-    return Field(label, "patch", blank=blank)                # ramka na zrzucie: {"anchor", "page", "box"}
+def patch(label: str, blank: bool = False, optional: bool = False) -> Field:
+    return Field(label, "patch", "" if optional else None, not optional, blank=blank)                # ramka na zrzucie: {"anchor", "page", "box"}
 
 
 def pattern(label: str) -> Field:

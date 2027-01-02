@@ -24,7 +24,7 @@ TYPES = ("text", "number", "yes_no", "file", "image", "element", "pattern", "rec
 FROM_KIND = {"files": "file[]", "list": "any[]", "rows": "record[]"}        # rodzaje z Gives
 FROM_FIELD = {"number": "number", "flag": "yes_no", "list": "any[]", "files": "file[]", "folder": "file", "file": "file", "new_file": "file",
               "database": "file", "spot": "element", "patch": "image", "pattern": "pattern", "filter": "any[]", "mapping": "any[]"}
-SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "python", "chapters", "macro", "values", "network")     # samo ustawienie, bez kropki
+SETTINGS = ("choice", "flag", "patch", "model", "filter", "mapping", "sql", "bash", "python", "chapters", "macro", "values", "network", "layouts")     # samo ustawienie, bez kropki
 LABELS = {"ok": "dalej", "error": "błąd", "enter": "wejście", "each": "obrót", "next": "następny", "break": "przerwij",
           "item": "element", "i": "numer", "other": "inne", "yes": "tak", "no": "nie"}
 FRAMES = ("repeat", "each")
