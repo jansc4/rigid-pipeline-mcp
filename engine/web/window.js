@@ -1399,6 +1399,8 @@ function createMacroWindow(React, api) {
     return h('div', { className: 'rpw-pane' },
       h('h2', null, 'Makra'), h('div', { className: 'rpw-row' }, h(Btn, { onClick: create }, 'Nowe makro'), h(Btn, { onClick: createGraph }, 'Nowy graf')),
       h(OnTheirOwn, { data, pick, send }),
+      h('div', null, h(Switch, { on: data.autostart, label: 'Włączaj silnik makr po zalogowaniu', onChange: (on) => send('autostart', { on }) }),
+        !data.autostart && h('span', { className: 'rpw-soft' }, 'Teraz po restarcie komputera skróty i foldery działają dopiero, gdy otworzysz to okno.')),
       data.macros.length === 0 && h('p', { className: 'rpw-soft' }, 'Nie ma jeszcze żadnego makra. Utwórz je tutaj albo poproś o to model.'),
       data.macros.map((m) => h('button', { key: m.id, type: 'button', className: 'rpw-item', 'aria-current': m.id === cur, onClick: () => pick(m.id) },
         h('strong', null, m.name), m.desc && h('span', { className: 'rpw-soft' }, m.desc),
