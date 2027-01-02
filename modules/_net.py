@@ -25,23 +25,30 @@ import numpy as np
 from engine.macros import write_json
 
 BOX = 300                   # tyle przykładów pamięta pudełko
+STEPS = 30_000              # tyle kroków nauki z pliku najwyżej, czyli kilka sekund
+BASE = 1000                 # tyle przykładów z pliku zostaje do powtarzania
 FEATURES = 3000             # tyle cech najwyżej; ponad to odpadają te z najmniejszymi wagami
 SCORES = 200                # tyle ostatnich sprawdzonych odpowiedzi liczy się do trafności
 DOUBT = 10                  # po tylu odpowiedziach sieć wierzy sobie w połowie; bez tego byłaby pewna po dwóch przykładach
 PACE = {"slow": 0.03, "normal": 0.1, "fast": 0.3}
 TRACES = {"3 s": 3, "40 s": 40, "10 min": 600, "dzień": 86400, "2 tygodnie": 14 * 86400}
 LAST = "ostatnia odpowiedź"
+MISSING, AGE = ": nie ma na dysku", ", wiek"
 COMMON = "najczęstsza odpowiedź"
 lock = threading.RLock()    # jeden proces silnika, ale kilka makr naraz
 
 
 # --- wejścia ----------------------------------------------------------------
 
-def see(rows: dict[str, Any], now: float, clock: bool = True, app: str = "") -> dict:
-    """{f: cechy, n: liczby do przeskalowania, k: wartość każdego wejścia dla prostej reguły}"""
+def see(rows: dict[str, Any], now: float, clock: bool = True, app: str = "", past: bool = False) -> dict:
+    """{f: cechy, n: liczby do przeskalowania, k: wartość każdego wejścia dla prostej reguły}
+    past: przykład z pliku treningowego, więc dzisiejszy wiek pliku ani jego brak na dysku nic nie znaczą."""
     f, n, k = {}, {}, {}
     for name, value in rows.items():
         _one(name, value, now, f, n, k)
+    if past:
+        f = {name: v for name, v in f.items() if not name.endswith(MISSING)}
+        n = {name: v for name, v in n.items() if not name.endswith(AGE)}
     if app:
         f[f"program: {app}"] = 1.0
         k["program"] = app
@@ -94,10 +101,10 @@ def _file(name: str, path: Path, now: float, f: dict, n: dict, k: dict) -> None:
     try:
         facts = path.stat()
     except OSError:
-        f[f"{name}: nie ma na dysku"] = 1.0
+        f[name + MISSING] = 1.0
         return
     n[f"{name}, wielkość"] = math.log10(1 + facts.st_size)
-    n[f"{name}, wiek"] = math.log10(1 + max(0.0, now - facts.st_mtime))
+    n[name + AGE] = math.log10(1 + max(0.0, now - facts.st_mtime))
 
 
 def _words(name: str, text: str, f: dict) -> None:
@@ -129,6 +136,8 @@ class Net:
         self.slopes = {k: np.zeros_like(v) for k, v in self.weights.items()}      # Adagrad: suma kwadratów poprawek
         self.stats: dict[str, list[float]] = {}         # liczba -> [ile, średnia, suma kwadratów odchyleń]
         self.box: list[dict] = []
+        self.base: list[dict] = []                      # przykłady z pliku treningowego
+        self.file: dict = {}                            # co to był za plik i jak na nim poszło
         self.rules: dict[str, dict[str, str]] = {}      # wejście -> {wartość: ostatnia odpowiedź}
         self.counts: dict[str, int] = {}                # odpowiedź -> ile razy
         self.scores: list[dict] = []                    # {net, sure, rules: {wejście: trafione}}
@@ -162,7 +171,8 @@ class Net:
         chosen = np.array([score[i] if i >= 0 else -3.0 for i in at])      # wyjście, którego sieć jeszcze nie widziała
         if not self.outputs:
             chosen[:] = 0
-        chances = (self.taught * _softmax(chosen) + DOUBT / len(options)) / (self.taught + DOUBT)
+        known = self.experience
+        chances = (known * _softmax(chosen) + DOUBT / len(options)) / (known + DOUBT)
         best = int(chances.argmax())
         why = []
         if at[best] >= 0:
@@ -172,6 +182,10 @@ class Net:
             gains = sorted(((whole - lead(self._forward(np.delete(rows, i), np.delete(x, i))[0]), names[i]) for i in range(len(names))), reverse=True)
             why = [name for gain, name in gains[:3] if gain > 0.1]
         return dict(zip(options, (float(c) for c in chances))), why
+
+    @property
+    def experience(self) -> int:
+        return self.taught + self.file.get("rows", 0)
 
     def _step(self, example: dict, pace: float) -> None:
         names, x = self._vector(example)
@@ -206,21 +220,19 @@ class Net:
         self.scores.append({"net": best == truth, "sure": sure, "rules": {name: s == truth for name, s in said.items()}})
         del self.scores[:-SCORES]
         self.counts[truth] = self.counts.get(truth, 0) + 1
+        self._remember(seen, truth)
+        self.taught += 1
+
+    def _remember(self, seen: dict, truth: str) -> None:
         for name, value in (*seen["k"].items(), (LAST, "")):
             table = self.rules.setdefault(name, {})
             table.pop(value, None)
             table[value] = truth
             if len(table) > 500:
                 table.pop(next(iter(table)))
-        self.taught += 1
 
     def learn(self, seen: dict, truth: str, pace: float, replays: int) -> None:
-        for name, value in seen["n"].items():
-            count, mean, spread = self.stats.get(name, (0, 0.0, 0.0))
-            count += 1
-            step = value - mean
-            mean += step / count
-            self.stats[name] = [count, mean, spread + step * (value - mean)]
+        self._measure(seen)
         example = {**{k: seen[k] for k in ("f", "n", "t")}, "y": truth}
         self._grow([example])
         self.box.append(example)
@@ -228,7 +240,29 @@ class Net:
         chance = np.random.default_rng(self.taught)
         self._step(example, pace)
         for back in chance.exponential(BOX / 4, max(0, int(replays))):
-            self._step(self.box[-1 - int(back) % len(self.box)], pace)
+            if self.base and chance.random() < 0.5:         # połowa powtórek pilnuje tego, co było w pliku
+                self._step(self.base[chance.integers(len(self.base))], pace)
+            else:
+                self._step(self.box[-1 - int(back) % len(self.box)], pace)
+
+    def _measure(self, seen: dict) -> None:
+        for name, value in seen["n"].items():
+            count, mean, spread = self.stats.get(name, (0, 0.0, 0.0))
+            count += 1
+            step = value - mean
+            mean += step / count
+            self.stats[name] = [count, mean, spread + step * (value - mean)]
+
+    def _practise(self, examples: list[dict], pause=lambda done: None) -> None:
+        """Wiele razy to samo, w losowej kolejności. pause: co kilkaset kroków, z postępem od 0 do 1."""
+        steps = min(len(examples) * 10, max(len(examples), STEPS))
+        chance, done = np.random.default_rng(0), 0
+        while done < steps:
+            for i in chance.permutation(len(examples))[:steps - done]:
+                if done % 500 == 0:
+                    pause(done / steps)
+                self._step(examples[i], PACE["normal"])
+                done += 1
 
     def _grow(self, examples: list[dict]) -> None:
         for e in examples:
@@ -251,27 +285,77 @@ class Net:
             rows = [self.features[n] for n in order]
             self.weights["in"], self.slopes["in"] = self.weights["in"][rows], self.slopes["in"][rows]
             self.features = {n: i for i, n in enumerate(order)}
-            self.box = [{**e, "f": {k: v for k, v in e["f"].items() if k in self.features}, "n": {k: v for k, v in e["n"].items() if k in self.features}}
-                        for e in self.box]
+            self.box, self.base = ([self._trimmed(e) for e in part] for part in (self.box, self.base))
+
+    def _trimmed(self, e: dict) -> dict:
+        return {**e, **{part: {k: v for k, v in e[part].items() if k in self.features} for part in ("f", "n")}}
 
     def rebuilt(self, hidden: int) -> "Net":
-        """Ta sama wiedza w innej budowie: nowa sieć uczy się od zera na pudełku."""
+        """Ta sama wiedza w innej budowie: nowa sieć uczy się od zera na pudełku i przykładach z pliku."""
         new = Net(hidden)
-        for name in ("stats", "box", "rules", "counts", "scores", "taught", "unchecked"):
+        for name in ("stats", "box", "base", "file", "rules", "counts", "scores", "taught", "unchecked"):
             setattr(new, name, getattr(self, name))
-        new._grow(new.box)
-        chance = np.random.default_rng(0)
-        for _ in range(10):
-            for i in chance.permutation(len(new.box)):
-                new._step(new.box[i], PACE["normal"])
+        examples = [*new.base, *new.box]
+        new._grow(examples)
+        if examples:
+            new._practise([new._trimmed(e) for e in examples])
         return new
+
+    @classmethod
+    def schooled(cls, hidden: int, lessons: list[tuple[dict, str]], pause=lambda done: None) -> "Net":
+        """Nowa sieć nauczona na gotowych przykładach."""
+        new = cls(hidden)
+        new.file = {"rows": len(lessons)}
+        often: dict[str, int] = {}
+        for seen, truth in lessons:
+            new._measure(seen)
+            new._remember(seen, truth)
+            new.counts[truth] = new.counts.get(truth, 0) + 1
+            for name in (*seen["f"], *seen["n"]):
+                often[name] = often.get(name, 0) + 1
+        keep = set(sorted(often, key=often.get, reverse=True)[:FEATURES * 4 // 5])       # słowa z jednej nazwy niczego nie uczą
+        examples = [{"t": s["t"], "y": y, **{part: {k: v for k, v in s[part].items() if k in keep} for part in ("f", "n")}} for s, y in lessons]
+        new._grow(examples)
+        new._practise(examples, pause)
+        new.base = [examples[i] for i in np.random.default_rng(1).permutation(len(examples))[:BASE]]
+        return new
+
+    def sat_exam(self, lessons: list[tuple[dict, str]], options: list[str], sure_from: float) -> dict:
+        """Trafność na przykładach, których sieć nie widziała. Niczego nie zmienia, najlepsza reguła też jej nie poznaje."""
+        common, hits, right, sure = max(self.counts, key=self.counts.get), {}, 0, []
+        for seen, truth in lessons:
+            chances, _ = self.guess(seen, options)
+            best = max(chances, key=chances.get)
+            right += best == truth
+            if 100 * chances[best] >= sure_from:
+                sure.append(best == truth)
+            for name, said in (*((k, self.rules.get(k, {}).get(v, common)) for k, v in seen["k"].items()), (COMMON, common)):
+                hits[name] = hits.get(name, 0) + (said == truth)
+        rule = max(sorted(hits), key=hits.get)
+        return {"tested": len(lessons), "net": _share(right, len(lessons)), "rule": _share(hits[rule], len(lessons)), "rule_name": rule,
+                "sure": len(sure), "sure_right": _share(sum(sure), len(sure)) if sure else None}
+
+    def carry_on(self, old: "Net") -> None:
+        """Dokłada to, czego nauczył człowiek: jego odpowiedzi są świeższe niż plik."""
+        self.scores, self.taught, self.unchecked = old.scores, old.taught, old.unchecked
+        self.box = [dict(e) for e in old.box]
+        for name, table in old.rules.items():
+            self.rules[name] = {**self.rules.get(name, {}), **table}
+        for e in self.box:
+            self._measure(e)
+            self.counts[e["y"]] = self.counts.get(e["y"], 0) + 1
+        if self.box:
+            self._grow(self.box)
+            self.box = [self._trimmed(e) for e in self.box]
+            self._practise([*self.base, *self.box])
 
     # --- trafność
 
     def report(self) -> dict:
         """Trafność na sprawdzonych odpowiedziach, obok najlepszej prostej reguły."""
         s = self.scores
-        out = {"taught": self.taught, "checked": len(s), "hidden": self.hidden, "outputs": dict(sorted(self.counts.items(), key=lambda c: -c[1]))}
+        out = {"taught": self.taught, "checked": len(s), "hidden": self.hidden, "outputs": dict(sorted(self.counts.items(), key=lambda c: -c[1])),
+               "file": self.file or None}
         if s:
             rules = {name for one in s for name in one["rules"]}
             hits = {name: sum(bool(one["rules"].get(name)) for one in s) for name in sorted(rules)}
@@ -285,7 +369,7 @@ class Net:
 
     def dump(self) -> dict:
         numbers = lambda part: {k: [list(v.shape), [float(f"{x:.5g}") for x in v.ravel()]] for k, v in part.items()}  # noqa: E731
-        return {**{k: getattr(self, k) for k in ("hidden", "outputs", "features", "stats", "box", "rules", "counts", "scores", "taught", "unchecked")},
+        return {**{k: getattr(self, k) for k in ("hidden", "outputs", "features", "stats", "box", "base", "file", "rules", "counts", "scores", "taught", "unchecked")},
                 "weights": numbers(self.weights), "slopes": numbers(self.slopes)}
 
     @classmethod
@@ -336,6 +420,11 @@ def read(home: str, name: str) -> Net | None:
 
 def write(home: str, name: str, net: Net) -> None:
     write_json(file_of(home, name), {"name": str(name).strip(), "net": net.dump()})
+
+
+def keep_undo(home: str, name: str) -> None:
+    """Obecny stan będzie można cofnąć w oknie."""
+    _copy(file_of(home, name), file_of(home, name, "undo"))
 
 
 def names(home: str) -> list[str]:
