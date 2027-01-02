@@ -45,7 +45,7 @@ def _frame(ctx, at: dict, image) -> list[int]:
                    "Użyj go, gdy nie wiesz, jak będzie wyglądać to, na co czekasz. Jeśli wiesz, lepszy jest „Czekaj na element”, a gdy liczy się treść napisu, "
                    "„Odczytaj tekst”. Okno musi być widoczne, bo zasłonięcie ramki to też zmiana. Gdy klocek reaguje na drobiazgi, na przykład migający kursor, "
                    "podnieś procent.\n\n"
-                   "Przykład: zaznacz pole ze stanem w Kokoro, naciśnij Generate i czekaj, aż napis się zmieni.")
+                   "Przykład: zaznacz miejsce, w którym program pisze „Trwa eksport”, a makro pójdzie dalej, gdy napis się zmieni.")
 def watch(ctx, at, since, timeout, change):
     if not 0 < change <= 100:
         raise ValueError("change must be more than 0 and at most 100 percent")

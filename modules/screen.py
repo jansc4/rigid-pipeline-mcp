@@ -95,7 +95,7 @@ def click(ctx, at, button, timeout):
               "click first; without it, pastes where the cursor is. what=image: content is the path of a picture.",
               help="Wkleja cały tekst albo obraz naraz i sprawdza, czy wszystko dotarło.\n\n"
                    "Wskaż pole, w które ma najpierw kliknąć. Bez wskazania wkleja tam, gdzie jest kursor.\n\n"
-                   "Przykład: treść {rozdzial} do pola programu, który czyta na głos.",
+                   "Przykład: treść {odpowiedz} do pola wiadomości w otwartym oknie.",
               kind="screen",
               content=dataclasses.replace(long_text("Treść"), secret=True), at=spot("Pole, w które wkleić", optional=True),
               what=choice("Co to jest", {"text": "tekst", "image": "obraz z pliku"}, "text"),
@@ -330,7 +330,7 @@ def wait_for(ctx, until, at, timeout):
               help="Zapamiętuje, jak wygląda miejsce w oknie, żeby „Rozpoznaj” mogło je potem porównać.\n\n"
                    "Zaznacz ramką ciasno sam napis. Jeśli po przewinięciu lub zmianie strony napis się przesuwa, wskaż też "
                    "„Stały element obok”.\n\n"
-                   "Przykład: nazwisko autora pierwszego zdjęcia, z ikoną profilu jako stałym elementem.",
+                   "Przykład: zaznacz nazwisko na pierwszej karcie, a potem klocek „Rozpoznaj” sprawdzi, czy na następnych jest takie samo.",
               gives=Gives("wzorzec", "pattern", "wygląd nazwy autora"), kind="screen",
               at=patch("Co zapamiętać"),
               source=choice("Skąd", {"now": "z ekranu, w trakcie makra", "marked": "z ramki, zawsze to samo"}, "now"),
@@ -387,7 +387,7 @@ def make_pattern(ctx, at, source, beside, timeout):
               help="Porównuje okno z wzorcem i wychodzi przez „to samo”, „inne” albo „nie widać”.\n\n"
                    "Zgodność mówi, jak bardzo musi pasować: gdy łapie za dużo, podnieś ją. Bez stałego elementu przy wzorcu "
                    "szuka w całym oknie, więc podobny napis gdzie indziej może go zmylić. „Wypróbuj na oknie” pokaże procent.\n\n"
-                   "Przykład: wyjście „inne” poprowadź do „przerwij”, a pętla skończy się na innym autorze.",
+                   "Przykład: na każdej karcie sprawdzasz, czy widać ten sam znaczek. Gdy go nie ma, droga „inne” prowadzi do kropki „przerwij” i pętla się kończy.",
               exits={"yes": "to samo", "no": "inne", "not_visible": "nie widać"}, gives=Gives("rozpoznane", "text", "yes"), kind="screen",
               pattern=pattern("Wzorzec, np. {wzorzec}"),
               scroll=number("Ile razy najwyżej przewinąć w dół, gdy nie widać (potem wraca)", 0),

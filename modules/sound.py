@@ -42,7 +42,7 @@ def ding(ctx, which, volume):
               help="Odtwarza wskazany plik z dźwiękiem: mp3, wav, ogg albo flac.\n\n"
                    "Zwykle makro czeka, aż nagranie się skończy, i wtedy zatrzymanie makra przerywa też dźwięk. Po wyłączeniu „Poczekaj” "
                    "idzie dalej od razu, a nagranie gra do końca w tle.\n\n"
-                   "Przykład: głosowe „książka gotowa”, zapisane wcześniej do mp3 makrem KokoroTTS.",
+                   "Przykład: własne nagranie „gotowe” w pliku mp3, odtwarzane na końcu długiego makra.",
               kind="sound", path=file("Plik"), wait=flag("Poczekaj, aż się skończy", True), volume=number(VOLUME, 100))
 def play_file(ctx, path, wait, volume):
     source = Path(path).expanduser()
