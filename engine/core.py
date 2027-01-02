@@ -24,6 +24,7 @@ from engine import flow, graph, macros as m
 from engine.graph_edit import GraphEdit, grow
 from engine.graph_run import GraphRun
 from engine.inner import InnerRuns
+from engine.ahead import Ahead
 from engine.blocks import Failed, Block, Context, NeedsConsent, NeedsSpot, NeedsWindow, Stopped, load_modules
 from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
@@ -72,6 +73,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
         self.granted: dict[tuple[str, str], float] = {}     # (makro, klucz) -> do kiedy ważna zgoda dla macro_do
         self.last_shot: str | None = None           # obraz, który ostatnio dostał model: jego numery elementów
         self._load()
+        self.ahead = Ahead(self)        # zgody z góry
         self.starts = Starts(self)      # co uruchamia makra spoza okna; pracuje dopiero po starts.begin()
 
     # --- dysk -------------------------------------------------------------
@@ -115,6 +117,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
         macro["updated"] = time.time()
         m.write_json(self.folder / "macros" / f"{macro['id']}.json", macro)
         self._faces_of_others(macro)
+        self.ahead.after()
         self._touch()
 
     def _save_run(self, run: dict) -> None:
@@ -206,6 +209,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
     def _change(self, macro: dict, by: str, text: str) -> None:
         """Wołane PRZED zmianą: zapamiętuje stan do cofnięcia i wpis do historii zmian."""
         self.answered.pop(macro["id"], None)
+        self.ahead.before(by)
         if by == "user":
             macro["touched"] = True     # od teraz zmiany modelu są oznaczane do przejrzenia
             self.user_edits[macro["id"]] = self.user_edits.get(macro["id"], 0) + 1
@@ -298,7 +302,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
     def view(self, macro: dict) -> dict:
         return {**{k: macro.get(k) for k in ("id", "name", "desc", "params", "steps", "changes", "updated")},
                 "can_undo": bool(self.undo.get(macro["id"])) and not self._running(macro),
-                **self._graph_view(macro), "run": self._run_view(macro), "live": self.live.view() if self.live and self.live.macro == macro["id"] else None, "request": self.requests.get(macro["id"]), "start": self._start_view(macro),
+                **self._graph_view(macro), "run": self._run_view(macro), "live": self.live.view() if self.live and self.live.macro == macro["id"] else None, "request": self.requests.get(macro["id"]), "start": self._start_view(macro), "ahead": self.ahead.view(macro),
                 **self._flow_view(macro)}
 
     def _start_view(self, macro: dict) -> dict | None:
@@ -321,6 +325,10 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
             out["problems"] = [f"step {m.number_of(macro, p['step'])}, {p['field']}: {p['text']}" for p in problems[:10]]
         if self.starts.step(macro) and not self.starts.is_on(macro):
             out["start"] = "the start block is off until the user turns it on in the macro window"
+        if self.ahead.step(macro):
+            allowed = self.ahead.allowed(macro["id"])
+            out["permissions"] = f"allowed in advance: {', '.join(allowed) or 'nothing'}; a change by you turns this off" if self.ahead.is_on(macro) else \
+                "nothing is allowed in advance until the user turns the block with permissions on in the macro window"
         if macro["id"] in self.requests:
             out["next"] = ("The user has not answered yet in the macro window. Check again with macro_show and wait_seconds=60, "
                            "then repeat your last macro_do.")
@@ -472,6 +480,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
         self.session.pop(x["id"], None)
         self._forget_passwords(x["id"])
         self.starts.forget(x["id"])
+        self.ahead.forget(x["id"])
         if self.approved.pop(x["id"], None):
             m.write_json(self.folder / "approved.json", self.approved)
         self._touch()
@@ -489,6 +498,12 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
             if inside not in (None, "") or parent:
                 raise MacroError("the start block stays outside of loops")
             i = i if is_graph(x) else 0
+        if new["block"] == "allow_ahead":
+            if self.ahead.step(x):
+                raise MacroError("this macro already has a block with permissions; change that one")
+            if inside not in (None, "") or parent:
+                raise MacroError("the block with permissions stays outside of loops")
+            i = i if is_graph(x) else int(self.starts.step(x) is not None)
         self._name(x, new, step)
         if by == "model" and x.get("touched"):
             new["mark"] = {"kind": "added"}
@@ -705,12 +720,22 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
         self.starts.switch(x, on)
         return x
 
+    def op_ahead(self, by: str, macro: str, on: bool = True) -> dict:
+        """Włącza i wyłącza zgody z góry. Tylko człowiek, i to w oknie."""
+        x = self._macro(macro)
+        if by != "user":
+            raise MacroError("only the user can allow things in advance, in the macro window")
+        self.ahead.switch(x, on)
+        return x
+
     def op_run(self, by: str, macro: str, params: dict | None = None, event: dict | None = None) -> dict:
         """event: co uruchomiło makro spoza okna, {how: key | terminal | file, paths}."""
         x = self._macro(macro)
         if self._running(x):
             raise MacroError("this macro is already working")
         run = self._new_run(x, params, event)
+        if by == "model" and params:
+            run["model_values"] = True
         self._forget_passwords(x["id"])
         self.runs[x["id"]] = run
         self._launch(x, run)
@@ -1444,7 +1469,7 @@ class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
             state["progress"] = self.secrets.hide(str(text))[:200]
             self._touch()
 
-        ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(x["id"])),
+        ctx = Context(lambda: mid in self.stopping, progress, (*run.get("consents", ()), *self._approved(x["id"]), *self.ahead.allowed(mid, self.runs.get(mid))),
                       run.setdefault("memory", {}).setdefault(sid, {}), self._journal(x["name"]), self.settings(),
                   copy.deepcopy(run.get("shared", {})), mid, stop=lambda: self.stopping.add(mid), reveal=self.secrets.reveal, within=x["id"], steps=lambda: self._steps_of(x["id"]))
         started = time.monotonic()
