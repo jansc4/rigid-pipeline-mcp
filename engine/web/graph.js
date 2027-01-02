@@ -251,21 +251,67 @@ function createGraphEditor(React, api, kit) {
       h('div', { className: 'rpg-body' }, [(p) => p.id === 'enter', (p) => p.side === 'out', (p) => p.side === 'in' && p.id !== 'enter'].map((which) => dots.filter((d) => which(d.port)).map(row)), word && h('p', { className: 'rpg-note', style: { color: (STATES[state] || [])[1] } }, word)));
   }
 
+  // --- półka z kodem ------------------------------------------------------------
+
+  const codeField = (block) => block && block.fields.find((f) => ['python', 'bash', 'sql'].includes(f.type));
+  /** Kopia klocka z półki, gotowa do wstawienia. */
+  const shelfStep = (x) => ({ block: x.block, args: x.args, title: x.name });
+
+  /* Zapisanie klocka na półkę. Ta sama nazwa zastępuje to, co już tam leży. */
+  function ShelfSave({ macro, step, block, shelf }) {
+    const first = step.title || '';
+    const [open, setOpen] = useState(false);
+    const [name, setName] = useState(first);
+    const known = shelf.find((x) => !x.ready && x.name.toLowerCase() === name.trim().replace(/\s+/g, ' ').toLowerCase());
+    const [desc, setDesc] = useState(null);
+    const [said, setSaid] = useState(null);
+    const text = desc === null ? (known ? known.desc : '') : desc;
+    const save = (e) => { e.preventDefault(); api.call('shelf', { do: 'save', macro: macro.id, step: step.id, name, desc: text, replace: !!known }).then(() => { setOpen(false); setDesc(null); setSaid([`Na półce leży teraz „${name.trim()}”. Znajdziesz go na górze listy klocków, w każdym grafie.`]); }, (p) => setSaid([polish(p.message), true])); };
+    return h('div', { className: 'rpg-sep' }, !open && h('div', { className: 'rpw-row' }, h(Btn, { disabled: empty(step.args[codeField(block).name]), onClick: () => { setName(first); setSaid(null); setOpen(true); } }, 'Zapisz na półkę')),
+      open && h('form', { className: 'rpw-box', onSubmit: save }, h('strong', null, 'Zapisz na półkę'),
+        h('label', null, 'Nazwa', h('input', { value: name, maxLength: 80, autoFocus: true, onChange: (e) => setName(e.target.value) })),
+        h('label', null, 'Do czego służy', h('textarea', { rows: 2, value: text, onChange: (e) => setDesc(e.target.value) })),
+        h('p', { className: 'rpw-soft' }, known ? 'Klocek o tej nazwie już tam leży i zostanie zastąpiony. Makra, w których jest wstawiony, się nie zmienią.' : 'Zapisze się kopia tego klocka z kodem i ustawieniami, bez linii.'),
+        h('div', { className: 'rpw-row' }, h(Btn, { main: true, type: 'submit', disabled: !name.trim() }, known ? 'Zastąp zapisany' : 'Zapisz'), h(Btn, { onClick: () => { setOpen(false); setSaid(null); } }, 'Anuluj'))),
+      said && h('p', { role: 'status', className: said[1] ? 'rpw-alert' : 'rpw-soft' }, said[0]));
+  }
+
+  /* Klocek z półki: opis, kod, a przy własnym także zmiana nazwy i usunięcie. */
+  function ShelfCard({ item, block, onPick, onClose }) {
+    const [sure, setSure] = useState(false);
+    const [error, setError] = useState('');
+    const act = (args) => api.call('shelf', { id: item.id, ...args }).then(() => { setError(''); return true; }, (p) => { setError(polish(p.message)); return false; });
+    return h(React.Fragment, null,
+      h('div', { className: 'rpw-row' }, h(BlockIcon, { block }), h('h2', { className: 'rpw-grow' }, item.name), h(Btn, { onClick: onClose }, 'Zamknij')),
+      item.ready ? h('p', null, item.desc) : h(React.Fragment, null,
+        h('label', null, 'Nazwa', h(Draft, { value: item.name, onSave: (v) => act({ do: 'change', name: v }) })),
+        h('label', null, 'Do czego służy', h(Draft, { value: item.desc, multiline: true, onSave: (v) => act({ do: 'change', desc: v }) }))),
+      h('pre', { className: 'rpw-out', style: { whiteSpace: 'pre', overflowX: 'auto' } }, show(item.args[codeField(block).name])),
+      h('p', { className: 'rpw-soft' }, 'Wstawisz kopię: możesz ją dowolnie zmieniać, a półka zostanie bez zmian. O zgodę na uruchomienie kodu zapyta każde makro osobno.'),
+      error && h('p', { className: 'rpw-alert' }, error),
+      h('div', { className: 'rpw-row' }, h(Btn, { main: true, onClick: onPick }, 'Wstaw do makra'),
+        !item.ready && (sure ? h(React.Fragment, null, h('span', null, 'Usunąć z półki?'), h(Btn, { danger: true, onClick: () => act({ do: 'remove' }).then((ok) => ok && onClose()) }, 'Usuń'), h(Btn, { onClick: () => setSure(false) }, 'Zostaw')) : h(Btn, { danger: true, onClick: () => setSure(true) }, 'Usuń z półki'))));
+  }
+
   // --- lista klocków ----------------------------------------------------------
 
-  function Palette({ blocks, only, macros, onPick, onHelp, autoFocus }) {
+  function Palette({ blocks, only, macros, shelf, onPick, onHelp, autoFocus }) {
     const [find, setFind] = useState('');
     const match = (t) => t.toLowerCase().includes(find.trim().toLowerCase());
     const list = blocks.filter((b) => !['input', 'break', 'macro'].includes(b.name) && (!only || only.includes(b.name)) && match(b.title + ' ' + b.group));
     const own = !only || only.includes('macro') ? macros.filter((x) => match(x.name + ' makro')) : [];
-    const item = (id, block, name, hint, given) => h('div', { key: id, className: 'rpg-pick' },
+    const saved = shelf.filter((x) => (!only || only.includes(x.block)) && match(`${x.name} ${x.desc} kod półka`));
+    const item = (id, block, name, hint, given, about = block.name) => h('div', { key: id, className: 'rpg-pick' },
       h('button', { type: 'button', title: hint, draggable: !only, onDragStart: (e) => { e.dataTransfer.setData('text/rpg', JSON.stringify(given)); e.dataTransfer.effectAllowed = 'copy'; }, onClick: () => onPick(given) }, h(BlockIcon, { block }), h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } }, name)),
-      onHelp && h('button', { type: 'button', className: 'rpg-q', 'aria-label': `Pomoc: ${name}`, onClick: () => onHelp(block.name) }, '?'));
+      onHelp && h('button', { type: 'button', className: 'rpg-q', 'aria-label': `Pomoc: ${name}`, onClick: () => onHelp(about) }, '?'));
+    const shelved = (title, ready) => { const some = saved.filter((x) => !!x.ready === ready); return some.length > 0 && h(React.Fragment, { key: title }, h('p', { className: 'rpg-group' }, title), some.map((x) => item('k' + x.id, blocks.find((b) => b.name === x.block), x.name, x.desc, shelfStep(x), 'shelf:' + x.id))); };
     const macroBlock = blocks.find((b) => b.name === 'macro');
     return h(React.Fragment, null, h('input', { type: 'search', placeholder: 'Szukaj klocka', 'aria-label': 'Szukaj klocka', value: find, autoFocus, onChange: (e) => setFind(e.target.value) }),
+      shelved('Twoja półka z kodem', false),
       [...new Set(list.map((b) => b.group))].sort((a, b) => (b === 'Dane i drogi' || b === 'Logika') - (a === 'Dane i drogi' || a === 'Logika')).map((g) => h(React.Fragment, { key: g }, h('p', { className: 'rpg-group' }, g), list.filter((b) => b.group === g).map((b) => item(b.name, b, b.title, (b.help || '').split('\n')[0], { block: b.name, args: {} })))),
       macroBlock && own.length > 0 && h(React.Fragment, null, h('p', { className: 'rpg-group' }, 'Twoje makra jako klocki'), own.map((x) => item('m' + x.id, macroBlock, x.name, x.desc, { block: 'macro', args: { macro: x.id } }))),
-      !list.length && !own.length && h('p', { className: 'rpw-soft' }, only ? 'Żaden klocek nie pasuje do tej linii.' : 'Nie ma takiego klocka.'));
+      shelved('Gotowe przykłady kodu', true),
+      !list.length && !own.length && !saved.length && h('p', { className: 'rpw-soft' }, only ? 'Żaden klocek nie pasuje do tej linii.' : 'Nie ma takiego klocka.'));
   }
 
   // --- panel po prawej ----------------------------------------------------------
@@ -469,6 +515,7 @@ function createGraphEditor(React, api, kit) {
         !own && block.fields.length > 0 && h(Hints, { hints: ctx.hints(step.id), field: last, fields: block.fields, best: ctx.best }),
         exits.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Co potem'), exits.map((p) => h('label', { key: p.id }, p.id === 'each' ? 'początek obrotu' : p.label, link('out', p.id, p.label) || h('span', null, 'nie ma jeszcze dokąd')))),
         h('div', { className: 'rpg-sep' }, h('label', null, 'Własna nazwa', h(Draft, { value: step.title || '', placeholder: block.title, onSave: (v) => edit('change', { step: step.id, title: v }) }))),
+        codeField(block) && h(ShelfSave, { macro, step, block, shelf: ctx.shelf }),
         block.name !== 'input' && h('div', { className: 'rpw-row' }, block.name !== 'start' && h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result', 'start', 'on_error'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zrób z niego makro'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
       !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
       block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
@@ -792,7 +839,9 @@ function createGraphEditor(React, api, kit) {
     };
     const macros = data.macros.filter((x) => x.id !== macro.id);
     const palettable = macro.start ? data.blocks.filter((b) => b.name !== 'start') : data.blocks;
-    const ctx = { macro, wires, edit, send, autostart: data.autostart, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true), pack: alone && packOf[alone], pickGroup,
+    const shelf = data.shelf || [];
+    const onShelf = help && shelf.find((x) => 'shelf:' + x.id === help);
+    const ctx = { macro, wires, edit, send, autostart: data.autostart, shelf, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true), pack: alone && packOf[alone], pickGroup,
       catches: (id) => { const homes = [null]; for (let p = parents[id]; p; p = parents[p]) homes.push(p); return Object.values(steps).some((s) => s.block === 'on_error' && (s.args.which || 'all') === 'all' && homes.includes(parents[s.id] || null)); } };
     const group = grp && groups.find((g) => g.id === grp);
     const chosenLine = line && wires.find((w) => w.id === line);
@@ -804,7 +853,8 @@ function createGraphEditor(React, api, kit) {
     const recordAt = () => { const id = alone && !['memory', 'result', 'start'].includes(steps[alone].block) ? alone : tail(); return id ? { after: id } : {}; };
     const goLive = (p) => edit('live', { on: true, back: document.title, ...p });
     const whereIs = (p) => (p.after ? `Nowe klocki trafią za ${numbers[p.after] || '…'}. ${steps[p.after] ? nameAt(p.after) : ''}.` : p.inside ? `Nowe klocki trafią do ramki ${numbers[p.inside] || ''}.` : '');
-    const panel = help && byName[help] ? h(React.Fragment, null, h('div', { className: 'rpw-row' }, h(BlockIcon, { block: byName[help] }), h('h2', { className: 'rpw-grow' }, byName[help].title), h(Btn, { onClick: () => setHelp(null) }, 'Zamknij')), h(Help, { block: byName[help], open: true }))
+    const panel = onShelf ? h(ShelfCard, { key: onShelf.id, item: onShelf, block: byName[onShelf.block], onPick: () => pickBlock(shelfStep(onShelf)), onClose: () => setHelp(null) })
+      : help && byName[help] ? h(React.Fragment, null, h('div', { className: 'rpw-row' }, h(BlockIcon, { block: byName[help] }), h('h2', { className: 'rpw-grow' }, byName[help].title), h(Btn, { onClick: () => setHelp(null) }, 'Zamknij')), h(Help, { block: byName[help], open: true }))
       : folding && sel.length ? h(Fold, { count: sel.length, onFold: fold, onClose: () => setFolding(false) })
         : chosenLine ? h(React.Fragment, null, h('h2', null, chosenLine.type ? 'Linia danych' : 'Linia kolejności'), h('p', null, `Z: ${numbers[chosenLine.from[0]]}. ${nameAt(chosenLine.from[0])}`), h('p', null, `Do: ${numbers[chosenLine.to[0]]}. ${nameAt(chosenLine.to[0])}`), chosenLine.type && h('p', { className: 'rpw-soft' }, `Rodzaj: ${typeName(chosenLine.type)}`), h(Btn, { danger: true, onClick: removeNow }, 'Usuń linię'))
           : group && isPicked(group) && sel.length === group.steps.length ? h(GroupPanel, { group, macro, numbers, nameAt, edit, act, pickGroup, fold: () => setFolding(true), duplicate, remove: removeNow })
@@ -824,7 +874,7 @@ function createGraphEditor(React, api, kit) {
     const box = drag && drag.kind === 'box' && { left: Math.min(drag.from[0], drag.to[0]) * v.z + v.x, top: Math.min(drag.from[1], drag.to[1]) * v.z + v.y, width: Math.abs(drag.from[0] - drag.to[0]) * v.z, height: Math.abs(drag.from[1] - drag.to[1]) * v.z };
     const center = () => { const r = stage.current.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
     return h('div', { className: ['rpg', palette && 'has-palette', wide && recording && 'is-looking', !wide && 'is-narrow'].filter(Boolean).join(' ') }, h('style', null, CSS),
-      palette && h('div', { className: 'rpg-side is-left', role: 'region', 'aria-label': 'Klocki' }, h(Palette, { blocks: palettable, macros, onPick: (g) => { pickBlock(g); if (!wide) setPalette(false); }, onHelp: setHelp })),
+      palette && h('div', { className: 'rpg-side is-left', role: 'region', 'aria-label': 'Klocki' }, h(Palette, { blocks: palettable, macros, shelf, onPick: (g) => { pickBlock(g); if (!wide) setPalette(false); }, onHelp: setHelp })),
       h('div', { ref: stage, className: ['rpg-stage', drag && drag.kind === 'pan' && 'is-pan', drag && drag.kind === 'wire' && 'is-wiring'].filter(Boolean).join(' '), tabIndex: 0, role: 'application', 'aria-label': 'Graf makra', onPointerDown: down, onMouseDown: (e) => { if (!e.target.closest('button, input, select, textarea, .rpg-pop')) e.preventDefault(); }, onPointerMove: move, onPointerUp: up, onPointerCancel: () => setDrag(null), onKeyDown: keys, onDragOver: (e) => { if (e.dataTransfer.types.includes('text/rpg')) e.preventDefault(); }, onDrop: drop,
         style: { backgroundPosition: `${v.x}px ${v.y}px` } },
       h('div', { ref: world, className: 'rpg-world', style: { transform: `translate(${v.x}px, ${v.y}px) scale(${v.z})` } }, spread.filter((g) => !parents[g.steps[0]]).map(ring), frames.map(node), spread.filter((g) => parents[g.steps[0]]).map(ring),
@@ -836,7 +886,7 @@ function createGraphEditor(React, api, kit) {
         h(Btn, { disabled: !macro.can_undo, onClick: () => edit('undo', {}) }, 'Cofnij'),
         canRecord && h(Btn, { onClick: () => setRecording(recordAt()) }, 'Nagrywaj')),
       h('div', { className: 'rpg-zoom' }, h(Btn, { onClick: () => setQuiet(!quiet) }, quiet ? 'Linie danych: przy zaznaczonym' : 'Linie danych: wszystkie'), h(Btn, { square: true, 'aria-label': 'Pomniejsz', onClick: () => zoom(0.8, ...center()) }, '−'), h(Btn, { square: true, 'aria-label': 'Powiększ', onClick: () => zoom(1.25, ...center()) }, '+'), h(Btn, { onClick: () => fit() }, 'Całość')),
-      pop && h('div', { className: 'rpg-pop', style: { left: pop.left, top: pop.top }, role: 'dialog', 'aria-label': 'Dodaj klocek do linii' }, h(Palette, { blocks: data.blocks, only: pop.only, macros, onPick: fromPop, autoFocus: true }))),
+      pop && h('div', { className: 'rpg-pop', style: { left: pop.left, top: pop.top }, role: 'dialog', 'aria-label': 'Dodaj klocek do linii' }, h(Palette, { blocks: data.blocks, only: pop.only, macros, shelf, onPick: fromPop, autoFocus: true }))),
       h('div', { className: 'rpg-side is-right', role: 'region', 'aria-label': 'Ustawienia i przebieg' },
         h(RunBar, { macro, edit, blocks: data.blocks, numbers, onStep: (id) => { act.current.select(id); reveal(id); } }),
         macro.live ? h(LiveRecorder, { live: macro.live, extension: data.extension, where: whereIs(macro.live.place || {}), onStop: () => { setRecording(null); edit('live', { on: false }); } })

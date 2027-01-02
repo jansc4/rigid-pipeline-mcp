@@ -29,6 +29,7 @@ from engine.macros import MacroError
 from engine.ports import FRAMES, is_graph
 from engine.secret import GONE, LOST, Vault, has_mark, marks, plain
 from engine.session import Session
+from engine.shelf import Shelf
 from engine.starts import Starts
 
 LOG_LINES = 200
@@ -45,7 +46,7 @@ def home() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "rigid-pipeline-mcp"
 
 
-class Engine(GraphRun, GraphEdit, InnerRuns, Session):
+class Engine(GraphRun, GraphEdit, InnerRuns, Session, Shelf):
     def __init__(self, folder: Path | None = None, blocks: dict[str, Block] | None = None):
         self.folder = folder or home()
         self.blocks = blocks or load_modules()

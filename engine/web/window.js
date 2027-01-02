@@ -148,6 +148,11 @@ function createMacroWindow(React, api) {
     .replace(/^TypeError: the result is nested too deep.*/s, 'wynik jest zbyt głęboko zagnieżdżony albo zawiera sam siebie.');
   const ERRORS = [
     [/^another on_error block already catches.*/, () => 'Drugi klocek „Gdy błąd” w tym samym miejscu nic nie złapie. Zostaw jeden albo ustaw „tylko z podłączonych linii”.'],
+    [/^only a block with code can be saved.*/, () => 'Na półkę trafiają tylko klocki z kodem.'],
+    [/^there is no code to save yet/, () => 'Najpierw wpisz kod.'],
+    [/^the shelf already has a block named '(.*)'/, (a) => `Na półce jest już klocek „${a}”. Wybierz inną nazwę.`],
+    [/^a block on the shelf needs a name.*/, () => 'Klocek na półce potrzebuje nazwy, najwyżej 80 znaków.'],
+    [/^this block is no longer on the shelf/, () => 'Tego klocka nie ma już na półce.'],
     [/^a group needs a name/, () => 'Grupa potrzebuje nazwy.'],
     [/^the perceptron needs at least 2 outputs/, () => 'Perceptron potrzebuje co najmniej dwóch wyjść.'],
     [/^the perceptron has no inputs/, () => 'Perceptron nie ma na co patrzeć. Dodaj mu wejście.'],
