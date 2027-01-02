@@ -525,7 +525,10 @@ def _autostart_file() -> Path:
 
 
 def autostart() -> bool:
-    return _autostart_file().is_file()
+    try:            # Hidden=true: wyłączone w ustawieniach systemu
+        return "Hidden=true" not in _autostart_file().read_text("utf-8").splitlines()
+    except OSError:
+        return False
 
 
 def set_autostart(on: bool) -> None:

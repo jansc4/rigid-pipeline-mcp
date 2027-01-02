@@ -270,6 +270,11 @@ def test_autostart_file(monkeypatch, tmp_path):
     assert not starts.autostart()
     starts.set_autostart(True)
     assert starts.autostart() and f'Exec="{client.ROOT}/makro" silnik' in (tmp_path / "autostart/rigid-macros.desktop").read_text()
+    with open(tmp_path / "autostart/rigid-macros.desktop", "a") as f:
+        f.write("Hidden=true\n")            # tak wyłącza je system
+    assert not starts.autostart()
+    starts.set_autostart(True)
+    assert starts.autostart()
     starts.set_autostart(False)
     assert not starts.autostart()
 
