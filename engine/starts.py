@@ -342,7 +342,7 @@ class Starts:
                 self._save(mid)
                 self._notice(x, f"Makro ruszyło {MAX_PER_HOUR} razy w ciągu godziny, więc wstrzymuję kolejkę. Może samo dodaje pliki do tego folderu?")
                 return
-            warn = s["hands"] and self._uses_mouse(x) and time.time() - self.ended.get(mid, 0) > STREAK
+            warn = (s["hands"] or "screen" in e.ahead.allowed(mid)) and self._uses_mouse(x) and time.time() - self.ended.get(mid, 0) > STREAK
             if warn:
                 self.counting.add(mid)
         if warn:

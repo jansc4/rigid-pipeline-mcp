@@ -303,7 +303,7 @@ class Context:
         przerywa pracę, okno pyta człowieka, a po zgodzie klocek rusza od nowa.
         Zgoda na dane `what` (albo na dokładniejszy `key`) obowiązuje do końca
         uruchomienia, a z lasting=True na zawsze dla tego makra. plan: lista {path, to, size, …} do pokazania. Nowe `what` wymaga też tekstu w CONSENTS w engine/web/window.js."""
-        if not self.allowed(key or what):
+        if not self.allowed(key or what) and not self.allowed(what):
             raise NeedsConsent(what, subject, key or what, plan or [], lasting)
 
     def check_stop(self) -> None:

@@ -39,7 +39,7 @@ from modules._desk import own_page
 PORT = 8717
 WEB = Path(__file__).parent / "web"
 OPS = ("graph", "link", "unlink", "place", "memory", "forget", "duplicate", "fold", "group", "ungroup", "create", "edit", "delete", "add", "change", "remove", "move", "wrap", "undo", "accept", "reject",
-       "run", "resume", "allow", "live", "stop", "reset", "start")
+       "run", "resume", "allow", "live", "stop", "reset", "start", "ahead")
 BY_USER = ("add", "change", "edit", "move", "remove", "undo", "reject")         # po tych zmianach człowieka klocek „Start” zostaje włączony
 BY_NUMBER = ("add", "change", "remove", "move", "wrap")
 MAX_WAIT = 300
@@ -325,7 +325,7 @@ def as_text(view: dict) -> str:
     lines += ["steps:", view["steps"]]
     if view.get("problems"):
         lines += ["fix before running:", *(f"  {p}" for p in view["problems"])]
-    for key in ("start", "status", "error", "question", "goal", "progress"):
+    for key in ("start", "permissions", "status", "error", "question", "goal", "progress"):
         if view.get(key):
             lines.append(f"{key}: {view[key]}")
     if view.get("saved"):

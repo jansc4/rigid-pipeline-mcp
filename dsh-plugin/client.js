@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
 function createGraphEditor(React, api, kit) {
   const h = React.createElement;
   const { useState, useEffect, useLayoutEffect, useRef, memo } = React;
-  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
+  const { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Ahead, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, STATES } = kit;
 
   const CSS = `
 .rpw-full { display: flex; flex-direction: column; overflow: hidden; position: relative; }
@@ -452,6 +452,7 @@ function createGraphEditor(React, api, kit) {
       step.mark && h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow', style: { color: 'var(--violet)' } }, step.mark.kind === 'added' ? 'Dodał model' : 'Zmienił model'), h(Btn, { onClick: () => edit('accept', { step: step.id }) }, 'Zostaw'), h(Btn, { onClick: () => edit('reject', { step: step.id }), disabled: locked }, 'Cofnij')),
       locked ? h('p', { className: 'rpw-soft' }, 'Ten klocek właśnie działa, więc jest zablokowany. Pozostałe możesz zmieniać.') : block && h(React.Fragment, null,
         block.name === 'start' && h(Outside, { macro, edit, send: ctx.send, autostart: ctx.autostart }),
+        block.name === 'allow_ahead' && h(Ahead, { macro, edit }),
         !own && block.fields.filter((f) => !f.advanced).map(field),
         block.name === 'macro' && h(MacroFields, { step, macros: ctx.macros, wired, link, edit, open: ctx.open }),
         ports.filter((p) => p.side === 'in' && (block.own_rows === 'changes' ? /^name\./ : /^(name|row)\./).test(p.id)).map((p) => h('div', { key: p.id, className: 'rpg-field' }, h('span', { className: 'rpw-soft' }, /^name/.test(p.id) ? (block.name === 'python' ? `${p.label} w kodzie` : `{${p.label}} w treści`) : p.label), link('in', p.id, p.label))),
@@ -463,7 +464,7 @@ function createGraphEditor(React, api, kit) {
         !own && block.fields.length > 0 && h(Hints, { hints: ctx.hints(step.id), field: last, fields: block.fields, best: ctx.best }),
         exits.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Co potem'), exits.map((p) => h('label', { key: p.id }, p.id === 'each' ? 'początek obrotu' : p.label, link('out', p.id, p.label) || h('span', null, 'nie ma jeszcze dokąd')))),
         h('div', { className: 'rpg-sep' }, h('label', null, 'Własna nazwa', h(Draft, { value: step.title || '', placeholder: block.title, onSave: (v) => edit('change', { step: step.id, title: v }) }))),
-        block.name !== 'input' && h('div', { className: 'rpw-row' }, block.name !== 'start' && h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result', 'start', 'on_error'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zrób z niego makro'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
+        block.name !== 'input' && h('div', { className: 'rpw-row' }, !['start', 'allow_ahead'].includes(block.name) && h(Btn, { onClick: ctx.duplicate }, 'Powiel'), !['memory', 'result', 'start', 'allow_ahead', 'on_error'].includes(block.name) && h(Btn, { onClick: ctx.fold }, 'Zrób z niego makro'), h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'))),
       !block && h(Btn, { danger: true, onClick: ctx.remove }, 'Usuń'),
       block && block.name === 'recognize' && !locked && h(TryLook, { macro: macro.id, step }),
       (state.view || (!empty(state.output) && !state.output.pattern)) && h('div', { className: 'rpg-sep' }, h('h3', null, 'Ostatni wynik'), h('pre', { className: 'rpw-out' }, state.view || shorted(show(state.output)))),
@@ -688,7 +689,7 @@ function createGraphEditor(React, api, kit) {
         // klocek upuszczony na otwartą grupę wchodzi do niej
         const into = !d.group && groups.find((g) => { if (g.closed || d.ids.some((id) => g.steps.includes(id)) || (parents[g.steps[0]] || null) !== over) return false; const b = around(g); return px > b.x && px < b.x + b.w && py > b.y && py < b.y + b.h; });
         const joining = d.ids.filter((id) => !packOf[id]);
-        place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && !['input', 'start'].includes(steps[id].block) ? { inside: over || '' } : {}) }; }), into && joining.length ? () => edit('group', { group: into.id, add: joining }) : undefined);
+        place(d.all.map((id) => { const b = spot(steps[id]); return { step: id, x: Math.round(b.x), y: Math.round(b.y), ...(d.ids.includes(id) && !['input', 'start', 'allow_ahead'].includes(steps[id].block) ? { inside: over || '' } : {}) }; }), into && joining.length ? () => edit('group', { group: into.id, add: joining }) : undefined);
       } else if (d.kind === 'box') {
         const [x1, x2] = [d.from[0], d.to[0]].sort((a, b) => a - b); const [y1, y2] = [d.from[1], d.to[1]].sort((a, b) => a - b);
         const hit = Object.keys(steps).filter((id) => { const b = boxOf(id); return FRAMES.includes(steps[id].block) ? b.x >= x1 && b.x + b.w <= x2 && b.y >= y1 && b.y + b.h <= y2 : b.x < x2 && b.x + b.w > x1 && b.y < y2 && b.y + b.h > y1; });
@@ -771,7 +772,7 @@ function createGraphEditor(React, api, kit) {
       return all;
     };
     const macros = data.macros.filter((x) => x.id !== macro.id);
-    const palettable = macro.start ? data.blocks.filter((b) => b.name !== 'start') : data.blocks;
+    const palettable = data.blocks.filter((b) => (b.name !== 'start' || !macro.start) && (b.name !== 'allow_ahead' || !macro.ahead));
     const ctx = { macro, wires, edit, send, autostart: data.autostart, numbers, parents, nameAt, targets, states, macros, hints, best: data.best, open, remove: removeNow, duplicate, fold: () => setFolding(true), pack: alone && packOf[alone], pickGroup,
       catches: (id) => { const homes = [null]; for (let p = parents[id]; p; p = parents[p]) homes.push(p); return Object.values(steps).some((s) => s.block === 'on_error' && (s.args.which || 'all') === 'all' && homes.includes(parents[s.id] || null)); } };
     const group = grp && groups.find((g) => g.id === grp);
@@ -781,7 +782,7 @@ function createGraphEditor(React, api, kit) {
       for (let n = 0; at && n < count; n++) { const ways = (macro.ports[at] || []).filter((p) => p.side === 'out' && !p.type && !p.inner && p.id !== 'error'); const way = ways.find((p) => p.id === 'all') || ways[0]; const w = way && wires.find((q) => q.from[0] === at && q.from[1] === way.id); if (!w || w.to[1] !== 'enter') break; at = w.to[0]; }
       return at;
     };
-    const recordAt = () => { const id = alone && !['memory', 'result', 'start'].includes(steps[alone].block) ? alone : tail(); return id ? { after: id } : {}; };
+    const recordAt = () => { const id = alone && !['memory', 'result', 'start', 'allow_ahead'].includes(steps[alone].block) ? alone : tail(); return id ? { after: id } : {}; };
     const goLive = (p) => edit('live', { on: true, back: document.title, ...p });
     const whereIs = (p) => (p.after ? `Nowe klocki trafią za ${numbers[p.after] || '…'}. ${steps[p.after] ? nameAt(p.after) : ''}.` : p.inside ? `Nowe klocki trafią do ramki ${numbers[p.inside] || ''}.` : '');
     const panel = help && byName[help] ? h(React.Fragment, null, h('div', { className: 'rpw-row' }, h(BlockIcon, { block: byName[help] }), h('h2', { className: 'rpw-grow' }, byName[help].title), h(Btn, { onClick: () => setHelp(null) }, 'Zamknij')), h(Help, { block: byName[help], open: true }))
@@ -794,7 +795,7 @@ function createGraphEditor(React, api, kit) {
                 h('div', null, h(Draft, { className: 'rpw-plain rpw-name', 'aria-label': 'Nazwa makra', value: macro.name, onSave: (t) => edit('edit', { name: t }) }),
                   h(Draft, { className: 'rpw-plain rpw-soft', 'aria-label': 'Opis makra', multiline: true, value: macro.desc, onSave: (t) => edit('edit', { desc: t }), placeholder: 'Dopisz jedno zdanie, po którym rozpoznasz to makro.' })),
                 h(Params, { macro, edit }),
-                h(Outside, { macro, edit, send, autostart: data.autostart }),
+                h(Outside, { macro, edit, send, autostart: data.autostart }), h(Ahead, { macro, edit }),
                 run && run.log.length > 0 && h('div', { className: 'rpg-sep' }, h('h3', null, 'Dziennik'), h('div', { className: 'rpw-out' }, run.log.map((l) => shorted(l.text)).join('\n'))),
                 macro.result && h('div', { className: 'rpg-sep' }, h('h3', null, 'Wynik makra'), h('div', { className: 'rpw-out' }, Object.entries(macro.result).map(([k, x]) => `${k}: ${show(x)}`).join('\n'))),
                 h('div', { className: 'rpg-sep rpw-soft' }, h('p', null, 'Przeciągnij linię z kropki na kropkę. Upuszczona w pustym miejscu pokaże pasujące klocki.'), h('p', null, 'Shift i przeciąganie zaznacza wiele klocków, Delete usuwa, Ctrl+D powiela, Ctrl+G zwija w grupę, Ctrl+Z cofa. Kółko myszy przybliża.')),
@@ -955,7 +956,7 @@ function createMacroWindow(React, api) {
     seen_before: 'M8 2a6 6 0 100 12A6 6 0 008 2zM5 8l2 2 4-4', mark_done: 'M2 8l4 4 8-8', edit_text: 'M2 3h8M6 3v8M9 12l5-5M9 7l5 5',
     preview: 'M1 8c3-6 11-6 14 0-3 6-11 6-14 0M8 6a2 2 0 100 4 2 2 0 000-4', sound: 'M2 6v4h3l4 3V3L5 6zM11 6c1 1 1 3 0 4M13 4c2 2 2 6 0 8',
     perceptron: 'M3 4h.01M3 8h.01M3 12h.01M4 4l6 4M4 8h6M4 12l6-4M10 8a2 2 0 104 0 2 2 0 00-4 0', teach: 'M1 6l7-3 7 3-7 3zM4 8v4c2 2 6 2 8 0V8',
-    start: 'M5 3l8 5-8 5z',
+    start: 'M5 3l8 5-8 5z', allow_ahead: 'M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4zM6 8l1.5 1.5L10.5 6.5',
     on_error: 'M8 2l6.5 12h-13zM8 6.5v3.5M8 12v.4', input: 'M2 8h8M7 5l3 3-3 3M10 2h4v12h-4', result: 'M6 2H2v12h4M6 8h8M11 5l3 3-3 3', memory: 'M3 4c0-3 10-3 10 0v8c0 3-10 3-10 0zM3 4c0 3 10 3 10 0M3 8c0 3 10 3 10 0', change: 'M3 13l1-4 6-6 3 3-6 6zM9 4l3 3',
     switch: 'M2 8h4M6 8l4-5h4M6 8h8M6 8l4 5h4', together: 'M2 8h3M5 3v10M5 3h9M5 8h9M5 13h9', macro: 'M8 2l6 3v6l-6 3-6-3V5zM2 5l6 3 6-3M8 8v6', compare: 'M3 6h10M3 10h10', calc: 'M8 3v10M3 8h10', compose: 'M3 3h10M8 3v10', from_list: 'M2 4h6M2 8h6M2 12h6M11 5l3 3-3 3',
     extension: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_exists: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z', my_wait: 'M3 5h3a2 2 0 114 0h3v3a2 2 0 100 4v2H3z',
@@ -1155,7 +1156,10 @@ function createMacroWindow(React, api) {
     [/^could not download the text reader.*/s, () => 'Nie udało się pobrać czytania tekstu (27 MB, potrzebne raz). Sprawdź internet albo VPN i wznów makro.'],
     [/^the downloaded text reader is damaged.*/s, () => 'Pobrany plik jest uszkodzony. Wznów makro, a pobierze się jeszcze raz.'],
     [/^this macro already has a start block.*/s, () => 'To makro ma już klocek „Start”. Zmień tamten.'],
+    [/^this macro already has a block with permissions.*/s, () => 'To makro ma już klocek „Zgody z góry”. Zmień tamten.'],
+    [/^the block with permissions stays outside.*/s, () => 'Klocek „Zgody z góry” nie może być w środku innego klocka.'],
     [/^the start block stays outside.*/s, () => 'Klocek „Start” nie może być w środku innego klocka.'],
+    [/^the allow_ahead block stays outside.*/s, () => 'Klocek „Zgody z góry” nie może być w pętli.'],
     [/^the shortcut '(.*?)' needs.*/s, (a) => `Skrót „${a}” zabrałby zwykły klawisz. Dodaj ctrl, alt albo meta, albo użyj klawisza od f1 do f12.`],
     [/^this shortcut is taken(?:: (.*))?$/s, (a) => (a ? `Ten skrót jest już zajęty (${a}). Wybierz inny.` : 'Ten skrót jest już zajęty. Wybierz inny.')],
     [/^keyboard shortcuts need KDE.*/s, () => 'Skróty globalne KDE nie odpowiadają.'],
@@ -1571,7 +1575,7 @@ function createMacroWindow(React, api) {
       else onAdd({ block: b.name }).then((ok) => ok && onClose());
     };
     if (!block) {
-      blocks = blocks.filter((b) => b.name !== 'start' || !ctx.hasStart);
+      blocks = blocks.filter((b) => (b.name !== 'start' || !ctx.hasStart) && (b.name !== 'allow_ahead' || !ctx.hasAhead));
       return h('div', { className: 'rpw-box' },
         h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-grow rpw-soft' }, where), h(Btn, { onClick: onClose }, 'Zamknij')),
         ctx.record && h('div', { className: 'rpw-row' }, h('span', { className: 'rpw-soft' }, 'Możesz też nagrać kroki w to miejsce:'), h(Btn, { onClick: () => { onClose(); ctx.record(place); } }, 'Nagraj na podglądzie'), h(Btn, { onClick: () => { onClose(); ctx.live(place); } }, 'Nagraj w programie')),
@@ -1852,6 +1856,7 @@ function createMacroWindow(React, api) {
     const label = (f) => { const v = a[f.name] === undefined ? f.default : a[f.name]; const c = f.choices.find((x) => x.value === v); return f.type === 'spot' || f.type === 'patch' ? '' : f.type === 'flag' ? (isOn(v) ? 'tak' : 'nie') : c ? c.label : show(v).replace(/\n/g, ', '); };
     let text;
     if (step.block === 'start') text = startsBy({ keys: show(a.keys), folder: show(a.folder), pattern: show(a.pattern) }) || 'ustaw skrót albo folder';
+    else if (step.block === 'allow_ahead') text = block.fields.filter((f) => isOn(a[f.name] === undefined ? f.default : a[f.name])).map((f) => AHEAD[f.name]).join(', ') || 'nic nie jest zaznaczone';
     else if (step.block === 'find_files') text = `${show(a.pattern === undefined ? '*' : a.pattern)} w ${show(a.folder)}${isOn(a.recursive === undefined ? true : a.recursive) ? ' i podfolderach' : ''}`;
     else if (step.block === 'bash') text = show(a.command);
     else if (step.block === 'python') text = show(a.code).split('\n').filter((line) => line.trim() && !/^(import |from |#|node_input|node_output)/.test(line)).slice(-1)[0] || '';
@@ -2031,6 +2036,23 @@ function createMacroWindow(React, api) {
       h('span', { className: 'rpw-soft' }, 'W terminalu: ', h('code', null, command)));
   }
 
+  /* Klocek „Zgody z góry”: włącza go człowiek, pilnuje engine/ahead.py. */
+  const AHEAD = { screen: 'mysz, klawiatura i zrzuty', browser: 'przeglądarka', clipboard: 'czytanie schowka', bash: 'komendy bash', python: 'kod Pythona', files: 'przenoszenie i kopiowanie plików',
+    overwrite: 'nadpisywanie plików', delete: 'przenoszenie do kosza', rows: 'zmiany w bazie', values: 'komendy, w których wartość może zadziałać jak kod' };
+  function Ahead({ macro, edit }) {
+    const a = macro.ahead;
+    if (!a) return null;
+    const where = (u) => [u.steps.length > 0 && `${u.steps.length > 1 ? 'kroki' : 'krok'} ${u.steps.slice(0, 8).join(', ')}${u.steps.length > 8 ? '…' : ''}`, u.macros.length > 0 && `w makrze ${u.macros.join(', ')}`].filter(Boolean).join(', ');
+    const list = (ticked) => a.uses.filter((u) => u.ticked === ticked).map((u) => h('li', { key: u.kind }, `${AHEAD[u.kind]} (${where(u)})`, ticked && u.commands.map((c, i) => h('code', { key: i, style: { display: 'block', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, c))));
+    const yes = list(true), no = list(false);
+    return h('div', { className: 'rpw-box' },
+      h('div', { className: 'rpw-row' }, h('strong', { className: 'rpw-grow' }, 'Zgody z góry'), h(Switch, { on: a.on, label: a.on ? 'Włączone' : 'Wyłączone', onChange: (on) => edit('ahead', { on }) })),
+      a.changed && h('p', { className: 'rpw-warn' }, 'Model zmienił to makro, więc zgody się wyłączyły. Przejrzyj zmiany i włącz je znowu.'),
+      yes.length > 0 && h('div', null, a.on ? 'Nie zapyta o:' : 'Po włączeniu nie zapyta o:', h('ul', { style: { margin: '4px 0', paddingLeft: 20 } }, yes)),
+      no.length > 0 && h('div', null, 'Zapyta, bo nie jest zaznaczone:', h('ul', { style: { margin: '4px 0', paddingLeft: 20 } }, no)),
+      !a.uses.length && h('span', { className: 'rpw-soft' }, 'To makro na razie nie robi nic, o co trzeba pytać.'));
+  }
+
   /* Kilka pytań z jednego klocka „Zapytaj”: jedno okienko, jedna odpowiedź. */
   function Form({ ask, reply }) {
     const [said, setSaid] = useState(() => Object.fromEntries(ask.fields.map((f) => [f.id, show(f.was)])));
@@ -2164,7 +2186,7 @@ function createMacroWindow(React, api) {
     const canRecord = byName.window && !recording && !macro.live && !(run && run.status === 'running');
     const goLive = (place) => edit('live', { on: true, back: document.title, ...place });
     const whereIs = (place) => (place.after ? `Nowe klocki trafią za krok ${numbers[place.after] || '…'}.` : place.inside ? `Nowe klocki trafią do środka kroku ${numbers[place.inside] || '…'}${place.branch === 'else' ? ', w część „w przeciwnym razie”' : ''}.` : '');
-    const ctx = { macro: macro.id, hasStart: !!macro.start, record: canRecord && setRecording, live: goLive, names: macro.names, problems: macro.problems, best: data.best, blocks: data.blocks, byName, numbers, parents, hintsIn, states: run ? run.steps : {}, frames: run ? run.frames : {}, open, setOpen, edit, drag, picked, pick,
+    const ctx = { macro: macro.id, hasStart: !!macro.start, hasAhead: !!macro.ahead, record: canRecord && setRecording, live: goLive, names: macro.names, problems: macro.problems, best: data.best, blocks: data.blocks, byName, numbers, parents, hintsIn, states: run ? run.steps : {}, frames: run ? run.frames : {}, open, setOpen, edit, drag, picked, pick,
       drop: (place) => { const step = drag.current; drag.current = null; if (step && !step.includes(place.before || place.after || place.inside)) edit('move', { step, ...place }); } };
     return h('div', { className: 'rpw-pane rpw-main' },
       back && h(Btn, { onClick: back, style: { alignSelf: 'flex-start' } }, h(Icon, { d: 'M10 3L5 8l5 5' }), backTo || 'Biblioteka'),
@@ -2174,7 +2196,7 @@ function createMacroWindow(React, api) {
           placeholder: 'Dopisz jedno zdanie, po którym Ty i model rozpoznacie to makro.' })),
       h(Params, { macro, edit }),
       h(RunBar, { macro, edit, blocks: data.blocks, numbers }),
-      h(Outside, { macro, edit, send, autostart: data.autostart }),
+      h(Outside, { macro, edit, send, autostart: data.autostart }), h(Ahead, { macro, edit }),
       h('div', { className: 'rpw-row' }, h('div', { className: 'rpw-tabs' },
         h('button', { type: 'button', 'aria-pressed': tab === 'blocks', onClick: () => setTab('blocks') }, 'Klocki'),
         h('button', { type: 'button', 'aria-pressed': tab === 'model', onClick: () => setTab('model') }, 'Co widzi model')),
@@ -2222,7 +2244,7 @@ function createMacroWindow(React, api) {
   }
 
   const tone = (block) => TONES[block && block.kind] || TONES.action;
-  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
+  const GraphEditor = createGraphEditor(React, api, { Icon, BlockIcon, Btn, Draft, FieldInput, RunBar, Outside, Ahead, Recorder, LiveRecorder, EngineImage, StepImage, Hints, TryLook, Help, NeedsExtension, useLast, polish, show, shorted, visible, isOn, each, nameOf, tone, STATES });
 
   return function MacroWindow() {
     const [cur, setCur] = useState(null);
